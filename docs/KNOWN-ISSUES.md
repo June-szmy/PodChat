@@ -30,7 +30,7 @@
 
 ---
 
-| **`file_text_fts` 索引体积是原文的 13.5×**（2026-12-04 v1.3.0 实测发现） | `file_chunks` 只有 3942 行 / 3.63 MB 原文，却撑起 **48.74 MB** 索引。而同一种 trigram 分词器下 `messages_fts` 只有 **0.3×**，trigram 的固有膨胀实测只有 **1.7×**（1.8 KB 中文 × 200 条）。重扫后行数还在涨（不是删后碎片） | **三条候选路都实测不成立**：`optimize` 反而涨 1.95 MB；「单文件索引设上限」砍不动（chunk 平均 0.9 KB、最长 2 KB）；拆库要动 schema + 跨库事务，不值。**真问题是写入路径疑似重复写入，v1.4 单独查 `rememberFile()` 的 FTS 写入** |
+| **`file_text_fts` 索引体积远超正文**（2026-12-04 发现 · 2026-12-05 根因已查清，待 v1.4 落地） | `file_chunks` 3984 行 / 3.85 MB 正文，`file_text_fts_data` 占 **62.69 MB**（同库 `messages_fts` 只有 6.79 B/字，它是 17.07 B/字）。孤儿行、孤儿 chunk、已删文件残留均为 **0** | **根因 = churn，不是漏 delete**：`rememberFile()` 每次重建都 delete+insert 整份 chunk，FTS5 的 `DELETE` 只写 tombstone 不回收块。`file_chunks` 历史插入 **23,885** 行、现存 3,984（**6.0×**）。**回收实测有效**：`optimize` 让索引本体 62.69 → **15.06 MB**（-76%，1.2 s），再 `VACUUM` 文件 107.41 → **52.36 MB**；行数不变、`integrity-check` 通过、三字片段 `MATCH` 命中与 `LIKE` 真值逐条相同。**v1.4 要做的是把 optimize+VACUUM 挂到维护路径**（何时跑、活库 WAL 43 MB 怎么处理）。2026-12-04 记的「optimize 反而涨 1.95 MB」按实测推翻，量到的是 db+WAL 合计。详见 `docs/research/FTS-ROOT-CAUSE-20261205.md` |
 
 ---
 

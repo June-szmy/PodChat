@@ -21,7 +21,7 @@ docs/
   reference/          ← TOOL-PROMPTS.md（工具描述全文）、术语、风险→断言映射、bug 考古、剩余清单、外部接口速查（EXTERNAL-API.md）
   release/            ← 发布签名说明（包怎么验、私钥在哪）
   reports/            ← 批次验收 / 联调会话纪要（一次性记录，不是现状）
-  research/           ← 工具反馈调研（TOOL-FEEDBACK-20261203.md）
+  research/           ← 根因调查与工具反馈（FTS-ROOT-CAUSE-20261205.md / TOOL-FEEDBACK-20261203.md）
 ```
 
 > ★ **2026-12-04 目录按日期重排过**：`design/`、`plans/`、`reviews/` 三处**根上不再堆文件**，
@@ -39,7 +39,7 @@ docs/
 | `reference/` | `TERMS.md`（术语/不变量）、`RISK-ASSERTIONS.md`（覆盖度）、`PROGRESS.md`（bug 考古，已被取代）、`REMAINING.md`（坑 + 下一步） | 按需查；别整篇读 |
 | `release/` | `README.md`：发布目录结构、公钥指纹、三步发版、私钥位置 | 发版 / 对方验包时 |
 | `reports/` | 批次验收（BATCH1~3）、2026-12-03 联调与性能会话纪要 | 想知道某批验收当时怎么过的 |
-| `research/` | `TOOL-FEEDBACK-20261203.md`：agent 对工具的反馈汇总（82 条逐字 + 改进清单） | 想知道 agent 们对工具提了什么 |
+| `research/` | `TOOL-FEEDBACK-20261203.md`：agent 对工具的反馈汇总（82 条逐字 + 改进清单）；`FTS-ROOT-CAUSE-20261205.md`：文件 FTS 索引超大的根因实测（churn / 回收三条路 / 安全性） | 想知道 agent 们对工具提了什么；想知道 FTS 那条欠账怎么来的 |
 
 ## docs 根目录下的关键文档（v0.14.6 起 DESIGN / KNOWN-ISSUES 也在这里）
 
