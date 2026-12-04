@@ -1,0 +1,1013 @@
+// zustand store：会话 / 消息 / 流式状态 / 队列
+//
+// Created by Zhili
+// Executive Produced by June
+import { create } from 'zustand';
+import { api, connectWs } from './api.ts';
+import { activeSessionIdOf, assembleView, resolveAutoFilter } from './timeline.ts';
+import type { SessionFilter, SessionMeta } from './timeline.ts';
+import { anchorTailHint, newestActiveId, resolveWriteSessionId, shouldWarnAnchorTail } from './sendtarget.ts';
+import type { WriteTarget } from './sendtarget.ts';
+import type { Agent, Attachment, Chat, Message, Prefs, Provider } from './types.ts';
+import { previewOfMessage } from './chatpreview.ts';
+import { applyTheme } from './theme.ts';
+import { refreshStickers } from './stickers.ts';
+import { RAIL_OPEN_KEY, parseRailOpen, serializeRailOpen, type RailContent, type RailTab } from './rail.ts';
+
+/**
+ * ★ 2026-12-01（六月）：消息级提示的「本地隐藏」。
+ *
+ *   只管 `empty_completion` / `bad_args` / `truncated` 三类（工具失败卡不做 X）。
+ *   按 message id 存 localStorage：不删库、不改 schema、刷新/换端都还在；
+ *   换台设备不跟（观感问题，不值得为它加字段）。
+ */
+const HIDDEN_NOTICES_KEY = 'podchat.hiddenNotices';
+const HIDDEN_NOTICES_MAX = 500;
+
+function loadHiddenNotices(): Record<string, true> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const arr = JSON.parse(localStorage.getItem(HIDDEN_NOTICES_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(arr)) return {};
+    const out: Record<string, true> = {};
+    for (const id of arr.slice(-HIDDEN_NOTICES_MAX)) if (typeof id === 'string' && id) out[id] = true;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveHiddenNotices(map: Record<string, true>): void {
+  try {
+    localStorage.setItem(HIDDEN_NOTICES_KEY, JSON.stringify(Object.keys(map).slice(-HIDDEN_NOTICES_MAX)));
+  } catch {
+    /* 隐私模式 / 配额满：记不住就记不住，不影响隐藏本身 */
+  }
+}
+
+interface State {
+  ready: boolean;
+  me: { id: string; name: string; avatar?: string | null; bio?: string };
+  agents: Agent[];
+  chats: Chat[];
+  providers: Provider[];
+  prefs: Prefs;
+  /**
+   * ★ v0.21.9：汇率（1 美元 = ? 元），bootstrap 带下来。
+   *   `0` = 未设 → 所有金额回落人民币显示（不假装能换算）。
+   *   气泡用量角标、识图缓存这些地方靠它跟随显示单位。
+   */
+  fxRate: number;
+  activeChatId: string | null;
+  messages: Message[];
+  /** 当前 chat 的所有 session（按 started_at 升序，后端来什么就存什么） */
+  sessions: SessionMeta[];
+  /**
+   * 时间线过滤（三态，v0.21.11）：`'auto'` 还没决定 / `'all'` 用户要看全部 / 只看某一段。
+   * ★ 以前是 `string | null`，`null` 同时表示「还没选」（该自动填最新段）和
+   *   「用户点了全部」（不能再改）—— 两个相反的意思压在一个值里，自动填必然把用户的选择弹回去。
+   *   详见 `lib/timeline.ts` 的 `SessionFilter`。
+   */
+  sessionFilter: SessionFilter;
+  /** 点完「新会话」/「分叉」后要滚过去的那一段 */
+  focusSessionId: string | null;
+  /**
+   * ★★ v0.21.16：**写目标** —— 「下一条消息发进哪一段」。
+   *
+   *   `null` = 默认（落最新 active 段，也就是今天的行为）。
+   *   非 null 时业务上**必然指向非最新段**（最新段不显示「继续」按钮），
+   *   所以「要不要弹二次确认」只看这一个判断，不用再算一次谁最新。
+   *
+   *   ★ 和 `sessionFilter` 是**两个独立状态**：看哪段 ≠ 写哪段。
+   *   ★ 不持久化（不写 localStorage）：刷新一律回默认，默认值最安全。
+   */
+  writeTarget: WriteTarget;
+  /** 已经提醒过「这段已摘要」的段 id（进程内，每段只提醒一次） */
+  anchorWarned: Set<string>;
+  /** 当前挂着的「这段已摘要」提示文案（发完一条就清） */
+  anchorHint: string;
+  streaming: Record<string, string>;
+  reasoning: Record<string, string>;
+  queue: { msgId: string; agentId: string; state: string }[];
+  typing: Record<string, boolean>;
+  loading: boolean;
+  error: string | null;
+  /**
+   * ★★ v0.21.6：错误条要能自己消失、也能被关掉。
+   *
+   *   以前 `error` 就是一个字符串，全仓只有「出错时写入」和「boot 成功时置 null」两个动作 ——
+   *   于是任何一句报错都会**一直挂在屏幕顶上**，直到重启页面。
+   *   六月实测截到的就是撤回超 2 分钟那条红条，关不掉也等不掉。
+   *
+   *   `errorAt` 是**每次报错都变的整数序号**：同时出现两次同一句话也要重置计时
+   *   （否则第二次报错会「继承」第一次的计时，刚出现就消失）。
+   */
+  errorAt: number;
+  setError: (msg: string) => void;
+  clearError: () => void;
+  /** ★ 2026-12-01：本地隐藏的消息级提示（empty_completion / bad_args / truncated） */
+  hiddenNotices: Record<string, true>;
+  hideNotice: (id: string) => void;
+  /** 恢复给定消息 id 的提示（会话菜单「恢复本会话已隐藏的提示」用） */
+  restoreNotices: (ids: string[]) => void;
+  locked: boolean;
+  /** 局域网模式要令牌但还没给（或给错了）——App 据此弹「输入访问令牌」 */
+  lanAuthRequired: boolean;
+  /** 正在引用哪条消息（composer 里显示灰条，发出去带 replyTo） */
+  replyTo: string | null;
+  /** 未读红点：chatId → 条数 */
+  unread: Record<string, number>;
+  ws: { send: (m: unknown) => void; close: () => void; isOpen: () => boolean } | null;
+
+  /**
+   * ★ v0.21.9：右侧栏。
+   *
+   *   `preview` / `filesOpen` 保留成**派生的便利字段**（老代码还在读），
+   *   真源是 `railContent` / `railTab`：`preview` 就是 `railContent.kind === 'preview'`。
+   *   两个都存会让「关掉预览但 preview 没清」这类不同步出现，所以只留一份。
+   */
+  railOpen: boolean;
+  railTab: RailTab;
+  railContent: RailContent;
+  setRailTab: (t: RailTab) => void;
+  setRailOpen: (v: boolean) => void;
+  /** 进级 1（记忆 / 预览都走它，顺带展开侧栏） */
+  openRail: (c: NonNullable<RailContent>) => void;
+  /** ‹ 返回：回级 0，**不关**侧栏 */
+  backToNav: () => void;
+
+  /** 兼容旧字段：= railContent.kind === 'preview' */
+  preview: { path: string; agent?: string } | null;
+  openPreview: (path: string, agent?: string) => void;
+  closePreview: () => void;
+  /** 右栏「文件」抽屉开关 */
+  filesOpen: boolean;
+  setFilesOpen: (v: boolean) => void;
+  /** 抽屉里要定位到的路径（目录 chip 点开用） */
+  filesFocus: { root: 'self' | 'shared' | 'extra'; dir: string; agent?: string } | null;
+  focusFiles: (v: { root: 'self' | 'shared' | 'extra'; dir: string; agent?: string } | null) => void;
+  /** 往输入框塞一段文字（抽屉里的「插入输入框」） */
+  composerInject: { text: string; n: number } | null;
+  injectComposer: (text: string) => void;
+
+  boot: () => Promise<void>;
+  /**
+   * ★★ v0.21.18：**只重拉数据，不碰 ws、不动写目标/过滤/引用**。
+   *
+   *   以前这个活是 `boot()` 干的，于是「开关刹车 / 保存设置 / 归档恢复 / 存记忆」这些
+   *   只想刷新配置的动作，每次都重走一遍 `boot()`：新建一条 WebSocket（旧的不关，
+   *   每个事件被喂两遍、流式期间气泡文字翻倍）+ 无条件 `selectChat()`（把 `writeTarget`、
+   *   `sessionFilter`、`replyTo` 全清掉，下一条消息悄悄落回最新段）。
+   *
+   *   ★ 这里**绝不能碰 `ws`**：`store.ts` 的 WS 事件（`safe_mode`）也会调它，
+   *     在 socket 自己的回调里重建 socket 会得到一个半死连接（评审小克点出来的）。
+   */
+  refreshStore: () => Promise<void>;
+  selectChat: (id: string) => Promise<void>;
+  loadMessages: (chatId: string) => Promise<void>;
+  /** 顶部切换器：选 null = 全部 */
+  setSessionFilter: (sessionId: string | null) => void;
+  /**
+   * ★★ v0.21.16：设/清写目标。
+   *   `null` = 回到默认（落最新段）。设的时候顺手把「这段已摘要」提示挂上（每段只挂一次）。
+   *   ★ 只改**写**的目标，不动 `sessionFilter` —— 两个状态各管各的。
+   */
+  setWriteTarget: (sessionId: string | null) => void;
+  /** 关掉「这段已摘要」那条提示（用户点 × 或发送成功后） */
+  clearAnchorHint: () => void;
+  /**
+   * ★★ v0.21.12：左栏布局两模式（六月拍板：分类二选一）。
+   *   `grouped`（默认）= 私聊组 / 群聊组，组内置顶在前；
+   *   `flat` = 置顶块 ── 其余（分隔线隔开）。
+   *   ★ 存 `settings['ui.chat_layout']`（服务端），不是 localStorage —— 换设备要跟着人走。
+   */
+  chatLayout: 'flat' | 'grouped';
+  setChatLayout: (mode: 'flat' | 'grouped') => Promise<void>;
+  /**
+   * ★★ v0.21.12：拖动排序已下线（六月拍板 → 改成「置顶 + 按活跃排」）。
+   *   原来这里的 `chatOrderRev` / `reorderChats` / `resetChatOrder` 三个成员一起删了：
+   *   服务端 `PUT|DELETE /api/chats/order` 已恒返 410，留着它们只会让后来的人以为还能用。
+   *   `lib/chatorder.ts` 的纯函数保留（12 条验收守着），只是零调用。
+   */
+  /** 开新会话（归档该 chat 下所有 active），完事把视图焦点挪到新段 */
+  newSession: () => Promise<{ ok: boolean; title?: string; error?: string }>;
+  send: (text: string, opts?: { replyTo?: string; attachments?: Attachment[] }) => Promise<void>;
+  stop: (msgId: string) => Promise<void>;
+  retry: (msgId: string) => Promise<void>;
+  /** ★ v0.21.5：续写（接在断点上往下写）；回执里的估费由调用方决定要不要提示 */
+  continueMessage: (msgId: string) => Promise<void>;
+  recall: (msgId: string) => Promise<void>;
+  fork: (msgId: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
+  setReplyTo: (id: string | null) => void;
+  loadUnread: () => Promise<void>;
+  setLocked: (v: boolean) => void;
+  setLanAuthRequired: (v: boolean) => void;
+  /** 改一个界面偏好：写服务端 + 本地立即生效 */
+  savePrefs: (patch: Partial<Prefs>) => Promise<void>;
+  agentOf: (id: string | null) => Agent | undefined;
+  chatOf: (id: string | null) => Chat | undefined;
+  /** 时间线（按 session 分段后的视图模型） */
+  timeline: () => ReturnType<typeof assembleView>;
+  activeSessionId: () => string | null;
+}
+
+function sortMessages(list: Message[]): Message[] {
+  return [...list].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * ★★ v0.21.18：`boot()` 的重入闸（评审 P1-4）。
+ *   React `<StrictMode>` 下挂载即双 boot，加上 7 处手动调用，
+ *   没有这道闸就会在 socket 连上之前又造出第二条。
+ */
+let booting = false;
+
+export const useStore = create<State>((set, get) => ({
+  ready: false,
+  me: { id: 'user:june', name: '用户' },
+  agents: [],
+  chats: [],
+  providers: [],
+  prefs: { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
+  /** ★ v0.21.9：汇率（1 美元 = ? 元）；0 = 未设 → 全站回落人民币显示 */
+  fxRate: 0,
+  activeChatId: null,
+  messages: [],
+  sessions: [],
+  sessionFilter: 'auto',
+  chatLayout: 'grouped',
+  focusSessionId: null,
+  /** ★ v0.21.16：默认没有写目标 = 落最新 active 段（今天的行为） */
+  writeTarget: null,
+  anchorWarned: new Set<string>(),
+  anchorHint: '',
+  streaming: {},
+  reasoning: {},
+  queue: [],
+  typing: {},
+  loading: false,
+  error: null,
+  errorAt: 0,
+  hiddenNotices: loadHiddenNotices(),
+  locked: false,
+  lanAuthRequired: false,
+  replyTo: null,
+  unread: {},
+  ws: null,
+  preview: null,
+  filesOpen: false,
+  filesFocus: null,
+  /**
+   * ★★ 2026-11-26：初始值从 localStorage 读 —— 以前写死 `true`，
+   *   于是「关掉侧栏 → 刷新页面」又开回来了，跟用户预期相反。
+   *   读不到 / 坏值一律当开（见 `parseRailOpen` 的注释）。
+   */
+  railOpen: ((): boolean => {
+    try {
+      return parseRailOpen(localStorage.getItem(RAIL_OPEN_KEY));
+    } catch {
+      return true; // 隐私模式下 localStorage 会抛，按默认开处理
+    }
+  })(),
+  railTab: 'members',
+  railContent: null,
+  composerInject: null,
+
+  async boot() {
+    // ★ v0.21.18：重入闸（StrictMode 双挂载 + 多处手动调用）
+    if (booting) return;
+    booting = true;
+    try {
+      const b = await api.bootstrap();
+      set({
+        ready: true,
+        me: b.me,
+        agents: b.agents,
+        chats: b.chats,
+        providers: b.providers,
+        prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
+        fxRate: b.fx?.cnyPerUsd ?? 0,
+        locked: b.lock.locked,
+      });
+      // 服务端偏好是真源；首屏那个缓存值到这里被纠正
+      applyTheme(b.prefs?.theme ?? 'light');
+
+      /**
+       * ★★ v0.21.18：**已有 socket 就复用**（评审 P1-4）。
+       *
+       *   以前 `boot()` 每次都 `connectWs()` 新建一条、旧的那条永不关闭
+       *   （`closedByUs` 一直是 false → 无限重连），而 `boot()` 至少被 7 处反复调用
+       *   （开关刹车 / 存设置 / 存记忆 / 切模型档 / 归档恢复 / safe_mode 事件）。
+       *   两条 socket 同时收广播 = 每个事件被 `handleWs` 处理两遍，
+       *   而 `case 'stream'` 是**累加**语义 → 流式期间气泡文字翻倍，直到 `stream_end` 才纠正。
+       *
+       *   ★ 判活要把 `CONNECTING` 也算上（只判 `OPEN` 的话，StrictMode 下挂载即双 boot、
+       *     第二条还是会在第一条连上之前造出来 —— 评审猫猫+小克都点了这条）。
+       */
+      const cur = get().ws;
+      if (!cur || !cur.isOpen()) {
+        const ws = connectWs((ev) => handleWs(ev, set, get), {
+          /**
+           * ★ v0.10.1：断线重连成功后**把漏掉的补回来**。
+           *
+           *   重连只恢复了「之后」的推送；断线那几分钟里别人发了什么、自己发的那条
+           *   有没有回完，全都不在。所以重连时重拉一次 bootstrap + 当前会话的消息。
+           *   （这就是千问说的「SSE 断线续传」在 WS 上的等价物：我们不做事件号，
+           *     直接整段重拉 —— 消息量小，简单可靠。）
+           */
+          onReconnect: () => {
+            void (async () => {
+              try {
+                const b = await api.bootstrap();
+                set({ agents: b.agents, chats: b.chats, providers: b.providers, locked: b.lock.locked });
+                const chatId = get().activeChatId;
+                if (chatId) await get().loadMessages(chatId);
+                void get().loadUnread();
+              } catch {
+                /* 重连后的补拉失败不影响 WS 本身，下次重连再来 */
+              }
+            })();
+          },
+        });
+        set({ ws });
+        await ws.ready;
+      }
+
+      /**
+       * ★★ v0.21.18：**只在还没进过会话时才 `selectChat`**（评审 P1-5）。
+       *
+       *   `selectChat()` 是「换会话」的语义：清消息、清写目标、清引用、重置过滤。
+       *   重跑 `boot()` 只是想刷配置，不该替用户换会话 —— 否则用户设了「将发到 X 段」，
+       *   随手开一下刹车就被抹掉，下一条消息悄悄落回最新段。
+       */
+      const active = get().activeChatId;
+      const first = active ?? b.chats[0]?.id ?? null;
+      if (!active && first) await get().selectChat(first);
+      else if (first) await get().loadMessages(first);
+      void get().loadUnread();
+    } catch (e) {
+      // ★ 局域网模式下 bootstrap 会被 401 挡掉。这时**不能**只报个红条了事 ——
+      //   用户看到的是一个空壳界面 + 一行「HTTP 401」，根本不知道该填什么。
+      //   标记出来，让 App 弹「输入访问令牌」的卡片。
+      if ((e as Error & { lanAuth?: boolean }).lanAuth) {
+        set({ lanAuthRequired: true, ready: true, error: null, errorAt: 0 });
+        return;
+      }
+      get().setError((e as Error).message); set({ ready: true });
+    } finally {
+      booting = false;
+    }
+  },
+
+  /**
+   * ★★ v0.21.18：把「刷配置」从 `boot()` 里拆出来（评审 P1-4 / P1-5 的同一条修法）。
+   *   7 个调用点（开关刹车、存设置、存记忆、切档、归档恢复、safe_mode 事件、ChatView 顶栏）
+   *   要的都只是「服务端数据变了，重拉一份」，没有一个需要重建 socket 或换会话。
+   */
+  async refreshStore() {
+    try {
+      const b = await api.bootstrap();
+      set({ agents: b.agents, chats: b.chats, providers: b.providers, prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' }, fxRate: b.fx?.cnyPerUsd ?? 0, locked: b.lock.locked });
+      applyTheme(b.prefs?.theme ?? 'light');
+      const chatId = get().activeChatId;
+      if (chatId) await get().loadMessages(chatId);
+      void get().loadUnread();
+    } catch (e) {
+      if ((e as Error & { lanAuth?: boolean }).lanAuth) {
+        set({ lanAuthRequired: true });
+        return;
+      }
+      get().setError((e as Error).message);
+    }
+  },
+
+  async selectChat(id) {
+    set({
+      activeChatId: id,
+      messages: [],
+      sessions: [],
+      /**
+       * ★★ v0.21.11：进入会话时置 `'auto'`，等 `loadMessages` 拉回 sessions 再解成最新 active 段。
+       *   **不能在这里算**——此刻 `sessions` 还是空的（上一段已经清掉了），
+       *   「在 selectChat 里算一次」那个方案拿不到数据（小克/千问都点了这条）。
+       */
+      sessionFilter: 'auto',
+      focusSessionId: null,
+      /** ★ v0.21.16：写目标按 chat 存，换会话一律清（连带那条摘要提示） */
+      writeTarget: null,
+      anchorHint: '',
+      streaming: {},
+      reasoning: {},
+      queue: [],
+      typing: {},
+      replyTo: null,
+    });
+    await get().loadMessages(id);
+    // 打开会话即视为已读
+    set((s) => {
+      const next = { ...s.unread };
+      delete next[id];
+      return { unread: next };
+    });
+  },
+
+  async loadMessages(chatId) {
+    set({ loading: true });
+    try {
+      // ★ 两个一起拉：消息给时间线分组用，sessions 给「这一段是什么」用。
+      //   以前只拉消息、不拉 sessions，前端根本不知道有分段这回事 —— 这就是
+      //   「点了新会话但视图没变」的根因。
+      const [r, sess] = await Promise.all([api.messages(chatId, { limit: 200 }), api.sessions(chatId).catch(() => [])]);
+      const sessions = sess ?? [];
+      set((s) => {
+        /**
+         * ★★ v0.21.11：`'auto'` 在这里、且只在这里被消费一次。
+         *
+         *   顺序很重要：**先确认这次加载还是当前那个 chat**，再解 `'auto'` ——
+         *   用户很快地 A→B 切，A 的响应回来时不能把 B 的过滤器改掉。
+         *   解完立刻换成具体 id（或 `'all'`），所以后续 WS `session_changed`
+         *   重拉时不会再动它（和「不偷偷改用户选择」不打架）。
+         *
+         * ★★ v0.21.18（评审 P1-3）：以前 `stillCurrent` **只护了 `sessionFilter`**，
+         *   `messages` 和 `sessions` 是无条件写的 —— 快速 A→B 切时若 A 的响应后到，
+         *   最终 state 是「`activeChatId=B` + A 的消息 + A 的 sessions」：
+         *   界面把 A 的对话显示成 B，乐观 append 也落在错误列表上。
+         *   现在只要不是当前会话就**整段丢弃**（`unread` 也不动，免得红点鬼畜）。
+         */
+        if (s.activeChatId !== chatId) return {};
+        const nextFilter: SessionFilter = s.sessionFilter === 'auto' ? resolveAutoFilter(sessions) : s.sessionFilter;
+        return { messages: sortMessages(r.messages), sessions, sessionFilter: nextFilter, loading: false };
+      });
+    } catch (e) {
+      // 选会话 / 重拉消息时也可能被 401（令牌被换了、或者 cookie 过期）
+      if ((e as Error & { lanAuth?: boolean }).lanAuth) {
+        set({ lanAuthRequired: true, loading: false });
+        return;
+      }
+      get().setError((e as Error).message); set({ loading: false });
+    }
+  },
+
+  setSessionFilter(sessionId) {
+    // ★ 三态：`'all'` = 用户明确要看全部（之后不会被自动填回去）；`null` 也当「全部」
+    set({ sessionFilter: sessionId ? { sessionId } : 'all' });
+  },
+
+  /**
+   * ★★ v0.21.16：设/清写目标。
+   *
+   *   ★ **不动 `sessionFilter`** —— 但如果目标段不是当前正在看的那段，就把视图切过去：
+   *     用户点的是「在这段里继续」，视线却还在别处的话，Composer 顶上那行「将发到」他根本看不见
+   *     （千问第 2 轮点的，否则「立刻可见」是假的）。
+   *   ★ 提示只在**第一次**设到某一段时挂上，且只挂一段文案；`anchorWarned` 每段记一次。
+   */
+  setWriteTarget(sessionId) {
+    const { activeChatId, sessions } = get();
+    if (!activeChatId) return;
+    if (!sessionId) {
+      set({ writeTarget: null, anchorHint: '' });
+      return;
+    }
+    const meta = sessions.find((s) => s.id === sessionId);
+    /**
+     * ★ 目标段必须是 active。归档段要先走「取消归档并继续」（SessionBar 负责 unarchive 再调这里），
+     *   这里再兜一层：拿不到 meta 或者是 archived，就当没设 —— 免得界面写着「将发到 X」而发送时吃 409。
+     */
+    if (meta && meta.status !== 'active') {
+      set({ error: '这段已经归档了，先点「取消归档并继续」', errorAt: Date.now() });
+      return;
+    }
+    const warned = get().anchorWarned;
+    const needWarn = meta ? shouldWarnAnchorTail(meta) && !warned.has(sessionId) : false;
+    const nextWarned = needWarn ? new Set(warned).add(sessionId) : warned;
+    set((s) => ({
+      writeTarget: { chatId: activeChatId, sessionId },
+      anchorWarned: nextWarned,
+      anchorHint: needWarn && meta ? anchorTailHint(meta) : s.anchorHint,
+      // 切过去看那一段（写目标必然是非最新段，不切就看不见）
+      sessionFilter: { sessionId },
+      focusSessionId: sessionId,
+    }));
+  },
+
+  clearAnchorHint() {
+    set({ anchorHint: '' });
+  },
+
+  /**
+   * ★★ v0.21.12：`reorderChats` / `resetChatOrder` 已整段删除 —— 拖动排序下线。
+   *   左栏改成「置顶 + 按活跃排」，顺序只由 `updated_at` / `pinned` 决定，不再有本地顺序表。
+   */
+
+  /**
+   * ★★ v0.21.12：切换左栏布局（两模式二选一）。
+   *
+   *   ★ 先改本地（点击要立刻响应），再发服务端；失败回滚并报错 ——
+   *     「界面变了库里没变」是这一轮最不想再踩的坑。
+   *   ★ 服务端存 `settings['ui.chat_layout']`，跟着人走（换设备打开也是同一个模式）。
+   */
+  async setChatLayout(mode) {
+    const before = get().chatLayout;
+    if (before === mode) return;
+    set({ chatLayout: mode });
+    try {
+      await api.setChatLayout(mode);
+    } catch (e) {
+      set({ chatLayout: before });
+      get().setError(`切换左栏布局失败：${(e as Error).message}`);
+    }
+  },
+
+  /**
+   * 开新会话。
+   *
+   * ★ 这里以前根本没有这个 action：ChatView 直接 `api.newSession()` + `loadMessages()`，
+   *   而 loadMessages 不带 session 参数，所以「建了新会话」和「视图没变」同时发生。
+   *   现在三件事一起做：建段 → 重拉消息和 sessions → 把焦点挪到新段（滚过去）。
+   */
+  async newSession() {
+    const chatId = get().activeChatId;
+    if (!chatId) return { ok: false, error: '没选会话' };
+    try {
+      const r = await api.newSession(chatId);
+      await get().loadMessages(chatId);
+      /**
+       * ★★ v0.21.11（四个模型一致判）：新建后**直接看新段**，不是「全部」。
+       *   以前这里是 `null`（全部视图），理由是「新建后要看新段」——但全部视图里
+       *   新段在最底下，历史全摊在上面，那不算「看新段」。
+       *   设成新段 id 才是同一件事，也和「进 chat 默认看最新段」的口径统一。
+       */
+      set({
+        sessionFilter: { sessionId: r.session.id },
+        focusSessionId: r.session.id,
+        /** ★ v0.21.16：新会话 = 重新开始，写目标清掉（原目标此刻已被全归档规则归档了） */
+        writeTarget: null,
+        anchorHint: '',
+      });
+      return { ok: true, title: r.session.title };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+
+  async send(text, opts) {
+    const chatId = get().activeChatId;
+    if (!chatId) return;
+    // ★ 引用回复：调用方没显式给就取 store 里选中的那条，发完清掉
+    const replyTo = opts?.replyTo ?? get().replyTo ?? undefined;
+    /**
+     * ★★ v0.21.16：写目标 → `sessionId`。
+     *   `resolveWriteSessionId` 只在目标属于当前 chat 时返回 id，否则 null（= 落最新段）。
+     */
+    const sessionId = resolveWriteSessionId(get().writeTarget, chatId);
+    try {
+      const r = await api.send(chatId, text, { replyTo, attachments: opts?.attachments, ...(sessionId ? { sessionId } : {}) });
+      set((s) => {
+        const exists = s.messages.some((m) => m.id === r.userMessage.id);
+        /**
+         * ★★ v0.21.16：**发完把视图切到落点**，否则在「全部」视图里这句话会画在中部那个旧段的末尾，
+         *   滚到底根本看不到自己刚发的（和 v0.21.4 撤回那次「点了没反应」同款）。
+         *   ★ 只在对准了段的情况下切：没设写目标时用户可能正翻着旧段历史看，不许把他拽走。
+         */
+        const landed = (r as { sessionId?: string }).sessionId;
+        const landedHere = sessionId && landed && landed === sessionId;
+        return {
+          ...(exists ? s : { messages: sortMessages([...s.messages, r.userMessage]) }),
+          replyTo: null,
+          anchorHint: '',
+          ...(landedHere ? { sessionFilter: { sessionId: landed }, focusSessionId: landed } : {}),
+        };
+      });
+    } catch (e) {
+      get().setError((e as Error).message);
+    }
+  },
+
+  async stop(msgId) {
+    await api.stop(msgId).catch(() => undefined);
+  },
+
+  async retry(msgId) {
+    await api.retry(msgId).catch((e) => get().setError((e as Error).message));
+  },
+
+  /**
+   * ★ v0.21.5：续写。
+   *   ★ 别 `.catch()` 吞掉 —— 400「这条没有断点」/ 429「次数用完」都是要让人看见的原因，
+   *     和 v0.21.4 撤回那次踩的坑同一个形状（点了没反应 = 最贵的体验 bug）。
+   */
+  async continueMessage(msgId) {
+    await api.continueMessage(msgId).catch((e) => get().setError((e as Error).message));
+  },
+
+  /**
+   * 撤回一条消息。
+   *
+   * ★★ v0.21.4：以前这里只有 `await api.recall(...)`，**返回值连看都没看**，
+   *   本地 messages 一个字段都没动 —— 界面当然「点了没反应」。
+   *   现在按回执就地改：`deleted=1` + 正文清空（和 DTO 同一口径，别在本地留后门）。
+   *   WS 那边也会收到同一个事件，两条路都是幂等的。
+   */
+  async recall(msgId) {
+    try {
+      const r = await api.recall(msgId);
+      if (r?.ok === false) return;
+      set((s) => ({
+        messages: s.messages.map((m) => (m.id === msgId ? { ...m, deleted: 1, body: { text: '' }, usage: null } : m)),
+      }));
+    } catch (e) {
+      // ★ 别吞错：撤回失败要让人看见原因（超窗口 / 已经撤回过）
+      get().setError((e as Error).message);
+    }
+  },
+
+  /**
+   * 从这条消息分叉（DESIGN §5.2）。
+   * ★ 语义：新 session 起来、源 session 不归档；**两条时间线并存**。
+   *
+   *   以前这里的注释写「分叉后消息列表会变短」，但代码只是 `loadMessages(chatId)` ——
+   *   不带 session 过滤，列表根本没变短，注释和实现是两回事（`why` 里 L1 确实隔离了，
+   *   可屏幕上看起来什么都没发生）。现在：切到分叉出来的那一段 + 焦点滚过去，
+   *   分隔线上能看见「↘ 从 …岔出来」。
+   */
+  async fork(msgId) {
+    const chatId = get().activeChatId;
+    const target = get().messages.find((m) => m.id === msgId);
+    if (!chatId || !target) return { ok: false, error: '找不到这条消息' };
+    try {
+      const r = await api.fork(chatId, target.seq);
+      await get().loadMessages(chatId);
+      // ★ v0.21.11：同 newSession —— 分叉完直接看新岔出来的那一段
+      //   ★ v0.21.16：分叉产出的本来就是最新 active 段，写目标直接清（硬指它只会让提示条莫名常驻）
+      set({
+        sessionFilter: { sessionId: r.session.id },
+        focusSessionId: r.session.id,
+        writeTarget: null,
+        anchorHint: '',
+      });
+      return { ok: true, title: r.session.title };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  },
+
+  setReplyTo(id) {
+    set({ replyTo: id });
+  },
+
+  /**
+   * ★★ v0.21.6：报一条错（会自己消失，见 `App.tsx` 的 ErrorBar）。
+   *   ★ `errorAt` 用 `Date.now()` 而不是自增计数：跨标签页/刷新也单调，
+   *     而且「同一句错连报两次」也能拿到两个不同的值 —— 那种情况必须重新计时。
+   */
+  setError(msg) {
+    set({ error: msg, errorAt: Date.now() });
+  },
+
+  clearError() {
+    set({ error: null, errorAt: 0 });
+  },
+
+  hideNotice(id) {
+    set((s) => {
+      if (!id || s.hiddenNotices[id]) return {};
+      const next: Record<string, true> = { ...s.hiddenNotices, [id]: true };
+      const keys = Object.keys(next);
+      if (keys.length > HIDDEN_NOTICES_MAX) {
+        for (const k of keys.slice(0, keys.length - HIDDEN_NOTICES_MAX)) delete next[k];
+      }
+      saveHiddenNotices(next);
+      return { hiddenNotices: next };
+    });
+  },
+
+  restoreNotices(ids) {
+    set((s) => {
+      let changed = false;
+      const next = { ...s.hiddenNotices };
+      for (const id of ids) {
+        if (next[id]) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (!changed) return {};
+      saveHiddenNotices(next);
+      return { hiddenNotices: next };
+    });
+  },
+  // ★ v0.21.9：右侧栏（真源是 railContent / railTab，preview / filesOpen 是派生便利字段）
+  setRailTab(t) {
+    set({ railTab: t, railOpen: true, railContent: null });
+  },
+  setRailOpen(v) {
+    /**
+     * ★★ 2026-11-26：收起 / 展开都要**写进 localStorage**（`podchat.railOpen`）。
+     *
+     *   以前只改内存，于是「关掉之后刷新页面又回来了」。
+     *   关掉时仍然清 `railContent`（下次展开看到级 0，不是上次那篇预览）。
+     *   `try` 住是因为隐私模式 / 配额满时 `setItem` 会抛 —— 存不进去只是下次回到默认，
+     *   不该把点击本身搞挂。
+     */
+    try {
+      localStorage.setItem(RAIL_OPEN_KEY, serializeRailOpen(v));
+    } catch {
+      /* 存不进去就算了，不影响这次开关 */
+    }
+    set(v ? { railOpen: true } : { railOpen: false, railContent: null });
+  },
+  openRail(c) {
+    /**
+     * ★ 进级 1 要**同时**做三件事（吉米奈定稿轮抓到的断链就在这里）：
+     *   ① 记住内容 ② 展开侧栏 ③ 如果是从文件树进的，把页签切到「文件」。
+     *   少 ② 的话窄屏（sheet 关着）点完只剩一张关掉的卡片 —— 用户看到的是「什么都没发生」。
+     */
+    set((s) => ({
+      railContent: c,
+      railOpen: true,
+      railTab: c.kind === 'preview' ? 'files' : s.railTab,
+    }));
+  },
+  backToNav() {
+    set({ railContent: null });
+  },
+
+  // ★ v0.18：文件预览 / 抽屉 / 插入输入框
+  openPreview(path, agent) {
+    // 预览 = 级 1 内容；不再开独立浮层
+    set((s) => ({
+      railContent: { kind: 'preview', path, agent },
+      railOpen: true,
+      railTab: s.railTab === 'files' ? s.railTab : 'files',
+      preview: { path, agent },
+    }));
+  },
+  closePreview() {
+    set({ railContent: null, preview: null });
+  },
+  setFilesOpen(v) {
+    set(v ? { railTab: 'files', railOpen: true } : { railTab: 'members', railContent: null });
+  },
+  focusFiles(v) {
+    set({ railTab: 'files', railOpen: true, railContent: null, filesFocus: v });
+  },
+  injectComposer(text) {
+    set({ composerInject: { text, n: (get().composerInject?.n ?? 0) + 1 } });
+  },
+
+  async loadUnread() {
+    try {
+      const r = await api.unread();
+      const map: Record<string, number> = {};
+      for (const it of r.chats) map[it.chatId] = it.count;
+      set({ unread: map });
+    } catch {
+      /* 未读拉不到不影响主干 */
+    }
+  },
+
+  setLocked(v) {
+    set({ locked: v });
+  },
+
+  setLanAuthRequired(v) {
+    set({ lanAuthRequired: v });
+  },
+
+  /**
+   * 改偏好：先把本地改了（开关立刻响应），再写服务端。
+   * ★ 写失败要把本地回滚 —— 否则界面显示「开了」、库里还是关的，下次刷新打脸。
+   */
+  async savePrefs(patch) {
+    const before = get().prefs;
+    const next = { ...before, ...patch };
+    set({ prefs: next });
+    // 外观先本地生效（不等网络）；保存失败再回滚
+    applyTheme(next.theme);
+    try {
+      const r = await api.savePrefs(patch);
+      if (r?.prefs) {
+        set({ prefs: r.prefs });
+        applyTheme(r.prefs.theme);
+      }
+    } catch {
+      set({ prefs: before });
+      applyTheme(before.theme);
+      throw new Error('偏好保存失败');
+    }
+  },
+
+  agentOf(id) {
+    if (!id) return undefined;
+    return get().agents.find((a) => a.id === id);
+  },
+
+  chatOf(id) {
+    if (!id) return undefined;
+    return get().chats.find((c) => c.id === id);
+  },
+
+  /** 时间线视图模型（按 session 分段；filter 非空时只留那一段） */
+  timeline() {
+    return assembleView({
+      messages: get().messages,
+      sessions: get().sessions,
+      filter: get().sessionFilter,
+      activeSessionId: activeSessionIdOf(get().sessions),
+    });
+  },
+
+  activeSessionId() {
+    return activeSessionIdOf(get().sessions);
+  },
+}));
+
+function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | ((s: State) => Partial<State>)) => void, get: () => State): void {
+  const t = ev.t as string;
+  const chatId = ev.chatId as string | undefined;
+  const active = get().activeChatId;
+  const sameChat = !chatId || chatId === active;
+
+  switch (t) {
+    case 'message': {
+      const msg = ev.msg as Message;
+      if (!msg) return;
+      /**
+       * ★ 2026-12-01（六月报的「左栏非当前会话看不到最近消息」）：
+       *   以前这里对非当前 chat 直接 return，左栏预览永远停在 bootstrap 那一份。
+       *   现在先把可见消息折成 `last_message` 更新 `chats`（排序走 `sortChats()`），
+       *   再决定要不要更新当前会话的消息流。
+       *   ★ queued 占位 / tool_result / pass 折不出 preview，不顶掉旧预览。
+       */
+      const preview = previewOfMessage(msg);
+      if (preview) {
+        set((s) => ({
+          chats: s.chats.map((c) =>
+            c.id === msg.chatId ? { ...c, last_message: preview, updated_at: preview.at } : c,
+          ),
+        }));
+      }
+      if (msg.chatId !== active) return;
+      set((s) => {
+        const idx = s.messages.findIndex((m) => m.id === msg.id);
+        const next = idx >= 0 ? s.messages.map((m, i) => (i === idx ? msg : m)) : [...s.messages, msg];
+        const streaming = { ...s.streaming };
+        delete streaming[msg.id];
+        const reasoning = { ...s.reasoning };
+        delete reasoning[msg.id];
+        return { messages: sortMessages(next), streaming, reasoning };
+      });
+      break;
+    }
+    case 'message_status': {
+      if (!sameChat) return;
+      const msgId = ev.msgId as string;
+      const status = ev.status as Message['status'];
+      /**
+       * ★ v0.21.4：撤回是**事件**，不是状态变更。
+       *   以前这条广播里 status 还是 `done`，前端只认 status，于是「撤回」在别的窗口里
+       *   完全看不出来（要刷新一次才会整条消失）。
+       */
+      if (ev.deleted) {
+        set((s) => ({
+          messages: s.messages.map((m) => (m.id === msgId ? { ...m, deleted: 1, body: { text: '' }, usage: null } : m)),
+        }));
+        return;
+      }
+      set((s) => ({
+        messages: s.messages.map((m) => (m.id === msgId ? { ...m, status } : m)),
+      }));
+      break;
+    }
+    case 'stream': {
+      if (!sameChat) return;
+      const msgId = ev.msgId as string;
+      const delta = ev.delta as string;
+      const channel = (ev.channel as string) || 'text';
+      if (channel === 'reasoning') {
+        set((s) => ({ reasoning: { ...s.reasoning, [msgId]: (s.reasoning[msgId] || '') + delta } }));
+      } else {
+        set((s) => ({
+          streaming: { ...s.streaming, [msgId]: (s.streaming[msgId] || '') + delta },
+          messages: s.messages.map((m) => (m.id === msgId ? { ...m, status: 'streaming' } : m)),
+        }));
+      }
+      break;
+    }
+    case 'stream_end': {
+      if (!sameChat) return;
+      const msgId = ev.msgId as string;
+      const usage = ev.usage as Message['usage'];
+      set((s) => {
+        const streaming = { ...s.streaming };
+        const reasoning = { ...s.reasoning };
+        const text = streaming[msgId];
+        const reas = reasoning[msgId];
+        delete streaming[msgId];
+        delete reasoning[msgId];
+        return {
+          streaming,
+          reasoning,
+          messages: s.messages.map((m) =>
+            m.id === msgId
+              ? { ...m, usage: usage ?? m.usage, body: { ...m.body, text: text !== undefined ? text : m.body.text, reasoning: reas ?? m.body.reasoning } }
+              : m,
+          ),
+        };
+      });
+      break;
+    }
+    case 'queue': {
+      if (!sameChat) return;
+      set({ queue: (ev.items as State['queue']) || [] });
+      break;
+    }
+    case 'typing': {
+      if (!sameChat) return;
+      const agentId = ev.agentId as string;
+      const on = !!ev.on;
+      set((s) => ({ typing: { ...s.typing, [agentId]: on } }));
+      break;
+    }
+    case 'message_updated': {
+      // 识图描述回来了（DESIGN §22）：只替换这一条，不动别的
+      const msg = ev.msg as Message;
+      if (!msg || msg.chatId !== active) break;
+      set((s) => ({ messages: s.messages.map((m) => (m.id === msg.id ? msg : m)) }));
+      break;
+    }
+    case 'chats_changed': {
+      /**
+       * ★★ v0.21.20：三件一起修（评审 §3.5）。
+       *   ① `ev.chatId` 以前完全被忽略 —— 别人改的是别的会话也要重拉当前这条（白拉 200 条）；
+       *   ② `chats` 列表没跟着刷（跨标签改名 / 置顶 / 归档不传播）；
+       *   ③ `active` 为 null 时以前调 `loadMessages('')` → `/api/chats//messages`，
+       *      服务端这版起会回 404（v0.21.20 补的入口校验），于是界面弹红条。
+       *      **没有活动会话时就该什么都不做**，而不是拿空字符串去问。
+       */
+      void get().refreshStore();
+      break;
+    }
+    case 'stickers_changed': {
+      /**
+       * ★ v0.22：表情库变了（任何一个标签页 / 第二个窗口改的都算）。
+       *   正文里的 `[标签]` 是前端按映射表渲染的，不重拉就一直是旧表。
+       *   ★ 这里**只重拉表情表**，不碰 store / ws —— 跟 `refreshStore` 同一条纪律。
+       */
+      void refreshStickers();
+      break;
+    }
+    case 'safe_mode': {
+      /**
+       * ★ v0.12 刹车总开关：**重拉 bootstrap 拿最新 rules**。
+       *
+       *   为什么不就地改 store 里那份 chat.rules：`safe_mode_until` 是服务端算的时间戳，
+       *   本地拼一个会和「自动过期」的口径漂。重拉是最省心的 —— 这条事件很少发生，
+       *   一次 bootstrap 的代价可以忽略。
+       */
+      // ★★ v0.21.18：这里**必须用 refreshStore()**，不能 boot() ——
+      //   这是在 WS 事件回调里，boot() 会在 socket 自己的回调里再建一条 socket，
+      //   旧的不关 → 每个后续事件被处理两遍（评审小克点出来的）。
+      void get().refreshStore();
+      break;
+    }
+    case 'session_changed': {
+      // 后端开了新会话/分叉/归档：重拉 sessions，别让切换器显示过期列表
+      if (!sameChat) break;
+      void api
+        .sessions(chatId ?? active ?? '')
+        .then((list) => {
+          const sessions = list ?? [];
+          set((s) => {
+            /**
+             * ★★ v0.21.16：目标段被归档（本端或别端）→ **就地清**，别等发送时吃 409。
+             *   ★ 只在「目标不在 active 列表里」时才清 —— **不能收到 `session_changed` 就清**：
+             *     「取消归档并继续」刚设完目标时，WS 可能先推一条更早的归档事件（小克点的竞态）。
+             */
+            const want = resolveWriteSessionId(s.writeTarget, s.activeChatId);
+            const stillActive = want ? sessions.some((x) => x.id === want && x.status === 'active') : false;
+            const drop = !!want && !stillActive;
+            return { sessions, ...(drop ? { writeTarget: null, anchorHint: '' } : {}) };
+          });
+        })
+        .catch(() => undefined);
+      break;
+    }
+    case 'unread': {
+      const cid = ev.chatId as string;
+      const count = Number(ev.count ?? 0);
+      if (cid && cid !== active) set((s) => ({ unread: { ...s.unread, [cid]: count } }));
+      break;
+    }
+    case 'turn_continue': {
+      // 自动接力：本子轮又抽到人了，刷新一下队列视图就行
+      break;
+    }
+    case 'lock': {
+      set({ locked: !!ev.locked });
+      break;
+    }
+    default:
+      break;
+  }
+}
