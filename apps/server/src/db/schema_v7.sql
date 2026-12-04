@@ -1,0 +1,23 @@
+-- v7：抽签元数据（千问第五轮评审："pooled 抽签必须可复现、可解释"）
+--
+-- 问题：`PickResult.seedUsed` 算出来了，但**没落库**；`round_seed` 默认 0 → 实际走
+--   `Date.now() % 100000`，每轮都不同。后果是「它凭什么说话」事后查不了，
+--   也没法「重放这一轮」。
+--
+-- 补两列（走 index.ts 的 ensureColumn，SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS）：
+--   pick_json   —— 这一轮谁被抽中、候选池是谁、seed 多少、为什么
+--   pick_reason —— 冗余一个可索引的短标签（mention / pooled / empty_pool / ...），
+--                  方便「这个群最近为什么老是没人说话」这种查询
+--
+-- ★ 为什么挂在 user 消息上而不是 agent 消息上：
+--   抽签是**一条用户消息触发的那一轮**的属性，一轮里可能抽 3 个人、也可能一个都没抽到。
+--   挂在 agent 消息上，「没人被抽中」那一轮就无处可记。
+--
+-- ★ 历史行这两列都是 NULL，UI 上不显示「抽签理由」，绝不回填（同 v0.9 单价快照的口径）。
+--
+-- ★★ 本文件**故意只有注释、没有 SQL**：
+--    第一版把 `CREATE INDEX ... ON messages(pick_reason)` 写在这里，
+--    而 migrate 的顺序是「先跑所有 schema 文件、再 ensureColumn 加列」——
+--    于是索引在一个还不存在的列上建，直接 `no such column: pick_reason`，**整个库起不来**。
+--    索引改到 index.ts 里 ensureColumn 之后建（见 schemaV7Index 那段）。
+--    这个坑留在这里当记录：schema 文件的执行时机不是「想当然的最后」。
