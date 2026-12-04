@@ -1,0 +1,240 @@
+// 启动入口：数据目录、迁移、reconcile、端口探测、静态资源、WS
+//
+// Created by Zhili
+// Executive Produced by June
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { appRoot, DEFAULT_PORT, ensureDirs, HOST } from './config.js';
+import { APP_VERSION as VERSION } from './version.js';
+import { closeDb, getDb, migrate } from './db/index.js';
+import { reconcileStale } from './core/repo.js';
+import { buildFastify } from './api/app.js';
+import { registerRoutes } from './api/routes.js';
+import { attachWs, closeWs } from './api/ws.js';
+import { seedIfEmpty } from './core/seed.js';
+import { keyring } from './crypto/envelope.js';
+import { autoUnlockCandidates, unlockAuto } from './crypto/vault.js';
+import { getSetting } from './core/repo.js';
+import { readAutolockMinutes, shouldAutoLock } from './core/autolock.js';
+import { activateLan, lanUrls, localIPv4, readLanConfig } from './core/lan.js';
+
+/** ★ v0.21.21：版本号必须和 package.json 的 ersion 一致（发布脚本读它写 SHA256SUMS 旁边的说明） */
+
+const startedAt = Date.now();
+
+function log(...args: unknown[]): void {
+  // eslint-disable-next-line no-console
+  console.log(...args);
+}
+
+function bigBanner(url: string, extra: string[] = []): void {
+  const lines = ['', '='.repeat(64), `  PodChat v${VERSION} 已启动`, `  →  ${url}`, ...extra.map((e) => `     ${e}`), '='.repeat(64), ''];
+  // eslint-disable-next-line no-console
+  console.log(lines.join('\n'));
+}
+
+async function findFreePort(start: number, attempts = 20, host = HOST): Promise<number> {
+  for (let i = 0; i < attempts; i++) {
+    const port = start + i;
+    const free = await new Promise<boolean>((resolve) => {
+      const srv = http.createServer();
+      srv.once('error', () => resolve(false));
+      srv.once('listening', () => srv.close(() => resolve(true)));
+      srv.listen(port, host);
+    });
+    if (free) return port;
+  }
+  throw new Error(`端口 ${start}~${start + attempts - 1} 都被占用`);
+}
+
+/**
+ * 自动模式：读 configHome/master.key 直接解锁。
+ *
+ * ★★ v0.21.4：**不再「拿到文件就当解开了」**。
+ *   出事那次 `crypto.mode=auto`，可库里的 provider key 是用口令包的 ——
+ *   旧实现不校验就直接 setKek，keyring 显示已解锁，实际每条 key 都解不开，
+ *   用户看到的是「provider 配置不可用」。现在交给 `unlockAuto()` 用哨兵判：
+ *   对不上就退回口令模式并说清楚，而不是假装成功。
+ */
+function maybeAutoUnlock(): void {
+  const mode = getSetting('crypto.mode')?.plain;
+  if (mode !== 'auto') return;
+  const keys = autoUnlockCandidates({ ensure: false });
+  if (keys.length === 0) {
+    log('[crypto] 自动模式，但 configHome 里没有 master.key —— 保持锁定，请用口令解锁');
+    return;
+  }
+  const r = unlockAuto(keys[0]!);
+  if (r.ok) log('[crypto] 自动模式已解锁（master.key 来自 configHome，不在 data/ 内）');
+  else log(`[crypto] 自动解锁失败：${r.reason}`);
+}
+
+async function main(): Promise<void> {
+  const dirs = ensureDirs();
+  log(`[boot] data dir: ${dirs.data}`);
+
+  const db = getDb();
+  migrate(db);
+  log(`[boot] schema ok`);
+
+  // ★ 启动 reconcile：streaming/queued → interrupted（P0 硬门槛）
+  const fixed = reconcileStale();
+  if (fixed > 0) log(`[boot] reconcile: ${fixed} 条未完成消息 → interrupted`);
+
+  maybeAutoUnlock();
+  await seedIfEmpty();
+
+  /**
+   * ★ v0.19：清理「指向不存在 agent」的省电档 key（幂等）。
+   *   便携包恢复 / 手工改库之后 agentId 可能变；读时虽然会忽略，但留着只会越积越多。
+   */
+  try {
+    const { pruneOrphanAltModels } = await import('./core/modeltier.js');
+    const n = pruneOrphanAltModels();
+    if (n > 0) log(`[boot] 模型档位：清掉 ${n} 条孤儿省电档`);
+  } catch (e) {
+    log(`[boot] 模型档位清理跳过：${(e as Error).message}`);
+  }
+
+  /**
+   * ★ v0.15.0：给存量 agent 回填发布名（幂等）。
+   *   分配点在「agent 创建时」，但升级上来的库没有映射行 —— 不回填的话静态段渲染不出
+   *   发布路径，而写权限闸只放行冻结名（评审二轮第 1 条）。回填走同一个分配器：
+   *   磁盘 ∪ 映射查重、同步写。
+   */
+  try {
+    const { backfillPublishDirs, publishRootIsFile } = await import('./core/publish.js');
+    const { listAgents } = await import('./core/repo.js');
+    const n = backfillPublishDirs(listAgents().map((a) => ({ id: a.id, handle: a.handle, created_at: a.created_at })));
+    if (n > 0) log(`[boot] 发布区：给 ${n} 个存量 agent 补了发布名`);
+    if (publishRootIsFile()) log('[boot] 发布区：shared/agents 被一个同名文件占住了，agent 写不进去（设置 → 共享区 删掉它）');
+  } catch (e) {
+    log(`[boot] 发布区回填跳过：${(e as Error).message}`);
+  }
+
+  /**
+   * ★ v0.14（DESIGN v0.14 §8.2）：文件索引的**启动扫描**。
+   *
+   *   为什么必须有它：v0.14 唯一的「公开文件」入口就是老大往 `data\files\shared\` 拖文件 ——
+   *   没有上传事件、没有 watcher。不扫的话，拖进去的文件**永远搜不到**。
+   *   这是纯懒判定的兜底（mtime+size 变了才重索引），不引入文件监听。
+   */
+  try {
+    const { sweepDisk } = await import('./core/files.js');
+    const { sweepFileIndex, sweepExtraRoots } = await import('./core/fileindex.js');
+    const { readExtraRoots } = await import('./core/extrapaths.js');
+    const { listAgents } = await import('./core/repo.js');
+    const ids = listAgents().map((a) => a.id);
+    const disk = sweepDisk(ids);
+    const idx = sweepFileIndex(ids);
+    // ★ v0.14.6：用户挂的额外只读区也要进索引（否则「读得到搜不到」）
+    const ex = sweepExtraRoots(readExtraRoots());
+    if (disk.tmp > 0 || disk.purged > 0) log(`[boot] 文件清理：${disk.tmp} 个 .tmp、${disk.purged} 个超龄回收站文件`);
+    if (idx.indexed > 0 || idx.removed > 0) log(`[boot] 文件索引：扫了 ${idx.scanned} 个，补索引 ${idx.indexed}，摘掉 ${idx.removed}`);
+    if (ex.indexed > 0 || ex.removed > 0) log(`[boot] 额外只读区：扫了 ${ex.scanned} 个，补索引 ${ex.indexed}，摘掉 ${ex.removed}`);
+  } catch (e) {
+    // 文件功能坏了不该让服务起不来
+    log(`[boot] 文件扫描跳过：${(e as Error).message}`);
+  }
+
+  /**
+   * ★ 局域网模式（DESIGN §11.3 / §25）：绑哪个地址只看**启动时**这一眼。
+   *
+   *   三种情况：
+   *     PODCHAT_LAN_STRICT_LOOPBACK=1 —— 只给验收用：仍绑回环，但连回环也要求令牌
+   *     lan.enabled = 1              —— 绑 0.0.0.0，强制令牌
+   *     其它                          —— 绑回环，跟以前一模一样
+   *
+   *   开关改了要重启 —— 因为 Fastify 的 listen 已经发生，改库影响不到这一轮。
+   *   所以设置页那句「改完需要重启」是真的，不是偷懒。
+   */
+  const strictLoop = process.env.PODCHAT_LAN_STRICT_LOOPBACK === '1';
+  const lanCfg = readLanConfig();
+  const useLan = lanCfg.enabled && !strictLoop;
+  const bindHost = process.env.HOST || (useLan ? '0.0.0.0' : '127.0.0.1');
+  const binding: 'loopback' | 'lan' = bindHost === '0.0.0.0' || bindHost === '::' ? 'lan' : 'loopback';
+  activateLan(binding, lanCfg.token, strictLoop);
+
+  const port = await findFreePort(DEFAULT_PORT, 20, bindHost);
+  const app = buildFastify(port);
+  registerRoutes(app, { version: VERSION, startedAt });
+
+  await app.listen({ port, host: bindHost });
+  const raw = app.server as http.Server;
+  const localOrigins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  if (binding === 'lan') for (const ip of localIPv4()) localOrigins.push(`http://${ip}:${port}`);
+  attachWs(raw, localOrigins);
+
+  const url = `http://127.0.0.1:${port}`;
+  const extra: string[] = [];
+  if (port !== DEFAULT_PORT) extra.push(`★ 端口 ${DEFAULT_PORT} 被占，已顺延到 ${port}`);
+  if (binding === 'lan') {
+    extra.push('⚠ 已暴露到局域网：只有带令牌的地址能用，别把这个端口映射到公网');
+    for (const u of lanUrls(port, lanCfg.token)) extra.push(`  ${u}`);
+    if (localIPv4().length === 0) extra.push('  （没探到局域网 IPv4 地址，可能没连网）');
+  }
+  bigBanner(url, extra);
+  /**
+   * ★ v0.16：写 `<data>/.runtime.json`。
+   *
+   *   便携包要回答三个问题：**服务起来没有、在哪个端口、PID 是多少**。
+   *   以前只有控制台大字打 URL —— 启动器（另一个进程）读不到，只能用「猜端口 + 试探」，
+   *   而端口被占会自动顺延，猜出来的结果就是「浏览器打开了别人的服务」。
+   *
+   *   ★ 先删后写：崩溃留下的旧文件不能冒充这一轮（启动器还会校验 pid 是否活着）。
+   *   ★ 只是**辅助信息**：启动器读到端口后仍然要打一次 `/api/health` 确认，
+   *     不能只信文件（文件可以骗人，进程不会）。
+   */
+  const runtimeFile = path.join(dirs.data, '.runtime.json');
+  try {
+    fs.rmSync(runtimeFile, { force: true });
+    fs.writeFileSync(
+      runtimeFile,
+      JSON.stringify({ port, pid: process.pid, startedAt, url, appRoot: appRoot(), version: VERSION }, null, 2),
+      'utf8',
+    );
+  } catch (e) {
+    log(`[boot] 写 .runtime.json 失败（不影响使用）：${(e as Error).message}`);
+  }
+  if (keyring.locked) log('[crypto] 当前锁定（口令模式）：请在页面输入口令解锁，provider key 才能解密使用');
+
+  // 空闲自动锁（v0.14.9：分钟级设置项，0 = 从不上锁）
+  // ★ 每 60 秒看一眼，**设置现读** —— 改完不用重启；锁的时候日志写实际档位。
+  setInterval(() => {
+    const minutes = readAutolockMinutes();
+    if (!shouldAutoLock({ locked: keyring.locked, mode: keyring.unlockMode, idleMs: keyring.idleMs(), minutes })) return;
+    keyring.lock();
+    log(minutes === 0 ? '[crypto] 已锁定（手动）' : `[crypto] 空闲 ${minutes} 分钟，已自动锁定`);
+  }, 60_000).unref();
+
+  // 静态资源路径打印（调试用）
+  const webDist = path.join(appRoot(), 'dist', 'web');
+  if (fs.existsSync(webDist)) log(`[boot] web dist: ${webDist}`);
+  else log(`[boot] web dist 不存在（开发期走 vite dev）: ${webDist}`);
+
+  const shutdown = (sig: string) => {
+    log(`\n[shutdown] ${sig}`);
+    try {
+      // ★ v0.16：退出时把「我在这儿」的标记撤掉，别让启动器以为还活着
+      try {
+        fs.rmSync(path.join(dirs.data, '.runtime.json'), { force: true });
+      } catch {
+        /* 删不掉就算了，启动器会校验 pid */
+      }
+      closeWs();
+      void app.close();
+      closeDb();
+    } finally {
+      process.exit(0);
+    }
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+main().catch((e) => {
+  // eslint-disable-next-line no-console
+  console.error('[fatal]', e);
+  process.exit(1);
+});
