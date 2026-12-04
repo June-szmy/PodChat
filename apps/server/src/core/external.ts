@@ -1,0 +1,171 @@
+// 外部 agent 通道：key、设置、读取窗口（DESIGN v0.20 v2.5 §2.1 / §3.5 / §4.3）
+//
+// Created by Zhili
+// Executive Produced by June
+import crypto from 'node:crypto';
+import { getDb } from '../db/index.js';
+import { getSetting, setSetting } from './repo.js';
+
+/**
+ * 外部 agent 能看到的消息 kind（白名单）。
+ *
+ * ★ 只写一处：读取过滤（§4.5）和未读计数（§5.8）都从这里派生——
+ *   两处各写一份就是下一次口径漂移。
+ */
+export const EXT_READ_KINDS = ['text', 'image', 'file', 'sticker'] as const;
+
+/** 读取窗口：最近 50 条**可读消息**（六月 2026-12-02 拍板）。 */
+export const EXT_READ_WINDOW = 50;
+
+/** 外部通道的设置项（全部全局，不按群覆盖）。 */
+export interface ExternalSettings {
+  /** 总开关，默认关（'0'）。 */
+  enabled: boolean;
+  /** @ 外部时其他人闭嘴（'0'，默认）= B 案；'1' = A 案。 */
+  mentionPassthrough: boolean;
+  /** 两次成功开轮的最小间隔（秒），默认 30；0 = 关掉这道闸。 */
+  cooldownSec: number;
+  /** 每 5 分钟最多开几轮，默认 5；0 = 关掉这道闸。 */
+  quotaPer5min: number;
+  /** 每群最多几个外部成员，默认 1，范围 1..10。 */
+  maxPerChat: number;
+  /**
+   * ★★ v1.1：**L3 辅助管理**总开关（默认关）。
+   *
+   *   L3 = `stats`（读聚合统计）+ `note`（写一条 system_note）。
+   *   ★ 和 L2（开轮）**分开**：开轮已经有三道闸（冷却/配额/刹车），
+   *     而 L3 是新能力，默认必须关 —— 六月睡醒看到它开着会不高兴。
+   *   ★ 生效条件是 **全局 ∧ 本群**（`rules_json.external_admin`）：两级都为真才放行。
+   *     只给全局开关的话，「这个群不想让外部 agent 写笔记」就没法单独关。
+   */
+  allowAdmin: boolean;
+}
+
+function num(key: string, dflt: number, min: number, max: number): number {
+  const raw = getSetting(key)?.plain;
+  const n = raw == null || raw === '' ? dflt : Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return dflt;
+  return Math.min(max, Math.max(min, n));
+}
+
+export function getExternalSettings(): ExternalSettings {
+  return {
+    enabled: (getSetting('external.enabled')?.plain ?? '0') === '1',
+    mentionPassthrough: (getSetting('external.mention_passthrough')?.plain ?? '0') === '1',
+    cooldownSec: num('external.cooldown_sec', 30, 0, 3600),
+    quotaPer5min: num('external.quota_per_5min', 5, 0, 1000),
+    maxPerChat: num('external.max_per_chat', 1, 1, 10),
+    /** ★ v1.1：L3 辅助管理，默认**关** */
+    allowAdmin: (getSetting('external.allow_admin')?.plain ?? '0') === '1',
+  };
+}
+
+export function setExternalSettings(patch: Partial<ExternalSettings>): ExternalSettings {
+  if (patch.enabled !== undefined) setSetting('external.enabled', { plain: patch.enabled ? '1' : '0' });
+  if (patch.mentionPassthrough !== undefined) setSetting('external.mention_passthrough', { plain: patch.mentionPassthrough ? '1' : '0' });
+  if (patch.cooldownSec !== undefined) setSetting('external.cooldown_sec', { plain: String(clampInt(patch.cooldownSec, 0, 3600)) });
+  if (patch.quotaPer5min !== undefined) setSetting('external.quota_per_5min', { plain: String(clampInt(patch.quotaPer5min, 0, 1000)) });
+  if (patch.maxPerChat !== undefined) setSetting('external.max_per_chat', { plain: String(clampInt(patch.maxPerChat, 1, 10)) });
+  if (patch.allowAdmin !== undefined) setSetting('external.allow_admin', { plain: patch.allowAdmin ? '1' : '0' });
+  return getExternalSettings();
+}
+
+function clampInt(v: number, min: number, max: number): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+// ---------------------------------------------------------------- key
+
+export interface GeneratedKey {
+  /** 明文，只在创建响应里出现一次；永不落库。 */
+  secret: string;
+  /** sha256(secret) 的 hex。 */
+  hash: string;
+  /** `pk_ext_` + 随机段前 6 位，给日志/界面认。 */
+  prefix: string;
+}
+
+export function generateExternalKey(): GeneratedKey {
+  const secret = `pk_ext_${crypto.randomBytes(32).toString('base64url')}`;
+  return { secret, hash: hashExternalKey(secret), prefix: secret.slice(0, 13) };
+}
+
+export function hashExternalKey(secret: string): string {
+  return crypto.createHash('sha256').update(secret, 'utf8').digest('hex');
+}
+
+/** 形状校验：不匹配直接 401 `malformed`，不查库。 */
+export function looksLikeExternalKey(s: string): boolean {
+  return /^pk_ext_[A-Za-z0-9_-]{43}$/.test(s);
+}
+
+// ---------------------------------------------------------------- 读取窗口
+
+export interface WindowBounds {
+  /** 权限底（排他）：`seq > floor` 才是可见的。 */
+  floor: number;
+  /** 增量起点（排他）：`max(游标, floor)`。 */
+  readStart: number;
+  /** 窗口起点 = floor（回执里的 `windowStart`）。 */
+  windowStart: number;
+  window: number;
+}
+
+/**
+ * 权限底 `floor`（§4.3.1，v2.5 定稿口径）。
+ *
+ *   `floor` = 「第 51 近的那条**可读消息**」的 seq（不足 51 条 → `joined_seq`），
+ *   再与 `joined_seq` 取大。判断一律 `seq > floor`（排他），所以正好包含最近 50 条可读消息。
+ *
+ * ★ 别用「50 条里最小 seq」当 floor：配 `seq >` 会少一条（第五轮小克 + 猫猫抓到的 off-by-one）。
+ * ★ `scope=session` 时窗口按**该段**算，不是按整个 chat —— 否则读旧段恒空。
+ */
+export function floorOf(chatId: string, agentId: string, opts: { scope?: 'all' | 'session'; sessionId?: string } = {}): number {
+  const db = getDb();
+  const joined = (db.prepare('SELECT joined_seq FROM chat_members WHERE chat_id=? AND member_id=?').get(chatId, agentId) as
+    | { joined_seq: number }
+    | undefined)?.joined_seq ?? 0;
+
+  const kinds = EXT_READ_KINDS.map((k) => `'${k}'`).join(',');
+  const sessionFilter = opts.scope === 'session' && opts.sessionId ? 'AND session_id = ?' : '';
+  const params: (string | number)[] = opts.scope === 'session' && opts.sessionId ? [chatId, opts.sessionId] : [chatId];
+  const rows = db
+    .prepare(
+      `SELECT seq FROM messages
+        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kinds}) ${sessionFilter}
+        ORDER BY seq DESC LIMIT ${EXT_READ_WINDOW + 1}`,
+    )
+    .all(...params) as unknown as { seq: number }[];
+
+  const prev = rows.length > EXT_READ_WINDOW ? rows[EXT_READ_WINDOW].seq : 0;
+  return Math.max(joined, prev);
+}
+
+export function windowBounds(
+  chatId: string,
+  agentId: string,
+  cursor: number,
+  opts: { scope?: 'all' | 'session'; sessionId?: string } = {},
+): WindowBounds {
+  const floor = floorOf(chatId, agentId, opts);
+  return { floor, readStart: Math.max(cursor, floor), windowStart: floor, window: EXT_READ_WINDOW };
+}
+
+/**
+ * 外部口径的未读（§5.8）：和读取口用同一个 `floor`，且**排除自己发的**。
+ * ★ 写不推游标，但「先读后写」不能让自己那条变成未读。
+ */
+export function extUnread(chatId: string, agentId: string, cursor: number): number {
+  const floor = floorOf(chatId, agentId);
+  const kinds = EXT_READ_KINDS.map((k) => `'${k}'`).join(',');
+  const row = getDb()
+    .prepare(
+      `SELECT COUNT(*) AS n FROM messages
+        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kinds})
+          AND seq > ? AND (sender_id IS NULL OR sender_id <> ?)`,
+    )
+    .get(chatId, Math.max(cursor, floor), agentId) as { n: number };
+  return row.n;
+}
