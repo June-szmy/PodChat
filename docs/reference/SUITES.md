@@ -122,5 +122,6 @@
 | v0.21.12 消息菜单（动作表 id/顺序/disabled / 选区两项排最前 / prompt 带说话人 / Markdown 格式 / 一份表两处渲染） | 58 | `scripts/accept-menu.mjs` |
 | v0.21.13 计数对账（账本自检 / 名字集合 / SUITES.md 漂移 / --write 幂等 / --table 只读） | 17 | `scripts/accept-counts.mjs` |
 | v0.21.13 Markdown 第二轮（真渲染 XSS 14 / chip 修好 / GFM 表格 / 链接文字不包 chip / 工具卡 chipsOnly） | 54 | `scripts/accept-markdown.mjs` |
+| v1.4.0 agent 默认值（前端 max_tokens 兜底 65536 / 与后端同口径 / 两处变异必红） | 20 | `scripts/accept-agent-defaults.mjs` |
 
-**合计：115 套 / 3944 项**
+**合计：116 套 / 3964 项**
