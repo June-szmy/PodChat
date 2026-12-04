@@ -1,0 +1,126 @@
+# 验收套件清单（生成物）
+
+> **这个文件由 `node scripts/accept-count.mjs --write` 生成，别手改。**
+> 真源 = `tmp/accept-count.json`（跑 `accept-parallel` / `accept-all` 产生）
+>        + `scripts/lib/suites.mjs` 的清单顺序；`accept-count` 会核对两边。
+> 历史 changelog 里的数字是**当时**的，不跟着改（那是历史记录）。
+
+| 套 | 项数 | 脚本 |
+|---|---|---|
+| P0 冒烟（20 轮 mock + 留存 + usage） | 11 | `scripts/smoke-p0.mjs` |
+| P0 interrupt（流式中途 kill → reconcile） | 8 | `scripts/accept-reconcile.mjs` |
+| P0 real provider（openai-compat 假端点：SSE/usage/tool_calls/错误码） | 22 | `scripts/accept-openai.mjs` |
+| P1（pooled / LRU / mention 整词） | 9 | `scripts/accept-p1.mjs` |
+| P1（串行队列四边界：超时/追加/停止/崩溃） | 24 | `scripts/accept-queue.mjs`（串行） |
+| P1（信封加密 + pass 管线 + 多 agent 各自回复） | 24 | `scripts/accept-p1b.mjs` |
+| P1（硬刹车七条 + 自动接力） | 24 | `scripts/accept-brakes.mjs` |
+| P1/P2（引用回复 / Markdown / 为什么这么说 / 三层用量 / 未读） | 35 | `scripts/accept-interactions.mjs` |
+| P2a（记忆三层 / 检索 / persona 护栏） | 32 | `scripts/accept-p2a.mjs` |
+| §8.5 三步验收（整句检索 / 自动注入 / 查重 / tool_result） | 34 | `scripts/accept-recall.mjs` |
+| v0.5.3 判重三选一 + 归档反思 + 二字词边界 | 36 | `scripts/accept-dedupe.mjs` |
+| P1（改口令 DEK 重包裹） | 12 | `scripts/accept-passphrase.mjs` |
+| 摘要质量（prompt 日期渲染 / 过滤 / 增量 / 日期自愈 / 防造假日） | 57 | `scripts/accept-summary.mjs` |
+| 摘要触发（锚点积压 / 三态开关 / 冷却） | 10 | `scripts/accept-summary-trigger.mjs` |
+| 群规则来源（全局默认 / 每群 inherit·custom / 刹车不跟全局） | 13 | `scripts/accept-rules-scope.mjs` |
+| 成本面板（价目 / 计价精度 / 缓存价 / 四维聚合 / 按用途） | 52 | `scripts/accept-cost.mjs` |
+| 拖拽发图 / 粘贴 / 自定义头像（上传契约 + blob 读写一致） | 30 | `scripts/accept-attach.mjs` |
+| 会话分叉（源不归档 / 不复制消息 / L1 按 session 隔离） | 38 | `scripts/accept-fork.mjs` |
+| 会话段时间线（点新会话真的「打开」新会话：分段 / 切换 / 广播） | 53 | `scripts/accept-timeline.mjs` |
+| @ 的边界 + 调用数上界 + 抽签可复现（无效@ / 截断 / @all / 代码块 / 引用块） | 33 | `scripts/accept-mention-edges.mjs` |
+| 用户资料卡 + 群编辑 + L3 块调整（改名流到各处 / user 块搬迁 / 成员边界） | 56 | `scripts/accept-user-profile.mjs` |
+| 工具调用折叠卡片（归属规则 / 游离不丢 / 失败标红 / 并行多工具） | 21 | `scripts/accept-toolcard.mjs` |
+| 手机端会话段抽屉（CSS 覆盖生效 / 只滚一处 / 桌面下拉没被误伤 / 死代码已删） | 10 | `scripts/accept-mobile-sheet.mjs` |
+| 外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致） | 23 | `scripts/accept-ext-audit.mjs` |
+| 思考保留 + 发言间隔（多跳累计 / 末跳并入 / 截断 / splitByBreaks 边界 / emoji 单位） | 22 | `scripts/accept-reason-seg.mjs` |
+| 工具描述缺陷六条（围栏分根 / 删 send_sticker / because 不进正文 / 两个写根 / limit 语义 / 注入块短 id） | 25 | `scripts/accept-toolcopy.mjs` |
+| 连聊 N 轮（读回规则 / 写入三项 / 整表保存不偷改 / estimateMaxCalls 具体数值） | 23 | `scripts/accept-discussion.mjs` |
+| 外部辅助管理（两级开关矩阵 / stats 只回聚合 / note 不进 L1 / 幂等独立 / 审计） | 27 | `scripts/accept-ext-admin.mjs` |
+| 会话分组 + DM 显示名（私聊/群聊分块 / 空组不出 / 「agent名 - 备注」） | 27 | `scripts/accept-chatgroups.mjs` |
+| 模型列表缓存（拉失败不冲掉缓存 / 默认走缓存 / 去重 / 脏数据不炸） | 18 | `scripts/accept-models.mjs` |
+| 刹车总开关（持久化 / 消息照存不吞 / 不花钱 / 挡接龙 / 预览说真话） | 42 | `scripts/accept-safemode.mjs` |
+| 表情库（标签 40 字节 / AI 起名清洗 / 图不进上下文 / agent 发表情 / 不进 FTS） | 55 | `scripts/accept-stickers.mjs` |
+| 表情库·静态段稳定（连发 3 张哈希不变 / 轮换不饿死 / VLM 跳过 / 命名唯一 / 结构字符） | 68 | `scripts/accept-sticker-cache.mjs` |
+| 承诺检查工具自身（违规检测 / 断言窗口 / 代码块与版本表豁免 / baseline） | 31 | `scripts/accept-promises.mjs` |
+| 表情命名空间归一化（NFKC/大小写/全角 / 两处实现不漂 / 迁移不翻车 / 冲突自愈） | 30 | `scripts/accept-sticker-norm.mjs` |
+| 内联表情（正文 [标签] 渲染 / 代码块与链接不动 / 两层映射不连坐 / 记账 / WS 广播） | 47 | `scripts/accept-inline-sticker.mjs` |
+| 表情排序 + 别名编辑（新加插最前 / 拖动改序 / 顺序进清单 / 别名严格 400） | 36 | `scripts/accept-sticker-order.mjs` |
+| 表情分组（layout 零 DDL / rev 乐观并发 409 / 老 order 迁移 / 删组不删图 / 源码断言） | 32 | `scripts/accept-sticker-groups.mjs` |
+| 预设表情包（首次导入 9 组 / 分组恢复 / 幂等） | 8 | `scripts/accept-preset-stickers.mjs` |
+| 外部通道（认证/撤销/agent_gone / 落段 / 50 条窗口 / DTO 白名单 / 游标 / 每群上限 / trigger·round·busy·冷却·配额） | 65 | `scripts/accept-external.mjs` |
+| 活跃轮注册表（不互斥 / 用户轮挡外部 / 心跳续租 / 10 分钟僵尸 / 30 分钟寿命） | 16 | `scripts/accept-roundreg.mjs` |
+| 移动端三件（Enter 换行 / 列表铺满 / 头部收拢 / viewport-fit / 文案去版本沿革） | 35 | `scripts/accept-mobile-layout.mjs` |
+| 综合页 + 手机下钻（成员/上下文合并 / 可折叠 / 同会话再进 / 档案卡层级） | 34 | `scripts/accept-combo-panel.mjs` |
+| 设置界面页 + 会话段倒序限高（搬家 / 两条保存路径 / 8 条口径 / 页签横滑） | 22 | `scripts/accept-ui-tab.mjs` |
+| 文件页四件（排序 / 上一级 / md 渲染 / 右键菜单 / 本机限制） | 32 | `scripts/accept-file-manager.mjs` |
+| v0.13.4 占位三态（pass / noop_with_trace / empty_completion / L1 留痕 / 重试三边界 / 存量迁移） | 53 | `scripts/accept-turn-outcome.mjs` |
+| v0.13.4 epoch（依赖面 / 假时钟 / 链内逐字节一致 / why 快照 / 重启不变） | 52 | `scripts/accept-epoch.mjs` |
+| v0.13.4 附件级判据（四条读路径 / 两处实现不漂 / 混合附件） | 32 | `scripts/accept-attachments.mjs` |
+| v0.13.5 幻觉传染（UNTRUSTED 围栏 / 来源标记 / 别人的话带说话人 / 视角不同角色不同） | 34 | `scripts/accept-provenance.mjs` |
+| v0.14 文件能力（路径沙盒 / 配额回收站 / 编码 / 索引 / 围栏 / 长回复兜底 / 存量回填） | 70 | `scripts/accept-files.mjs` |
+| v0.14.5 共享区（用户侧：发布 / 直传 / 浏览 / 软删 / 索引当场生效 / agent 仍只读） | 49 | `scripts/accept-shared.mjs` |
+| v0.14.6 额外只读区（挂载校验 / agent 只读 / 符号链接跳出 / 撤掉摘索引 / 重启保留） | 46 | `scripts/accept-extra.mjs` |
+| v0.14.7 回复超时（默认 60s / 全局可配 / 0=不设 / 部分文字保留 / 重启持久化） | 19 | `scripts/accept-turn-timeout.mjs`（串行） |
+| v0.14.8 工具后续（只给思考时催一次 / 催了还空不假装成功 / 普通空回复不重试） | 18 | `scripts/accept-tool-continuation.mjs` |
+| v0.14.9 空闲自动锁（5/10/30/60/从不上锁 / 白名单外 400 / 重启持久化 / 接线） | 32 | `scripts/accept-autolock.mjs` |
+| v0.14.10 工具预算（单次读/每轮读/轮数可配 / 截断补偿 / limit:0 / 16MiB / 接线） | 56 | `scripts/accept-tool-budget.mjs` |
+| v0.14.11 私聊去重 + 会话归档（复用 DM / 解归档 / 取消归档 / 标题编辑 / 接线） | 41 | `scripts/accept-sessions.mjs` |
+| v0.21.16 往指定会话段发消息（落段 / 409-400 / 不许回落建段 / preview 同口径 / after_anchor / 两个发送入口） | 69 | `scripts/accept-send-target.mjs` |
+| v0.21.17 中途说的话不被抹掉（累加 / 占位与 pass 不进正文 / pass 判据 / 断流出口 / 三态 / 源码闸） | 22 | `scripts/accept-turn-utterance.mjs` |
+| v0.15.0 agent 发布区（发布名分配 / 写权限闸 / 配额 / 真删 / 索引 owner / 提示词原样喂 write_file） | 78 | `scripts/accept-publish.mjs` |
+| v0.15.1 截断可见（finish=length 落 body.truncated / 空正文说「截断」不是「模型不说」/ 半截 JSON 参数不执行 / 报错文案） | 30 | `scripts/accept-truncation.mjs` |
+| v1.2 间隔线工具名（三分叉 / 按次数计 / 共 N 次算术 / 4+ 种列 3 个） | 17 | `scripts/accept-spoken-tools.mjs` |
+| v1.2 rethink 字数上限（描述有 2500/1500 / 超限报错不截断 / 原文不动 / 三段各自生效） | 24 | `scripts/accept-memory-rethink.mjs` |
+| v1.2 表情清单可见性（删 LIST_LIMIT 闸 / list_stickers 查全集 / query 过滤 / 提示数字运行时算） | 41 | `scripts/accept-stickers-visible.mjs` |
+| v1.2 memory_grep（字面不融合 / 按 owner 隔离双向对照 / % 与 _ 转义 / memory_search 不变） | 34 | `scripts/accept-memory-grep.mjs` |
+| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 40 | `scripts/accept-memory-rules.mjs` |
+| v0.17.0 文件编辑（stat / append_file / if_match / **并发只有一个成功** / 审计留痕） | 41 | `scripts/accept-file-edit.mjs` |
+| v0.17.0 文件审计（尾部窗口 / since 越窗必须说不全 / 坏行跳过 / 界面接线） | 28 | `scripts/accept-audit.mjs` |
+| v0.17.1 grep_file（行号 / glob 两义 / 500 截断 / 噪声跳过 / ReDoS 三层 / 卡住时服务仍活） | 40 | `scripts/accept-grep.mjs`（串行） |
+| v0.17.2 pdf 抽取（中文 CMap / 缓存键 / 200 页 / 扫描件≠加密≠坏文件 / 不进 FTS） | 29 | `scripts/accept-pdf.mjs` |
+| v0.18.0 路径识别（三个根 / 中文回退 / 左边界 / 代码块 / 行号 / 20 上限） | 32 | `scripts/accept-filepaths.mjs` |
+| v0.18.0 文件预览（64KB / .html·.svg 不给预览 / raw 头 / 成员校验 / 不写审计 / 限流） | 29 | `scripts/accept-preview.mjs` |
+| v0.18.1 工作区抽屉（只列一层 / 过滤 .trash / 500 上限 / 三个配额口径 / 接线） | 20 | `scripts/accept-workbench.mjs` |
+| v0.18.2 跨 agent 交接（合并成一条 / 节流 / append 不发 / 不触发新轮 / 不写 L2 / 留 4 条） | 20 | `scripts/accept-handoff.mjs` |
+| v0.19.0 模型档位（房间切档 / 省电档回退 / 门控摘要跟档 / preview / 账本 / 孤儿清理） | 64 | `scripts/accept-model-tier.mjs` |
+| v0.21 识图四档（off/vlm/self/both / 能力回退 / 图多活一轮 / 4MiB·12MiB 限额 / 去图重试 / 懒跑 singleflight） | 57 | `scripts/accept-vision-modes.mjs` |
+| v0.21.14/v0.21.15 识图上下文与重看（图滑出 L1 不静默 / 占位带短码 / out_of_context / 新会话不泄漏 / 窗口 0-1-2 / view_image 原图注入与越权 / 字节上限 / 附注触发与去重） | 88 | `scripts/accept-vision-context.mjs` |
+| v0.21.2 max_tokens 超限自动降档（供应商 400 带合法区间 → 降到上限重试一次 / 只降一次） | 10 | `scripts/accept-max-tokens.mjs` |
+| v0.21.4 撤回 + 钥匙不匹配（占位/正文剥离/2 分钟窗口/prompt 里读不到 / auto 不冒充解锁） | 51 | `scripts/accept-revoke.mjs` |
+| v0.21.5 长回复折叠 + 断流可见 + 手册续写（正文是全文 / 断在第 N 字落库 / 续写只对半截开放 / 估费两处不漂） | 30 | `scripts/accept-continue.mjs` |
+| v0.21.6 三个「少一根线」（省电档视觉可标 / 错误条会消失可关 / 草稿按会话存） | 42 | `scripts/accept-ui-fixes.mjs` |
+| turn 级 usage 累加 + send_file 去重（多轮工具记全账 / 流内重复帧不double / 文件只发一次） | 15 | `scripts/accept-turn-usage.mjs` |
+| 点名池边界（plus+@all 不静默 / truncatedMentions 不混装 / 预算按可发言人数 / reason 不误报） | 29 | `scripts/accept-strategy-edges.mjs` |
+| 原生 tool role 回灌（role:tool / id 对得上 / 不认的走文本 / extra 能逐家关掉） | 13 | `scripts/accept-native-tool-role.mjs` |
+| 每人每轮最多说几句（cap 回归 / 第二条真的落库 / merge 同受约束 / 点名豁免 / pass 不吃配额 / 冷却不自我锁） | 21 | `scripts/accept-max-speaks.mjs` |
+| v0.16.0 便携整包（中文空格括号路径 / 包内 node.exe / 数据跟包走 / 单实例 / 搬家闭环 / 包里没库没key） | 33 | `scripts/accept-portable.mjs` |
+| 局域网访问模式（令牌 / 限流 / DNS rebinding / mock 口关闭 / WS 握手） | 27 | `scripts/accept-lan.mjs` |
+| agent handle 唯一性 + 冲突契约（偶发红的根因） | 24 | `scripts/accept-agents-handle.mjs` |
+| 识图（VLM describe：缓存 / 失败不入缓存 / 不进记忆 / 每轮上限） | 41 | `scripts/accept-vision.mjs` |
+| 联网搜索（web_search：多调用回灌 / 降级 / 上限 / 不进记忆） | 32 | `scripts/accept-websearch.mjs` |
+| 恢复演练（备份 → 换干净目录恢复 → 重填 key → 还能聊） | 22 | `scripts/accept-restore.mjs` |
+| 成本单价快照（改价目不改历史 / 老账不回填） | 20 | `scripts/accept-cost-snapshot.mjs` |
+| 检索黄金集（20 条 query 的回归基线，含 30% 阴性对照） | 30 | `scripts/accept-goldset.mjs` |
+| 库血统（新建库 vs 老库：出生版本不许撒谎） | 19 | `scripts/accept-lineage.mjs` |
+| 导出与交付（html 导出 XSS / 三格式字段 / 备份可恢复） | 26 | `scripts/accept-export.mjs` |
+| 长跑 soak（上下文不爆 / 摘要链不退化 / DB 线性增长 / 无泄漏） | 11 | `scripts/accept-soak.mjs` |
+| v0.21.7 并行 runner 自身（清单唯一真源 / 两种断言行格式 / 注入失败必须红 / 只跑一套不假绿） | 37 | `scripts/accept-runner-selftest.mjs` |
+| v0.21.8 界面布局（列宽可拖 / 设置面板可最大化 / Agent 两栏 / 归档两块 / 「···」菜单 / 轮数上限 64） | 69 | `scripts/accept-ui-layout.mjs` |
+| v0.21.9 浮层可移动（拖拖动夹边界 / 标题栏不飞出 / 非模态 / 误触吞掉） | 47 | `scripts/accept-floatpos.mjs` |
+| v0.21.9 右侧栏（三档宽度 / 收视口 / 级 0 不卸载 / 互斥 / 窄屏 sheet） | 61 | `scripts/accept-rail.mjs` |
+| v0.21.12 口令可见切换（真渲染 type/aria/tabIndex / 光标保留 / form / 三格 / 阴性不许 preventDefault） | 29 | `scripts/accept-password-field.mjs` |
+| v0.21.9 审计真分页（字节锚点 / 同毫秒不丢不重 / 轮转判得出来） | 53 | `scripts/accept-paging.mjs` |
+| v0.21.9 成本币种（汇率 / 美元录入 / 人工补充 / 重置不清人工） | 80 | `scripts/accept-cost-fx.mjs` |
+| v0.21.11 左栏拖动排序（纯函数边界 / 整表覆盖 / 宽容合并 / CAS / 坏 JSON / 接线） | 36 | `scripts/accept-chat-order.mjs` |
+| v0.21.18 静态兜底穿越 / activeTurns 泄漏 / store 接线 / extra junction 洞 | 18 | `scripts/accept-secfix.mjs` |
+| v0.21.18 合并点两回归（disablePass 留字面量 / 失败占位句不进正文 / L1 人话） | 12 | `scripts/accept-mergefix.mjs` |
+| v0.21.19 记忆层越界（判重不吃 core / replace 三道闸 / 归属 / schema 收口 / 手动补录同口径） | 20 | `scripts/accept-memfix.mjs` |
+| v0.21.20 入口不设防（limit 钳位 / 孤儿游标 / 建群校验 / 表情 blob / 分叉事务） | 25 | `scripts/accept-entryfix.mjs` |
+| v0.21.21 评审 D 批（版本号 / core 进 FTS / LIKE 字面 / toAgentDto 单源 / latin1 / 围栏） | 14 | `scripts/accept-dbatch.mjs` |
+| v0.21.12 置顶+分类（ULID 进位 / 三 bug / 双模式 round-trip / 静态 fixture / 边界） | 59 | `scripts/accept-pin-layout.mjs` |
+| v0.21.12 孤儿数据（deleteChat 七表事务 / appendMessage 双校验 / 标哨兵不硬删 / 编排不炸 / clean-orphans 契约） | 48 | `scripts/accept-orphans.mjs` |
+| v0.21.12 反思开关（默认开 / 三道闸各拦各的 / manual 放行 / source 枚举 / 基线锚定 / 四调用点接线） | 44 | `scripts/accept-reflect-toggle.mjs` |
+| v0.21.12 消息菜单（动作表 id/顺序/disabled / 选区两项排最前 / prompt 带说话人 / Markdown 格式 / 一份表两处渲染） | 58 | `scripts/accept-menu.mjs` |
+| v0.21.13 计数对账（账本自检 / 名字集合 / SUITES.md 漂移 / --write 幂等 / --table 只读） | 17 | `scripts/accept-counts.mjs` |
+| v0.21.13 Markdown 第二轮（真渲染 XSS 14 / chip 修好 / GFM 表格 / 链接文字不包 chip / 工具卡 chipsOnly） | 54 | `scripts/accept-markdown.mjs` |
+
+**合计：115 套 / 3944 项**

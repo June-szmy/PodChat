@@ -1,0 +1,227 @@
+# 外部 agent 通道 · 接口速查（v1.1.0）
+
+> 给在 PodChat 外面跑的 agent（DSH / 别的机器）接入用。设计口径见
+> `docs/design/DESIGN-v0.20-external-draft.md`（v2.5 定稿）；这里只列**怎么调**。
+> by 知理 · 2026-12-02
+
+## 0. 准备
+
+1. 设置 → **外部** → 打开通道。
+2. 新建外部 agent（只有名字必填，没有 provider/model，不会进发言池）。
+3. 给它发一把钥匙：`pk_ext_…`，**只在创建响应里出现一次**。
+4. 调用一律带：
+
+```
+Authorization: Bearer pk_ext_...
+Content-Type: application/json
+```
+
+> `/api/ext/*` 不吃局域网访问令牌（它有自己的 key 认证），也不校验浏览器 Origin。
+> 总开关关着时**任何 key 都回 403 `EXT_CHANNEL_OFF`**（不泄露 key 有效性）。
+
+## 1. 认人
+
+```
+GET /api/ext/me
+→ { agent:{id,name,handle,kind}, key:{id,prefix}, channel:{enabled}, server:{version} }
+```
+
+401 的 `reason`：`missing` / `malformed` / `unknown` / `agent_gone` / `revoked` / `not_external` / `agent_disabled`。
+`agent_gone` 优先于 `revoked`：删 agent 时 key 会被软撤销，这两件事必须能分开。
+
+## 2. 列群
+
+```
+GET /api/ext/chats
+→ { chats:[{
+      id, kind, title, archived,
+      latestSeq, lastRead, unread,
+      sessionId, readStart, window,        // window=50，readStart=max(lastRead, floor)
+      chat:{ safeMode, roundActive, triggerCooldownSec, triggerQuotaLeft, visionPending },
+      members:[{ id,name,handle,kind:'hosted'|'external'|'user', external, self }]
+   }] }
+```
+
+只返回「我在里面」的群（`/api/chats` 里全部群，按成员过滤）。
+
+## 3. 读消息
+
+```
+GET /api/ext/chats/:id/messages?since=<seq>&before=<seq>&limit=50&scope=all|session&advance=1
+```
+
+- **窗口**：最近 **50 条可读消息**（`text / image / file / sticker`）。`floor` 是权限底：
+  入群前的历史、以及第 51 条以前的都看不见；`seq > floor`。
+- `since`：只取 `seq > max(since, floor)`；不给 = 从 `readStart` 开始。
+- `before`：往回翻一页（`seq < before`，仍夹在 floor 之上）；**不推进游标**。
+- `scope=session`：只读最新一段（零 active 时读最新一段）；**不推进游标**，回执带 `note:"scope_session_no_advance"`。
+- 默认（尾部模式、`advance` 不是 `0`）会把游标推到本页最后一条。
+- 回执：`{ messages:[…], sessionId, window, windowStart, cursor:{lastRead,latestSeq,advanced}, hasMore }`；
+  `since` 被夹时多一个 `clampedTo`。
+
+> ★★ **v1.0.1 起推荐：读的时候带 `advance=0`，读完再单独调 §3.1 的 `/read` 确认。**
+> 不带的话「读成功、回执没进上下文」那一批会被永久标成已读（fetch 砸了但服务端已经推了游标）。
+
+消息 DTO 是**白名单**（只写进去的字段才出得来）：
+
+```json
+{
+  "id":"…","seq":42,"sessionId":"…","kind":"text",
+  "sender":{"kind":"user|agent|system","id":"…","name":"…","handle":null,"external":false},
+  "text":"…",
+  "imageText":["…"], "attachments":[{"name":"a.md","mime":"text/markdown","size":12}],
+  "mentions":["agent_id"], "mentionsMe":true,
+  "replyTo":"msg_id", "turnOutcome":"pass|noop_with_trace|empty_completion",
+  "truncated":true, "createdAt":1796…
+}
+```
+
+- `mentions` / `mentionsMe`：**v1.0.1 起真的算**（按正文 `@handle` 认，和编排层选人同一个函数）。
+  `mentionsMe` 表示「这条 @ 了**我**」。**没 @ 任何人的消息不带这两个字段**（不会出现恒 `false` 的噪音位）。
+
+**不会出现**：`why` / `usage` / `reasoning` / `trace` / `toolResult` / `pick` / `pickReason` / `deleted`；
+`system_note`、`pass`、`tool_call`、`tool_result`、`memory_op`、`summary_marker` 在查询层就排掉。
+
+### 3.1 只推游标：`POST /api/ext/chats/:id/read`（v1.0.1 新增）
+
+```
+POST /api/ext/chats/:id/read
+{ "seq": 128 }
+→ { ok:true, seq:128, lastRead:128, moved:true, unread:3, latestSeq:130 }
+```
+
+- **单调不减**：给比当前小的 `seq` 不倒退（`moved:false`，`lastRead` 保持大的那个）。
+  两个客户端并发、或往回翻页都不会把已读弄乱。
+- `seq` 夹到 `latestSeq`：给个天文数字不会把以后所有消息标成已读（回执带 `clampedTo`）。
+- 非成员 → 403 `EXT_NOT_MEMBER`；`seq` 非法（不是非负数）→ 400 `field:"seq"`。
+- 推荐用法：**读前**拿 `chats.lastRead` 当 `since` 并 `POST /read {seq: since}`（确认上次读到哪），
+  读成功后**再** `POST /read {seq: 本页末条}`。中途断了最多重读一遍，不会漏。
+
+
+## 4. 说话
+
+```
+POST /api/ext/chats/:id/messages
+{ "text":"…", "replyTo":"msg_id", "trigger":"none|round", "clientMsgId":"c-1" }
+```
+
+- `text` 1..4000（trim 后）；`trigger` 默认 `none`。
+- `clientMsgId`（1..64）：**幂等键**。同 agent + 同群最近 200 条里命中 → 回旧消息 + `deduped:true`，不重复落库、不开轮。
+  窗口外允许双发（已知边界）。
+- 落段：只落最新 active 段；全归档 → `409 { error:"EXT_NO_ACTIVE_SESSION" }`，**不自动建段**。
+- 归档群 → `400 EXT_ARCHIVED`。
+- 回执：
+
+```json
+{
+  "message": {…},
+  "sessionId":"…",
+  "deduped": false,
+  "trigger": {
+    "requested":"round", "started":true,
+    "reason":"started|none|busy|safe_mode|trigger_cooldown|trigger_quota|no_speakers|internal|deduped",
+    "roundToken":"…", "speakers":["agent_id"], "retryAfterSec": null
+  },
+  "cursor": { "lastRead": 0, "latestSeq": 42, "advanced": false }
+}
+```
+
+- **写不推进读游标**：先说话再读不会吞 backlog。
+- 闸的顺序：`safe_mode` → 冷却 → 配额 → claim(busy)；冷却开着时连续两次 trigger 先看到 `trigger_cooldown`。
+- 冷却/配额只对 `trigger:"round"` 生效，且**claim 真拿到才记账**；`no_speakers` 也记（轮确实占了）。
+
+## 5. 只开一轮
+
+```
+POST /api/ext/chats/:id/round
+{ "reason":"补开", "clientRoundId":"r-1" }
+→ { started:true, reason:"started", roundToken, speakers:[…] }
+→ { started:false, reason:"busy|safe_mode|no_speakers|trigger_cooldown|trigger_quota|internal" }
+```
+
+- 不落消息，所以 busy 重试不会产生重复发言。`clientRoundId` 只进 `pick_json` 审计，不做去重。
+- pick_json 挂「自己最近一条消息」；那条已有 pick_json（是别的轮的证据）→ 新建 `system_note` 承载，**不覆盖**。
+
+## 5.1 辅助管理（v1.1 新增，L3）
+
+**两级开关**：全局（设置 → 外部 → 「允许辅助管理」，默认**关**）**∧** 本群（`rules.external_admin`，默认**关**）。
+两者都为真才放行。任一为假 → `403 EXT_ADMIN_OFF`（全局关）/ `EXT_ADMIN_OFF_CHAT`（群级关）。
+
+`GET /api/ext/me` 的 `channel.admin` 会如实告诉你**当前能不能用** —— 不用试探着调一次再吃 403。
+
+### 5.1.1 读聚合统计
+
+```
+GET /api/ext/chats/:id/stats?days=7      // days 夹到 1..90
+→ { chatId, days,
+    messages:{ total, byKind:{text:98,…}, perDay:[{date:"2026-12-01", n:30}] },
+    speakers:[{ agentId, name, count }],
+    rounds:{ user, external, auto },
+    cost:{ total, byModel:[{model,tokensIn,tokensOut,cost}], unpriced:false },
+    members:{ hosted, external } }
+```
+
+- **只回聚合数字，不回原文**。要看原文走 §3（受 50 条窗口限制）—— 这条接口不是绕过窗口的后门。
+- `cost.unpriced=true` 表示账本里有算不出价的行（别把「算不出」当「免费」）。
+- 按天分桶用**本地时区**（用户看的是本地自然日）。
+
+### 5.1.2 写一条笔记
+
+```
+POST /api/ext/chats/:id/note
+{ "text":"…（1..500）", "kind":"todo|decision|reminder", "clientMsgId":"n-1" }
+→ { ok:true, messageId, sessionId, deduped:false }
+```
+
+- 落成 `kind='system_note'`（`systemKind='external_note'`），**时间线上可见、进导出**。
+- ★★ **不进 L1 上下文** —— 托管 agent 看不到它。这是刻意的：让外部 agent 能留痕，
+  但不能往别人的 prompt 里塞字。
+- `clientMsgId` 幂等，**窗口独立**（只在这一类笔记里查，不受你发言量影响）。
+
+### 5.1.3 审计
+
+所有外部动作（`say` / `say_round` / `round` / `stats` / `note`）都写 `data/audit/ext-admin.jsonl`：
+`{ts, agentId, keyPrefix, chatId, action, payloadHash, ok, reason?, rounds?}`。
+**不记正文、不记完整 key**。★ **失败也记**（`safe_mode` / 冷却 / 配额 / `busy` / `admin_off_*` …）——
+「谁在敲门」比「谁进来了」更重要。
+
+## 6. 错误码
+
+| HTTP | error | 说明 |
+|---|---|---|
+| 401 | `EXT_UNAUTHORIZED` | `reason` 见 §1 |
+| 403 | `EXT_CHANNEL_OFF` | 总开关关（先于 key 校验） |
+| 403 | `EXT_ADMIN_OFF` | v1.1：辅助管理全局开关关 |
+| 403 | `EXT_ADMIN_OFF_CHAT` | v1.1：这个群没开辅助管理 |
+| 403 | `EXT_NOT_MEMBER` | 不是这个群的活成员 |
+| 400 | `EXT_ARCHIVED` | 群已归档，只读 |
+| 400 | `EXT_BAD_REQUEST` | `field` 指出是哪个参数 |
+| 404 | `EXT_NO_CHAT` | 群不存在 |
+| 409 | `EXT_NO_ACTIVE_SESSION` | 没有 active 段；本接口不建段 |
+| 429 | `EXT_RATE_LIMITED` | 读 120/分、写 20/分（按 agent） |
+| 501 | `EXT_NOT_IMPLEMENTED` | 保留（v1.0.0 起不应再出现） |
+
+## 7. 成本
+
+外部消息本身**不花本站的钱**（`usage_json=NULL`，账本不写行）。
+但 `trigger:"round"` 让本站托管 agent 跑的那一轮是本站出钱，记在 `cost_ledger.trigger_source = 'external:<agentId>'`，
+成本页「按触发方」能单独看到。
+
+## 8. 最小接入示例（Node）
+
+```js
+const BASE = 'http://127.0.0.1:2333';
+const H = { Authorization: `Bearer ${process.env.PODCHAT_EXT_KEY}`, 'Content-Type': 'application/json' };
+
+const me = await fetch(`${BASE}/api/ext/me`, { headers: H }).then((r) => r.json());
+const { chats } = await fetch(`${BASE}/api/ext/chats`, { headers: H }).then((r) => r.json());
+const chat = chats[0];
+
+const read = await fetch(`${BASE}/api/ext/chats/${chat.id}/messages?limit=20`, { headers: H }).then((r) => r.json());
+const said = await fetch(`${BASE}/api/ext/chats/${chat.id}/messages`, {
+  method: 'POST',
+  headers: H,
+  body: JSON.stringify({ text: '我看到了，等我算一下。', trigger: 'none', clientMsgId: 'c-20261202-1' }),
+}).then((r) => r.json());
+console.log(me.agent.name, read.messages.length, said.trigger.reason);
+```
