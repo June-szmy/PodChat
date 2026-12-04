@@ -1,0 +1,81 @@
+# 发布签名（便携包）
+
+从 **v0.21.9** 起，便携包发布时不再只有一个 zip，而是一个发布目录：
+
+| 文件 | 作用 |
+|---|---|
+| `podchat-portable-v<版本>-win-x64.zip` | 主包 |
+| `SHA256SUMS.txt` | zip 的 SHA256 清单（UTF-8 无 BOM） |
+| `SHA256SUMS.txt.sig` | 用发布私钥对清单做的 SSH detached 签名（ed25519，namespace = `podchat-release`） |
+| `allowed_signers` | 校验方用：哪个公钥算 `podchat-release` |
+| `podchat-release.pub` | 发布公钥本体 |
+| `verify-release.cmd` / `.ps1` | 一键校验（双击 `.cmd`） |
+| `RELEASE-NOTES.txt` | 版本、大小、哈希、公钥指纹 |
+
+## 公钥指纹（贴发布页，防公钥被换）
+
+```
+SHA256:SFyGfxHWwAoVq0HwX18lajaacS4LHlyB+4hZN4G4/zY
+```
+
+发布公钥：
+
+```
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBWNlCd1XxrBbYW9ukwrVkY7N6ZCa2QqpTY5i1yz3fzm podchat-release (June)
+```
+
+下载后对一眼：`ssh-keygen -l -f podchat-release.pub` 的输出要和上面这一行一致。
+
+## 对方怎么验
+
+双击发布目录里的 `verify-release.cmd`，看到「**结论：全部通过**」就行。
+命令行等价写法：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\verify-release.ps1
+```
+
+它做两件事：验签名（`SHA256SUMS.txt` 是不是 `podchat-release` 签的）、按清单逐文件比 SHA256。
+**老系统没有 ssh-keygen**（Win10 1809 以前）：脚本会明说「签名没验」，只比哈希，那就拿发布页上的 SHA256 人工对。
+
+## 为什么不是 Windows 的「代码签名」
+
+Windows 认的 Authenticode 有两个硬门槛：
+
+1. **证书要买**：OV/EV 代码签名证书一年两千上下，2023 年后 CA 还强制硬件令牌或云 HSM，个人申请渠道很窄；
+2. **咱们自己的入口签不了**：便携包自己写的那部分就是 `start.cmd` / `launcher.mjs`，`.cmd`、`.mjs` **不在 Authenticode 支持的格式里**（只认 exe/dll/ps1 等）。要让「没签名」彻底消失，得把入口改成 exe 再签 —— 那是另一个工程量。
+
+所以现在的方案保证的是「**包没被换过、确实是发布者签的**」，**不承诺消掉 SmartScreen 首次提示**（那个是按证书 + 下载声誉算的）。
+哪天真要上 Authenticode，`scripts/release-sign.mjs` 里加一段 `signtool sign /fd sha256 /tr <RFC3161 时间戳>` 就行，清单和校验脚本不用动。
+
+## 私钥在哪、怎么备份
+
+- 位置：`%USERPROFILE%\.ssh\podchat-release`（配 `.pub`），**无口令**
+- 它在本机就等于「发布者身份」，别传给别人
+- **丢了不能续签**：只能 `node scripts/release-sign.mjs --init-key` 换新钥匙，然后重新公示公钥和指纹（旧包的签名还能验，但新包对不上旧指纹了）
+- 备份建议：`podchat-release` + `podchat-release.pub` 一起放进加密盘或密码管理器
+
+## 发新版的三步
+
+```powershell
+node scripts\pack-portable.mjs      # 打包 → backups\podchat-portable-v<版本>-win-x64.zip
+node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v<版本>\
+# 把 backups\release\v<版本>\ 整个目录传发布页
+```
+
+头一次用这台机器发版，先跑一次 `node scripts\release-sign.mjs --init-key` 生成本机私钥。
+
+## 实现细节（给以后改的人）
+
+- `scripts/release-sign.mjs`：算哈希 → 写清单 → `ssh-keygen -Y sign -f <key> -n podchat-release SHA256SUMS.txt` → 复制公钥/校验脚本/发布说明。
+- `scripts/portable/verify-release.ps1`：把清单、签名、allowed_signers 复制到一个**纯 ASCII 临时目录**再验 —— Windows 的 `ssh-keygen` 8.1 打不开含中文的参数路径（会把 UTF-8 字节当八进制转义），zip 名和发布目录都可能带中文，绕开它。
+- 签清单不签 zip：清单小、以后多文件也只签一份、SHA256 已经覆盖 zip。
+
+## 变更记录
+
+- **2026-12-04**：**v1.3.0**（list_stickers 条目终于到模型 / 外部唤醒 trigger / 空回复可诊断 raw_tail / 列表瘦身 82%；schema 仍 v12，无迁移。zip **75.4 MB** / 3028 文件，签名 + 哈希校验通过，便携包验收 33/33）
+- **2026-12-03**：**v1.2.0**（间隔线工具名 / 表情全集可查 + 删 `LIST_LIMIT` / `memory_grep` 字面检索 / rethink 上限进描述；schema 仍 v12，无迁移。zip **75.4 MB** / 3028 文件，签名 + 哈希校验通过）
+- **2026-12-02**：v1.0.1（外部通道补 mentionsMe/read 接口/头像 + DSH 插件；zip 75.3MB），sha256 `06a113…44369`。
+- **2026-12-02**：**v1.0.0 正式版**（外部 agent 通道 / schema v12；zip 75.3MB / 3024 文件），签名与哈希校验通过，sha256 `9e3551…2a8ee0`。
+- **2026-12-02**：v0.25.0（反馈五件 / 群规则 / 摘要 / 预设表情；zip 75.3MB），签名与哈希校验通过。
+- **2026-11-24**：首次落地。便携包文件名从 `podchat-便携-v<版本>-win-x64.zip` 改成 `podchat-portable-v<版本>-win-x64.zip`（纯 ASCII，`release-sign.mjs` 对两种名都认）；v0.21.9 的存量包已补签。
