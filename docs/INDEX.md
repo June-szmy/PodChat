@@ -1,0 +1,117 @@
+# docs 目录索引
+
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 2026-12-04（**v1.3.0**：最新交接指针 + 补 reports/research/旧路径对照进地图；修复损坏的 v1.0.0 表行 —— 小嘎代改）
+> 文档按用途分文件夹。**接手第一分钟先读 [`HANDOFF.md`](HANDOFF.md)**（当前现状），再按需点 `handoff/` 里最新那一份；这里只是地图。
+
+```
+docs/
+  HANDOFF.md          ← 接手清单（入口，留根目录方便记忆/脚本引用）
+  handoff/            ← ★ 历史交接（每轮一份，README.md 是索引）
+  SUMMARY-v0.17-v0.18.md ← 两版总结（一次性记录，不是现状）
+  旧路径对照.md        ← 2026-12-04 目录按日期重排的旧→新路径映射（脚本生成，改结构后重新生成）
+  INDEX.md            ← 本文件
+  promises-baseline.json  ← check-promises 的 baseline（工具数据，不是文档）
+  changelogs/         ← 每个版本的变更记录（按版本号）
+  plans/YYYYMMDD/     ← 施工单 / 方案，**按生成日期分文件夹**（2026-12-04 整理）
+  PROCESS.md          ← ★ 开发流程一页（九步门禁 + 文档分工 + 指向 skill）
+  design/YYYYMMDD/    ← 设计稿（DESIGN-*）+ UX 计划 + 缺陷查明，**按生成日期分文件夹**
+  design/spec/        ← ★ v0.14.5 起：设计规格正文（9 篇，节号沿用原 DESIGN.md）
+  design/superseded/  ← 被取代的 PLAN 旧版本（**不是现行规格**）
+  reviews/YYYYMMDD/   ← 评审原文 + 采纳表 / 我的回执，**按生成日期分文件夹**
+  reference/          ← TOOL-PROMPTS.md（工具描述全文）、术语、风险→断言映射、bug 考古、剩余清单、外部接口速查（EXTERNAL-API.md）
+  release/            ← 发布签名说明（包怎么验、私钥在哪）
+  reports/            ← 批次验收 / 联调会话纪要（一次性记录，不是现状）
+  research/           ← 工具反馈调研（TOOL-FEEDBACK-20261203.md）
+```
+
+> ★ **2026-12-04 目录按日期重排过**：`design/`、`plans/`、`reviews/` 三处**根上不再堆文件**，
+> 各自按 `YYYYMMDD/` 建子文件夹。旧的平铺路径（如 `design/DESIGN-xxx.md`）在历史文档里还能看到，
+> **找文件请以本页表格与各目录 README 为准**；映射见 §旧路径对照。
+
+| 文件夹 | 放什么 | 什么时候看 |
+|---|---|---|
+| `changelogs/` | `CHANGELOG-v*.md`，按版本 | 想知道「某版为什么这么改 / 踩过什么坑」 |
+| `plans/YYYYMMDD/` | 施工单 / 方案：`PLAN-YYYYMMDD-*.md`、`FIX-PLAN-*`、`KICKOFF-*`；`shelved-20261129-v0.23.0/` 只剩说明（源码在 `backups\shelved-20261129-v0.23.0\`） | 想知道「这一轮打算怎么做、评审问了什么」 |
+| `design/spec/` | **设计正文 9 篇**：01 目标与架构 / 02 数据与会话 / 03 群聊与上下文 / 04 记忆与检索 / 05 识图与联网 / 06 运行态与可靠性 / 07 文件与共享区 / 08 界面与配置 / 09 历史与评审 | 改功能前读对应那篇（入口 `DESIGN.md` 有 §→文件 的章节地图） |
+| `design/YYYYMMDD/` | 设计稿：`DESIGN-v*-draft.md`（已落地/未开工）、`UX-PLAN-v0.11.md`、缺陷查明 `BUG-*`；**只放设计，不放施工单**（施工单统一在 `plans/`）；`DESIGN-落地差异.md` 与 `README.md` 仍在根上 | 改设计之前；看实现和设计哪里不一样；查旧行为 |
+| `design/superseded/` | 被取代的 `PLAN-*` 旧版本（置顶 draft/v2–v7、图片上下文 v1/v2 等 14 份） | 对照稿；**别当现行规格引用** |
+| `reviews/YYYYMMDD/` | 评审原文、采纳表、我的回执；`README.md` 索引仍在根上 | 想知道某条要求是谁提的、当时怎么判的 |
+| `reference/` | `TERMS.md`（术语/不变量）、`RISK-ASSERTIONS.md`（覆盖度）、`PROGRESS.md`（bug 考古，已被取代）、`REMAINING.md`（坑 + 下一步） | 按需查；别整篇读 |
+| `release/` | `README.md`：发布目录结构、公钥指纹、三步发版、私钥位置 | 发版 / 对方验包时 |
+| `reports/` | 批次验收（BATCH1~3）、2026-12-03 联调与性能会话纪要 | 想知道某批验收当时怎么过的 |
+| `research/` | `TOOL-FEEDBACK-20261203.md`：agent 对工具的反馈汇总（82 条逐字 + 改进清单） | 想知道 agent 们对工具提了什么 |
+
+## docs 根目录下的关键文档（v0.14.6 起 DESIGN / KNOWN-ISSUES 也在这里）
+
+| 文件 | 说明 |
+|---|---|
+| **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
+| **`CHANGELOG-SUMMARY.md`** | ★ **更新日志**（倒序）：每一版做了什么，一句话一条；不写做法与理由 |
+| **`handoff/HANDOFF-20261204-v1.3.0.md`** | ★★ **最新一轮交接**（v1.3.0）：`list_stickers` 条目终于到模型 / 外部 agent 唤醒（`podchat_say` 加 `trigger`）/ 空回复可诊断（`body.raw_tail`）/ 列表瘦身 82% |
+| `changelogs/CHANGELOG-v1.3.0.md` | v1.3.0 逐项说明（四件 + 一顺手） |
+| `handoff/HANDOFF-20261203-v1.2.1.md` | 上一轮交接（v1.2.1）：修 `list_stickers` 看不见清单外 / 静态清单固定 30 张；含「验收要问『接错数据源哪条会红』」与「按行号覆盖写坏文件」两课 |
+| `changelogs/CHANGELOG-v1.2.1.md` | v1.2.1 逐项说明（含小嘎原始反馈 + 这个 bug 为什么溜过验收 + 写坏 filetools.ts 的事故记录） |
+| `changelogs/CHANGELOG-v1.2.0.md` | v1.2.0 逐项说明（含两条「交接根因写错」的实测反证 + 这版没验过的三件事） |
+| `design/20261203/DESIGN-20261203-v1.2.md` | v1.2 设计稿（v7 定稿）：4 件事，5 轮评审后的修订与变更记录 |
+| `reviews/20261203/REVIEW-20261203-v1.2.md` | v1.2 五轮评审：六问 3/3 一致 → 四次「不能」全修，含两个设计洞（记忆隔离 / 无字跳归属） |
+| `changelogs/CHANGELOG-v1.1.0.md` | v1.1.0 逐项说明（做法 + 边界 + 升级提示） |
+| `design/20261203/DESIGN-20261203-v1.1-draft.md` | v1.1 设计稿（定稿）：五件事拆三批，含三轮评审后的修订与变更记录 |
+| `reviews/20261203/REVIEW-20261203-v1.1-round1.md` | v1.1 第 1 轮评审（28 条意见，收 24） |
+| `reviews/20261203/REVIEW-20261203-v1.1-round2.md` | v1.1 第 2 轮评审（三人全答「不能」，8 条阻塞项 + ULID 碰撞实测数据） |
+| `reviews/20261203/REVIEW-20261203-v1.1-round3.md` | v1.1 第 3 轮评审（定稿轮：前后缀写反 / 漏末跳 / 整表保存偷改，全修） |
+| `research/TOOL-FEEDBACK-20261203.md` | agent 对工具的反馈汇总（82 条逐字引用 + 20 条老大要求 + 13 条改进清单） |
+| `reports/BATCH1-20261203-v1.1.md` | 批 1 验收：手机端滚动条（CSS 覆盖从未生效的实测证据）+ 外部审计接线 |
+| `reports/BATCH2-20261203-v1.1.md` | 批 2 验收：思考保留 / 发言间隔（UTF-16 单位）/ 六条工具缺陷 |
+| `reports/BATCH3-20261203-v1.1.md` | 批 3 验收：连聊 N 轮 / 外部辅助管理（两级开关矩阵） |
+| `reports/2026-12-03-会话纪要-联调与性能.md` | 12-03 晚联调纪要：搬迁与换盘测速 / 5 个真 bug 的取证 / 6 条待拍板 / 诚实标注没查的 |
+| `plans/20261203/KICKOFF-20261203-v1.1.md` | v1.1 开工前报告（改什么 / 不动什么 / 风险 / 5 条待拍板） |
+| `handoff/HANDOFF-20261202-v1.0.0.md` | v1.0.0 那轮：外部 agent 通道 / 活跃轮注册表 / 成本按触发方 / 设置页「外部」页签；打包 v1.0.0 已发 |
+| `handoff/HANDOFF-20261202-v0.25.0.md` | 上一轮（v0.25.0）：反馈五件 / 群规则 / 摘要 / 预设表情 / 手机会话段抽屉 |
+| `changelogs/CHANGELOG-v1.0.1.md` | 这一版的逐项更新说明（v1.0.1） |
+| `changelogs/CHANGELOG-v1.0.0.md` | v1.0.0 的逐项更新说明 |
+| `reference/TOOL-PROMPTS.md` | ★ **agent 工具描述全文**（19 个工具的 `description` + 参数说明，由代码导出，不是手抄） |
+| `reference/EXTERNAL-API.md` | 外部 agent 通道接口速查（认证 / 读 / 写 / read 游标 / 错误码 / 示例） |
+| `changelogs/CHANGELOG-v0.25.0.md` | v0.25.0 的逐项更新说明 |
+| `handoff/HANDOFF-20261129-v0.23.0.md` | 上一轮交接（v0.22.2 → v0.23.0）：表情插进输入框 / 常驻按 uses / 分组学 B 站 / 打包发布 |
+| `handoff/HANDOFF-20261129-v0.22.1.md` | 上一轮（v0.22.0 + v0.22.1）：表情三件（内联出图 / 手动排序 / 别名编辑） |
+| `handoff/HANDOFF-20261129-v0.21.21.md` | 再上一轮（v0.21.18~.21）：小嘎全库审查 68 条落地 |
+| `handoff/HANDOFF-20261128-v0.21.16.md` | v0.21.16 + v0.21.17：往指定会话段发消息 + 中途说的话不被抹掉 |
+| `handoff/HANDOFF-20261127-晚-v0.21.15.md` | v0.21.14 + v0.21.15：识图上下文「两套口径」+ `view_image` 重看 |
+| `handoff/`（其余） | 更早的每轮交接，见 `handoff/README.md` 索引 |
+| **`reference/ENVIRONMENT.md`** | 目录速查 + 环境事实（端口 / 口令 / vault 自动锁 / Node / 构建 / schema / 设计版本 / 界面开关）。2026-11-29 从 HANDOFF 拆出 |
+| `DESIGN.md` | **设计入口**（v0.14.6）：状态 + 版本沿革表 + **§→文件的章节地图**；正文在 `design/spec/` 的 9 篇里 |
+| `KNOWN-ISSUES.md` | 已知缺陷 / 能力边界 / 部署前须知 |
+| `reference/FIX-LIST-20261125.md` | **考古记录**（2026-11-25 那轮，v0.21.9 基线）：26 节，P0~P3 每条带源码行号、成因、改法、能红的断言；**只当历史证据，别照着改现在的代码** |
+| **`reference/SUITES.md`** | ★ **验收套件清单（生成物）**：逐套项数；由 `accept-count --write` 生成，**别手改**；与账本不一致会红 |
+| `reference/MANUAL-CHECK-20261126.md` | 交互层人工手测清单（v0.21.13 起 39 条，不占自动计数） |
+| `reference/SOURCE-SNIPPETS-*.md` | 评审用的源码摘录（三份：11-26 / 11-27 / 11-27-vision）；**行号是当时的**，只作评审证据 |
+| **`plans/20261128/PLAN-20261128-中途说的话被抹掉-修复方案.md`** | ★ **已落地（v0.21.17）**：`spoken` 累加 + `[pass]` 判据 + 断流出口 + 两处口径 |
+| `reviews/20261128/REVIEW-20261128-修复方案-三人意见.md` | ★ 三人独立抓到我方案里 `[pass]` 判据写反（改动新引入的回归）+ 我驳回的「续写按钮」那条 |
+| **`plans/20261128/PLAN-20261128-往指定会话段发消息-施工单-v2.md`** | ★ **已落地（v0.21.16）**：乙B 施工单，三人第 2 轮 20 条意见已并；含回执顺序、`StickerPicker` 绕路两条硬约束 |
+| `design/superseded/PLAN-20261128-往指定会话段发消息-施工单-v1.md` | 施工单初稿（v2 已取代，留作对照） |
+| `reviews/20261128/REVIEW-20261128-施工单-第2轮.md` | ★ 第 2 轮：小克抓到 `StickerPicker` 真洞 + 千问的 `system_note`（结论对、机制说错一半）+ 我自曝的 kind 漏排 |
+| **`plans/20261127/PLAN-20261127-往指定会话段发消息-v2.md`** | 方案定稿（乙方案）：含「锚点本来就按段取」的证明 + 四条硬约束 + 状态机 |
+| `design/20261127/BUG-20261127-取消归档后消息仍落新会话.md` | 缺陷查明（不改代码）：取消归档只改 `status`，`started_at` 不动 → 消息仍落最新段；附甲乙丙三方案与现场复现 |
+| `reviews/20261127/REVIEW-20261127-往指定会话段发消息-三人审议.md` | ★ 第 1 轮：千问/猫猫/小克一致选乙B + 20 条采纳表（2 条我驳回） |
+| `plans/20261127/PLAN-20261127-图片上下文与重看-v3.md` | v0.21.14 已落地：识图上下文「两套口径」+ 按需重看 `view_image`（v1/v2 在 `design/superseded/` 留作证据链） |
+| `reviews/20261127/REVIEW-20261127-识图上下文与重看.md` | ★ v0.21.14/15 两轮评审 + 猫猫补问：三人一致「候选以 picked 为准」错、要给差集 |
+| `reviews/20261127/REVIEW-20261127-施工单AB-第1轮.md` | ★ v0.21.13 两轮评审：三个人的独有价值 + 我顶了多数意见的两处（A2 生成物 / A1 非法版本值）+ 小克的不做 `SUITES.md` 反对 |
+| `reviews/20261125/REVIEW-20261125-gemini-缺陷核实.md` | 吉米奈三轮复审（她挑出 6 个真 bug，推翻我 2 个判断） |
+| `reviews/20261125/REVIEW-20261125-工具预算硬上限-三人意见.md` | 千问/吉米奈/小克对「硬上限调多高」的意见 + 我的核实与驳回 |
+| `HANDOFF.md` | 现状总览（功能描述到 v0.21.9；**版本号几处已修正**，仍是最全的一份现状） |
+| `../README.md` | 三步启动 + 能用的功能 |
+| `../todo/TODO.md` | 下一轮待办（总索引） |
+
+## 路径变更说明（v0.14.3 / v0.14.6 / 2026-12-02）
+
+- **2026-11-22**：先把原来 36 个文件平铺在 `docs/` 下改成按上表分文件夹；
+  再把根目录的 `DESIGN.md` / `KNOWN-ISSUES.md` 移进 `docs/`。
+  仓库里的引用已全量替换，`accept-count.mjs` / `check-promises.mjs` 的硬编码路径也跟着改了。
+- **2026-12-02 目录整理**：
+  - `docs/archive/` 9 份**拍平**进 **`docs/design/`** 根目录（`DESIGN-v*-backup.md`），`archive` 子层已删——里面全是 DESIGN 血统，跟着设计走；
+  - 被取代的 PLAN 旧版本（置顶与菜单 draft/v2–v7、图片上下文 v1/v2、提词接线 v1、会话段 v1、施工单 v1、A/B v1）
+    收进 **`docs/design/superseded/`**，`design/` 根目录只留定稿版；目录说明见 `design/README.md`；
+  - `plans/`、`release/`、`PROCESS.md` 补进本表（以前地图里漏了）；
+  - **新稿约定**：新的施工单/方案一律写 `docs/plans/`；v0.21 那批定稿施工单留在 `design/`（引用太多，不搬）。
+
+旧根路径不再存在，如果哪个外部笔记还指着旧路径，按本表换一下。
