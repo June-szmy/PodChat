@@ -1,0 +1,56 @@
+[
+  {
+    "slug": "chatgpt",
+    "label": "ChatGPT",
+    "file": "preset-chatgpt.thumb.webp",
+    "bytes": 11450
+  },
+  {
+    "slug": "claude",
+    "label": "Claude",
+    "file": "preset-claude.thumb.webp",
+    "bytes": 13264
+  },
+  {
+    "slug": "deepseek",
+    "label": "DeepSeek",
+    "file": "preset-deepseek.thumb.webp",
+    "bytes": 13088
+  },
+  {
+    "slug": "gemini",
+    "label": "Gemini",
+    "file": "preset-gemini.thumb.webp",
+    "bytes": 13348
+  },
+  {
+    "slug": "glm",
+    "label": "GLM",
+    "file": "preset-glm.thumb.webp",
+    "bytes": 12676
+  },
+  {
+    "slug": "grok",
+    "label": "Grok",
+    "file": "preset-grok.thumb.webp",
+    "bytes": 15188
+  },
+  {
+    "slug": "kimi",
+    "label": "Kimi",
+    "file": "preset-kimi.thumb.webp",
+    "bytes": 13646
+  },
+  {
+    "slug": "qwen",
+    "label": "Qwen",
+    "file": "preset-qwen.thumb.webp",
+    "bytes": 13608
+  },
+  {
+    "slug": "seed",
+    "label": "Seed",
+    "file": "preset-seed.thumb.webp",
+    "bytes": 14084
+  }
+]
