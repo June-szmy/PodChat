@@ -134,19 +134,24 @@ if (!STAGE) {
 }
 
 ok('组装目录存在', fs.existsSync(STAGE), STAGE.replace(ROOT, '.'));
-for (const f of ['node.exe', 'dist/server.js', 'dist/web/index.html', 'launcher.mjs', 'start.cmd', 'stop.cmd', 'README-便携版.md', 'licenses/THIRD-PARTY.md']) {
+for (const f of ['node.exe', 'dist/server.js', 'dist/web/index.html', 'launcher.mjs', 'start.cmd', 'stop.cmd', 'README-便携版.txt', 'licenses/THIRD-PARTY.md']) {
   ok(`包里有 ${f}`, fs.existsSync(path.join(STAGE, f)), '');
 }
 /**
  * ★★ v0.21.16（六月 11-28 定）：**以后每个包都必须带更新日志**。
- *   验两层：文件在，且内容确实是从 `docs/CHANGELOG-SUMMARY.md` 拷来的（不是空壳 / 不是旧稿）。
+ *   验两层：文件在，且内容确实是从 `docs/UPDATE-NOTES.md` 拷来的（不是空壳 / 不是旧稿）。
  *   ★ 只断言「文件存在」会被一个 0 字节文件骗过去，所以再比一次关键内容。
+ *   ★ 2026-12-04：源换成 UPDATE-NOTES.md（给用户看的那份），所以按「有当前版本号 + 有多版」验，
+ *     不再钉死具体旧版本名（钉死会让每次发版都要改这条断言）。
  */
 ok('★ 包里有「更新日志.md」', fs.existsSync(path.join(STAGE, '更新日志.md')), '');
 const packLog = fs.existsSync(path.join(STAGE, '更新日志.md')) ? fs.readFileSync(path.join(STAGE, '更新日志.md'), 'utf8') : '';
+const packVer = fs.existsSync(path.join(ROOT, 'apps/server/src/version.ts'))
+  ? (fs.readFileSync(path.join(ROOT, 'apps/server/src/version.ts'), 'utf8').match(/APP_VERSION\s*=\s*['"]([^'"]+)/) || [])[1]
+  : null;
 ok(
-  '★★ 更新日志不是空壳（含版本标题 + 上一版也还在）',
-  packLog.includes('## v0.21.16') && packLog.includes('## v0.21.15'),
+  `★★ 更新日志不是空壳（含当前版本 v${packVer} + 至少前两版）`,
+  !!packVer && packLog.includes(`## v${packVer}`) && (packLog.match(/^## v/gm) || []).length >= 2,
   `${packLog.split('\n').length} 行`,
 );
 ok('包里有生产依赖 node_modules', fs.existsSync(path.join(STAGE, 'node_modules', 'fastify')), '');

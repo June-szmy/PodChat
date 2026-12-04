@@ -46,7 +46,8 @@ docs/
 | 文件 | 说明 |
 |---|---|
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
-| **`CHANGELOG-SUMMARY.md`** | ★ **更新日志**（倒序）：每一版做了什么，一句话一条；不写做法与理由 |
+| **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
+| **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
 | **`handoff/HANDOFF-20261204-v1.3.0.md`** | ★★ **最新一轮交接**（v1.3.0）：`list_stickers` 条目终于到模型 / 外部 agent 唤醒（`podchat_say` 加 `trigger`）/ 空回复可诊断（`body.raw_tail`）/ 列表瘦身 82% |
 | `changelogs/CHANGELOG-v1.3.0.md` | v1.3.0 逐项说明（四件 + 一顺手） |
 | `handoff/HANDOFF-20261203-v1.2.1.md` | 上一轮交接（v1.2.1）：修 `list_stickers` 看不见清单外 / 静态清单固定 30 张；含「验收要问『接错数据源哪条会红』」与「按行号覆盖写坏文件」两课 |

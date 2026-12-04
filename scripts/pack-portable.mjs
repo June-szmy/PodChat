@@ -164,9 +164,9 @@ if (fs.existsSync(path.join(PORTABLE, 'NODE-LICENSE.txt'))) {
 }
 
 // 6) README（从模板填版本）
-const readmeTpl = fs.readFileSync(path.join(PORTABLE, 'README-便携版.md'), 'utf8');
+const readmeTpl = fs.readFileSync(path.join(PORTABLE, 'README-便携版.txt'), 'utf8');
 fs.writeFileSync(
-  path.join(STAGE, 'README-便携版.md'),
+  path.join(STAGE, 'README-便携版.txt'),
   readmeTpl.replaceAll('{{VERSION}}', design).replaceAll('{{NODE}}', nodeVersion).replaceAll('{{NODE_SHA}}', nodeSha),
   'utf8',
 );
@@ -174,16 +174,16 @@ fs.writeFileSync(
 /**
  * 6.5) **更新日志**（★ 2026-11-28 六月定：以后打包都带上）。
  *
- * 直接拷 `docs/CHANGELOG-SUMMARY.md`，不重写、不摘抄 —— 那份是倒序的一句话版本史，
- * 用户拿到包想知道「这版跟前几版差在哪」时唯一要来对的地方。
- * ★ 拷过去改名 `更新日志.md`：包里是给用户看的，中文名比 `CHANGELOG-SUMMARY` 好认。
+ * 拷 `docs/UPDATE-NOTES.md`：那份是**给用户看的**，只说每版多了什么功能、修了什么。
+ * ★ 内部的 `docs/CHANGELOG-SUMMARY.md` 不进包 —— 它带评审、断言、根因这类内部视角。
+ * ★ 拷过去改名 `更新日志.md`：包里中文名更好认。
  */
-const changelogSrc = path.join(ROOT, 'docs', 'CHANGELOG-SUMMARY.md');
+const changelogSrc = path.join(ROOT, 'docs', 'UPDATE-NOTES.md');
 if (!fs.existsSync(changelogSrc)) {
-  throw new Error('docs/CHANGELOG-SUMMARY.md 不存在 —— 打包必须带更新日志，别静默跳过');
+  throw new Error('docs/UPDATE-NOTES.md 不存在 —— 打包必须带更新日志，别静默跳过');
 }
 fs.copyFileSync(changelogSrc, path.join(STAGE, '更新日志.md'));
-step('更新日志.md（来自 docs/CHANGELOG-SUMMARY.md）');
+step('更新日志.md（来自 docs/UPDATE-NOTES.md）');
 
 // 7) 第三方许可汇总（node_modules 里每个包的 name/version/license）
 step('生成第三方许可汇总…');
