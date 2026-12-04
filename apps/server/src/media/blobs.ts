@@ -1,0 +1,76 @@
+// blob 文件服务：头像原图/缩略图（DESIGN §13）
+// 原图走文件系统，不进 SQLite
+//
+// Created by Zhili
+// Executive Produced by June
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { ensureDirs } from '../config.js';
+
+const MIME: Record<string, string> = {
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  // ★ v0.14：上传白名单里的非图片类型。以前这里没有它们，
+  //   `POST /api/upload` 收得下 txt/md/pdf，`GET /api/blobs/:hash` 却 404 ——
+  //   附件卡片点开是空的（验收当时只断言了「能传」，没断言「能取」）。
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.csv': 'text/csv',
+  '.pdf': 'application/pdf',
+  '.zip': 'application/zip',
+};
+
+export interface BlobFile {
+  path: string;
+  mime: string;
+}
+
+/**
+ * hash 形如 abc123... 或 abc123...thumb
+ *
+ * ★ 2026-11-20 修的真 bug：writeBlob 把文件写在 `blobs/<hash 前 2 位>/<hash><ext>`（内容寻址分片），
+ *   而 resolveBlob 只在 `blobs/` 平铺找 —— 两边对不上，写进去的图永远取不出来。
+ *   因为此前只有预设头像（`preset:<slug>` 走静态资源，不进 blobs），所以没人踩到；
+ *   这一轮做「拖拽发图」正好撞上。现在两边统一按分片路径找，并且**保留了平铺兜底**
+ *   （老数据 / 手工丢进 blobs/ 的文件照样能读）。
+ */
+export function resolveBlob(hash: string, size: 'thumb' | 'full'): BlobFile | null {
+  const dirs = ensureDirs();
+  const safe = hash.replace(/[^a-zA-Z0-9._-]/g, '');
+  const suffixes =
+    size === 'thumb'
+      ? ['.thumb.webp', '.sm.webp', '.webp', '.png', '.jpg']
+      : ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.orig.png', '.orig.webp', '.txt', '.md', '.json', '.csv', '.pdf', '.zip'];
+  const shard = safe.slice(0, 2);
+  for (const dir of [dirs.blobs, dirs.avatars]) {
+    // 分片路径优先（writeBlob 写的就在这里），再回落到平铺（兼容旧数据）
+    for (const base of [path.join(dir, shard), dir]) {
+      for (const suf of suffixes) {
+        const p = path.join(base, `${safe}${suf}`);
+        if (fs.existsSync(p)) return { path: p, mime: MIME[path.extname(p)] ?? 'application/octet-stream' };
+      }
+    }
+  }
+  return null;
+}
+
+export function blobPath(kind: 'blobs' | 'avatars', name: string): string {
+  const dirs = ensureDirs();
+  return path.join(dirs[kind], name);
+}
+
+/** 存一个 blob（内容寻址：sha256 前 2 位/全 hash） */
+export function writeBlob(data: Buffer, ext: string): string {
+  const dirs = ensureDirs();
+  const hash = crypto.createHash('sha256').update(data).digest('hex');
+  const dir = path.join(dirs.blobs, hash.slice(0, 2));
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, hash + ext);
+  if (!fs.existsSync(file)) fs.writeFileSync(file, data);
+  return hash;
+}
