@@ -1,0 +1,112 @@
+/* QQ 风格主题 token（DESIGN §10.2） */
+:root {
+  --bg-side: #f2f3f5;
+  --bg-main: #ffffff;
+  --bg-hover: #e9ebee;
+  --bg-active: #e1e3e6;
+  --line: #e3e5e8;
+  --text: #1a1a1a;
+  --text-sub: #8a8f99;
+  --text-dim: #b0b4bb;
+  --accent: #12b7f5;
+  --accent-deep: #0e9be0;
+  --bubble-mine: #e8f3ff;
+  --bubble-other: #ffffff;
+  --danger: #f5455c;
+  --warn: #ff9f0a;
+  --radius-bubble: 12px;
+  --radius-avatar: 8px;
+  --side-w: 268px;
+  --right-w: 240px;
+  color-scheme: light;
+}
+
+/**
+ * 夜间模式（v0.14.3）—— 深灰，不是纯黑。
+ *
+ * ★ 六月的原话是「夜间模式的灰色主题」：以前 `#1a1a1a / #262626` 偏黑，
+ *   在 LCD 上对比太硬；现在整档抬成灰，层与层之间靠亮度区分而不是靠黑。
+ *   文字保持 #ececee，正文对比度还在 10:1 以上。
+ */
+[data-theme='dark'] {
+  --bg-side: #2a2a2d;
+  --bg-main: #343438;
+  --bg-hover: #3f3f44;
+  --bg-active: #494950;
+  --line: #4a4a50;
+  --text: #ececee;
+  --text-sub: #b3b3b8;
+  --text-dim: #8b8b92;
+  --bubble-mine: #1d4a63;
+  --bubble-other: #3d3d42;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/**
+ * ★ v0.10.1：移动端三件事（局域网模式落地之后，手机成了主要客户端）
+ *
+ *   ① **100dvh**：iOS Safari 的地址栏会伸缩，`height:100%` 在地址栏收起时
+ *      下半截会被浏览器自己的工具栏盖住 —— 表现就是「输入框点不到」。
+ *      dvh = dynamic viewport height，跟着地址栏动。
+ *   ② **safe-area**：刘海/灵动岛/底部横条。没有这一层，顶栏文字会被刘海切掉，
+ *      输入框会压在家里的横条上、点发送时误触上滑。
+ *   ③ 兜底顺序：先写 `100%`（老浏览器认），再写 `100dvh`（新的覆盖上去）。
+ */
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  /* 键盘弹起时 iOS 会整体上推，让它自己滚，别在 body 上再叠一层 */
+  overscroll-behavior: none;
+}
+
+:root {
+  /* safe-area 的四条边，桌面端恒为 0 */
+  --sa-top: env(safe-area-inset-top, 0px);
+  --sa-bottom: env(safe-area-inset-bottom, 0px);
+  --sa-left: env(safe-area-inset-left, 0px);
+  --sa-right: env(safe-area-inset-right, 0px);
+}
+
+body {
+  font-family: 'Microsoft YaHei UI', 'PingFang SC', system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg-side);
+  -webkit-font-smoothing: antialiased;
+  /* 手机上横向不该出现滚动条（长 URL / 代码块自己滚） */
+  overflow-x: hidden;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+}
+
+input,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.16);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+}

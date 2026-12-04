@@ -1,0 +1,261 @@
+.app {
+  height: 100%;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-side);
+  /**
+   * ★ v0.10.1：让整个壳子避开刘海和底部横条。
+   *   以前垫的是 0，手机上最上面一行会被刘海切、输入框压在家里的横条上。
+   *   桌面端 --sa-* 恒为 0，等于没变。
+   */
+  padding-top: var(--sa-top);
+  padding-bottom: var(--sa-bottom);
+  padding-left: var(--sa-left);
+  padding-right: var(--sa-right);
+}
+
+.side {
+  display: flex;
+  flex: none;
+}
+
+.center {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+
+.right {
+  display: flex;
+  flex: none;
+}
+
+/* ★ v0.21.9：侧栏收起时整列和它的分隔条一起消失（不是留一条 0px 的缝） */
+.rightGone {
+  display: none;
+}
+
+.rightResizerGone {
+  display: none;
+}
+
+/**
+ * 列宽分隔条（v0.14.2）。
+ * ★ 6px 是「有地方可抓」和「别看着像条缝」的折中；视觉上只有 hover 才亮。
+ *   双击复位由 App 的 onDoubleClick 管。
+ */
+.hResizer {
+  flex: none;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  align-self: stretch;
+  position: relative;
+  z-index: 6;
+}
+
+.hResizer::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  border-radius: 3px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.hResizer:hover::after {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* 两个句柄的语义类：媒体查询按它们分别隐藏（side 在手机上藏，right 在 <1080 藏） */
+.sideResizer {
+  flex: none;
+}
+
+.rightResizer {
+  flex: none;
+}
+
+.splash {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-sub);
+  font-size: 14px;
+}
+
+/* ★ v0.21.6：错误条搬进了 ErrorBar.module.css（自己计时 + 可关闭）。这里不再有 .errorBar */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+}
+
+.lockCard {
+  width: 340px;
+  background: var(--bg-main);
+  border-radius: 14px;
+  padding: 26px 22px 18px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  text-align: center;
+}
+
+.logo {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.lockHint {
+  font-size: 12px;
+  color: var(--text-sub);
+  margin: 0 0 14px;
+}
+
+.lockInput {
+  width: 100%;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: 0 12px;
+  outline: none;
+  font-size: 14px;
+  background: var(--bg-side);
+}
+
+.lockInput:focus {
+  border-color: var(--accent);
+  background: var(--bg-main);
+}
+
+.lockButton {
+  width: 100%;
+  height: 36px;
+  margin-top: 12px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 14px;
+}
+
+.lockButton:disabled {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.lockError {
+  color: var(--danger);
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.lockNote {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.5;
+  margin: 14px 0 0;
+}
+
+@media (max-width: 1080px) {
+  .right {
+    display: none;
+  }
+  /* 右栏都没了，分割条也不该留在那儿 */
+  .rightResizer {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .hideMobile {
+    display: none !important;
+  }
+  /* 单栏布局：没有列可拖 */
+  .hResizer {
+    display: none;
+  }
+  .app > * {
+    width: 100%;
+  }
+  .side {
+    border-right: none;
+  }
+}
+
+/* ---- v0.11.2 手机端成员抽屉 ---- */
+
+.drawerOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  z-index: 150;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.drawer {
+  width: min(84vw, 320px);
+  height: 100%;
+  height: 100dvh; /* ★ v0.23.2：iOS 地址栏收放时不跟着错位 */
+  background: var(--bg-side);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  /* 从右边滑进来，别硬闪一下 */
+  animation: slideIn 0.16s ease-out;
+  padding-top: var(--sa-top);
+  padding-bottom: var(--sa-bottom);
+}
+
+/* ★ v0.18.1：手机抽屉也有「成员 / 文件」两个页签 */
+.drawerTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px 0;
+}
+
+.drawerTab {
+  flex: 1;
+  padding: 6px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 13px;
+}
+
+.drawerTabActive {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.drawerClose {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 15px;
+  padding: 2px 6px;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
