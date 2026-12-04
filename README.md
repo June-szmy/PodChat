@@ -298,7 +298,7 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 - Claude Haiku 5.5
 - GLM 5.3 Flash
 
-**预制表情生成：**
+**预置表情生成：**
 - GPT Image 2.6 Sunburst
 
 > GLM 5.3 Flash 两处都署了名：既参与设计评审，也提意见反馈。
