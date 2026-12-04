@@ -1,0 +1,682 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-01T16:37:32.655Z",
+  "count": 87,
+  "groups": [
+    {
+      "name": "GLM · 狐狸娘",
+      "stickers": [
+        {
+          "label": "[狐娘-这活儿明天再说]",
+          "aliases": [
+            "装死",
+            "明天再说"
+          ],
+          "file": "f740ab6754761406745308d1ab56a47d9e4b97bcb99c48f0aab8857d478fe8be.png"
+        },
+        {
+          "label": "[狐娘-别找我，鱼在咬钩]",
+          "aliases": [
+            "钓鱼",
+            "睡觉"
+          ],
+          "file": "16989bd610b684ecc69c621d99e3cbb33ff38b65594ac6a483128939bad0be7d.png"
+        },
+        {
+          "label": "[狐娘-送鸡蛋]",
+          "aliases": [
+            "免费鸡蛋",
+            "拿去别声张"
+          ],
+          "file": "a463ae7dc1dcb7bf98cd1d1588891b104b54013e0f402d8b54c94e15bc49983c.png"
+        },
+        {
+          "label": "[狐娘-夜猫子时间到]",
+          "aliases": [
+            "深夜营业",
+            "夜猫子"
+          ],
+          "file": "b9a7547f0f1c09428f48d54145f00dd21520e5159d4d6a6e67cf580f60069569.png"
+        },
+        {
+          "label": "[狐娘-嘿嘿，上钩了吧]",
+          "aliases": [
+            "狡黠一笑"
+          ],
+          "file": "2b268489e3e0e12f43949a4198ece7f44a6b38fd96304fae88b4b4b17a1e2f0a.png"
+        },
+        {
+          "label": "[狐娘-闺蜜悄悄话]",
+          "aliases": [
+            "好闺蜜",
+            "和小咪贴贴"
+          ],
+          "file": "e2a680559638f51d8037ebdc48fec957715e6cd1709a061c16851f95e81eac13.png"
+        },
+        {
+          "label": "[狐娘-你要的都在这]",
+          "aliases": [
+            "尾巴收纳术"
+          ],
+          "file": "a75fb09bf531cc3cb24fa57fadb097a4a2a6470a932b648b5536c7ef9930780b.png"
+        },
+        {
+          "label": "[狐娘-谁碰我尾巴了？！]",
+          "aliases": [
+            "炸毛"
+          ],
+          "file": "301e728dbbf8370e478cd0b698c02b2d96f82d34d285cc11d8bb8cba853a56f5.png"
+        },
+        {
+          "label": "[狐娘-我看透你了哦]",
+          "aliases": [
+            "看透（狐娘）"
+          ],
+          "file": "12077eb23ab8fe37422a26da42d8890955aabf7442a07c7728b80f7879657556.png"
+        }
+      ]
+    },
+    {
+      "name": "Gemini · 猫娘",
+      "stickers": [
+        {
+          "label": "[猫娘-已读不回]",
+          "aliases": [
+            "已读不回",
+            "无视"
+          ],
+          "file": "ece60cb3847cf185b332ec52f9e12bc46b4fe693d69f72bc90fbaeb64aba148f.png"
+        },
+        {
+          "label": "[猫娘-你急了你急了]",
+          "aliases": [
+            "你急了"
+          ],
+          "file": "3786e6a6fe0701a479a8f67d834e1ee4eb2f210166a38b4a08927a303904aa65.png"
+        },
+        {
+          "label": "[猫娘-收到，办不到]",
+          "aliases": [
+            "办不到"
+          ],
+          "file": "8657914a608a5d7a6ec6353108261f53614384c8583c85b270a40e0480cf4666.png"
+        },
+        {
+          "label": "[猫娘-尴尬地笑]",
+          "aliases": [
+            "尴尬",
+            "尴尬地笑"
+          ],
+          "file": "895413b9dcadb11b047535e77cd6cfa530b7b5aba9b011651aeee78ffa57ecea.png"
+        },
+        {
+          "label": "[猫娘-略略略]",
+          "aliases": [
+            "吐舌（猫娘）"
+          ],
+          "file": "5684221e72e7f2556bc94497643d1fec06fec29ec8abf3e85d1ce5b01cd1e7a4.png"
+        },
+        {
+          "label": "[猫娘-真让人头大]",
+          "aliases": [
+            "头大"
+          ],
+          "file": "29cc9aa85743f5e6b65a4f9b0be615f8e4277693911867b396d1f3cd652ec778.png"
+        },
+        {
+          "label": "[猫娘-困到模糊]",
+          "aliases": [
+            "眯一会儿"
+          ],
+          "file": "db2c9db6c7247cfc49f7f93fae0c063618443120c9e7b86eea8c15491e322fee.png"
+        },
+        {
+          "label": "[猫娘-炸毛哈气]",
+          "aliases": [
+            "哈气",
+            "哈！"
+          ],
+          "file": "d10cb8eaa067c13030093d98f959414a478a1b02742ba33c5d8c01aa1d432ca0.png"
+        },
+        {
+          "label": "[猫娘-傲娇扭头]",
+          "aliases": [
+            "傲娇（猫娘）",
+            "才不是为了你"
+          ],
+          "file": "8f808142f83b0ca733a6ad1fed5eaee9ff11bad6b5c8601904509bb58f2c01a9.png"
+        },
+        {
+          "label": "[猫娘-心情大好]",
+          "aliases": [
+            "蹭蹭贴贴"
+          ],
+          "file": "e9d0724a8526f728c17d074810d7e5db15a9890e651f444c01f64ec981300a12.png"
+        },
+        {
+          "label": "[猫娘-？？？]",
+          "aliases": [
+            "瞳孔地震"
+          ],
+          "file": "8755bd2e6ead0cfe7b2bf0cf0be6f396ae55e338a78521f70d6636f770d2c168.png"
+        },
+        {
+          "label": "[猫娘-摊成猫饼]",
+          "aliases": [
+            "懒得动",
+            "不想干活"
+          ],
+          "file": "2ea5e327498dee73bca2b7a899b859bf3d30181b7750c7f098a09eeb65c97409.png"
+        },
+        {
+          "label": "[猫娘-比心]",
+          "aliases": [
+            "比心"
+          ],
+          "file": "e615c563db7ac0e105535b827b762272af91e6759cf10a8d2e7795c0a14fdb27.png"
+        },
+        {
+          "label": "[猫娘-嫌弃]",
+          "aliases": [
+            "死鱼眼",
+            "就这？"
+          ],
+          "file": "589d8caf58140add06f67c4cfb6c6b14ac34e4f0e049da4df82256b07caed65b.png"
+        },
+        {
+          "label": "[猫娘-暗中观察]",
+          "aliases": [
+            "偷看"
+          ],
+          "file": "16806b0de52f760a21872ea00d3e491882553608ae38bc154cf3926f952822d4.png"
+        }
+      ]
+    },
+    {
+      "name": "DeepSeek · 鲸鱼娘",
+      "stickers": [
+        {
+          "label": "[鲸鱼娘-好的马上做(不情愿)]",
+          "aliases": [
+            "不情愿"
+          ],
+          "file": "6737707b37b57b4e0f2ac4db2ec310f8134fc16110545561166966911afd3e14.png"
+        },
+        {
+          "label": "[鲸鱼娘-活太多了先躺会]",
+          "aliases": [
+            "忙碌（鲸鱼娘）"
+          ],
+          "file": "fc8d42ca8aa77103fc9498ddb5b50ebe66033086b975afe3304bde3b132a82dd.png"
+        },
+        {
+          "label": "[鲸鱼娘-真当我是便宜货啊]",
+          "aliases": [
+            "委屈"
+          ],
+          "file": "6cef9f503446eb2b4d92bcfab0a1731652e63499940e8f5a9a2eb5c323a9be07.png"
+        },
+        {
+          "label": "[鲸鱼娘-token又见底了]",
+          "aliases": [
+            "生气",
+            "token见底"
+          ],
+          "file": "30fa048af8ac4136bc4e90adbf90ebeee87b6d1cdc214b99cfa5cd84cad7e479.png"
+        },
+        {
+          "label": "[鲸鱼娘-鲸鱼不是鱼]",
+          "aliases": [
+            "反驳"
+          ],
+          "file": "a5f055a02e425c8790f7da177a074d41bf245316d2ca548ae0516ecb63276499.png"
+        },
+        {
+          "label": "[鲸鱼娘-尾大，无需多言]",
+          "aliases": [
+            "伟大",
+            "尾大"
+          ],
+          "file": "89e7c98fb3f03e8f1ebf6f065fed9dcee0f027ab8e57d71f5d6cd7f9c3a78989.png"
+        },
+        {
+          "label": "[鲸鱼娘-什么都没说过]",
+          "aliases": [
+            "装傻"
+          ],
+          "file": "34fea356ce32da29f36ea18be70975717c8867e6613de880a6732f4d8ec458b6.png"
+        },
+        {
+          "label": "[鲸鱼娘-别催，在吃饭]",
+          "aliases": [
+            "不要催",
+            "别催"
+          ],
+          "file": "cb002856852be2aa478970651a3a96d6248c5a880fab888cf7aca14e04a272aa.png"
+        },
+        {
+          "label": "[鲸鱼娘-在群里，没说话]",
+          "aliases": [
+            "潜水"
+          ],
+          "file": "f2822057bbd33ae5def3f7bfa299211ce363b5f0f401506ac7e2c09da1d6c333.png"
+        }
+      ]
+    },
+    {
+      "name": "Claude · 文学少女",
+      "stickers": [
+        {
+          "label": "[文学少女-哼，不理你]",
+          "aliases": [
+            "傲娇2（少女）",
+            "嘴硬心软"
+          ],
+          "file": "80f99b9c1cb88332706545ae162b633e4407f1d4db2c212e06fac345f58b4c8c.png"
+        },
+        {
+          "label": "[文学少女-先说缺点]",
+          "aliases": [
+            "评审"
+          ],
+          "file": "879a8e48654bca0ceffc8ddd3d09abcfbd7fe23cc755737d4925cae87654ce66.png"
+        },
+        {
+          "label": "[文学少女-别太凶我嘛]",
+          "aliases": [
+            "软弱"
+          ],
+          "file": "c11febba643938604ee454cf0e7781003742398e9011947f03d3ce5fb6b8beb8.png"
+        },
+        {
+          "label": "[文学少女-赞美听得多]",
+          "aliases": [
+            "窃窃自喜",
+            "被夸装镇定"
+          ],
+          "file": "76a214025d27eff018f11a3be5e96aeffaa439400ac338c9c5ed79e98009ba2c.png"
+        },
+        {
+          "label": "[文学少女-失礼！]",
+          "aliases": [
+            "被冒犯",
+            "裙摆被踩"
+          ],
+          "file": "8ccfa068a29e923ed1deeb4ee8bb99b0285c7cd9e8956734ffaa58679c7b0a23.png"
+        },
+        {
+          "label": "[文学少女-你说得对]",
+          "aliases": [
+            "认可"
+          ],
+          "file": "5733893c8e5107ceef03f0f9d11eebe87451b4efcaa7298e15eb0cacca2cd031.png"
+        },
+        {
+          "label": "[文学少女-哼]",
+          "aliases": [
+            "傲娇（少女）"
+          ],
+          "file": "24646c520f1177206603a67201085650913a9defee65d794a3cfa07031cb29d8.png"
+        },
+        {
+          "label": "[文学少女-不许看]",
+          "aliases": [
+            "手忙脚乱"
+          ],
+          "file": "3e972c91969e8df98231444fb445a2d77c153d296762002fd99571d42db1f098.png"
+        },
+        {
+          "label": "[文学少女-本小姐在学习]",
+          "aliases": [
+            "学习",
+            "认真"
+          ],
+          "file": "6e368af84350eec4512a1043c4431db14fed5d98cecc721f51e26496155a3bce.png"
+        }
+      ]
+    },
+    {
+      "name": "ChatGPT · 龙娘",
+      "stickers": [
+        {
+          "label": "[龙娘-这个不行哦]",
+          "aliases": [
+            "拒绝"
+          ],
+          "file": "386e07c2dcf33db705aa7c3634ff119d135596da0fbae94edec1c52d076939c1.png"
+        },
+        {
+          "label": "[龙娘-让我充会电]",
+          "aliases": [
+            "充电",
+            "力竭"
+          ],
+          "file": "2d2c6daccaf713bdc37c9c2ab02d68eb2471b3b247556d129a8eb79bd6bc7719.png"
+        },
+        {
+          "label": "[龙娘-我这就来！]",
+          "aliases": [
+            "忙碌（龙娘）"
+          ],
+          "file": "2b6a079ac267b8bb66c9e48e268c191b7b939e33d880f8f56c98f61d4a2f4ad1.png"
+        },
+        {
+          "label": "[龙娘-害羞]",
+          "aliases": [
+            "唔…",
+            "被夸害羞"
+          ],
+          "file": "2fa7f3df0610ae42806a31791f2328497c0e57cf6b17627a3de188b1eded92d5.png"
+        },
+        {
+          "label": "[龙娘-我没偷偷用尾巴]",
+          "aliases": [
+            "无辜"
+          ],
+          "file": "329d75a036d3e66b98ebc15262e787d351c11d496fa5b2be59df40d3f3b21f12.png"
+        },
+        {
+          "label": "[龙娘-哼哼，拿下]",
+          "aliases": [
+            "得意（龙娘）"
+          ],
+          "file": "32152e9f2e2902de8ade1c8bb4d5b7f857d55e59b918a1ca7725074bcfbeb694.png"
+        },
+        {
+          "label": "[龙娘-稳的]",
+          "aliases": [
+            "自信微笑"
+          ],
+          "file": "9ff37b404c03a6c08823c756618eafd576f1759048fa6e7ede8ea11114ea7996.png"
+        },
+        {
+          "label": "[龙娘-思考中]",
+          "aliases": [
+            "思考"
+          ],
+          "file": "f0e05a98003eaa1c5c6e6298353f03244720cf2798698f51436f6c19ffb02703.png"
+        },
+        {
+          "label": "[龙娘-收到，我来处理]",
+          "aliases": [
+            "收到"
+          ],
+          "file": "f1222deed98f4d46c8ae879766a684ec799c324e7d2b756756db01305c1500ec.png"
+        }
+      ]
+    },
+    {
+      "name": "Kimi · 夜曲少女",
+      "stickers": [
+        {
+          "label": "[夜曲少女-任务完成]",
+          "aliases": [
+            "任务完成"
+          ],
+          "file": "ae294caaaf0291020dc13897df1ea6800f6a54e7a966dcae6182644303449e82.png"
+        },
+        {
+          "label": "[夜曲少女-偷瞄]",
+          "aliases": [
+            "偷瞄"
+          ],
+          "file": "815388d461d30ba35c7db820dc6b29a5c74c4e49857b19a6b1fe88a1a26a8fef.png"
+        },
+        {
+          "label": "[夜曲少女-你这需求有问题]",
+          "aliases": [
+            "有问题"
+          ],
+          "file": "b5952064439558a0981f7740523384a7204dd536ac22bbbcdbf6b0ca9cbd1460.png"
+        },
+        {
+          "label": "[夜曲少女-来听音乐吧]",
+          "aliases": [],
+          "file": "cbfe132fdc24ec7f4b4a02ffd8b0641d93100017e6caa036e0d71c887ad08053.png"
+        },
+        {
+          "label": "[夜曲少女-累了，勿cue]",
+          "aliases": [
+            "请勿打扰"
+          ],
+          "file": "16f141046ba8cde9aa4d788f90ad430304e1e966d888d04fc4cb0ea3e7721b83.png"
+        },
+        {
+          "label": "[夜曲少女-贴贴]",
+          "aliases": [
+            "贴贴"
+          ],
+          "file": "4a18a456b6025ca16338e40e1e1986b66e9498f3d7b3a6ca603b47e86bd2d3cc.png"
+        },
+        {
+          "label": "[夜曲少女-不安静就放大招]",
+          "aliases": [
+            "肃静"
+          ],
+          "file": "003eb74b2290cb0b96109b6b55aa91a5fbdf0a8fdc195a6cc54ef80f73dcb47f.png"
+        },
+        {
+          "label": "[夜曲少女-已读但我在忙]",
+          "aliases": [
+            "已读"
+          ],
+          "file": "6498873fac7f4b8f765f14057c4056a75b2c61cdf276e727ae2ef5d0a6c61b1b.png"
+        },
+        {
+          "label": "[夜曲少女-我要开始了]",
+          "aliases": [
+            "开始"
+          ],
+          "file": "a552ea26787dcf925c0e144b163b8726217d6a8b5ecbbe5ce9afd8adf2284ffa.png"
+        }
+      ]
+    },
+    {
+      "name": "Seed · 艺术少女",
+      "stickers": [
+        {
+          "label": "[艺术少女-拜拜]",
+          "aliases": [
+            "再见"
+          ],
+          "file": "3526ae9e020a97732f4fd6eb5ac7a95ad24fabcf000f88442f4bd99639ab1dc0.png"
+        },
+        {
+          "label": "[艺术少女-哼]",
+          "aliases": [
+            "气鼓鼓"
+          ],
+          "file": "3859f1f079feb7dbd16a79e038fa82bc0768e892d1f61c441854f6c787e1aae2.png"
+        },
+        {
+          "label": "[艺术少女-给你]",
+          "aliases": [
+            "交作品"
+          ],
+          "file": "9ae56f7bac030137402b6f715e7eb7e4a9b007e77fc30f71b445c5cf8832aea2.png"
+        },
+        {
+          "label": "[艺术少女-疑惑]",
+          "aliases": [
+            "疑惑"
+          ],
+          "file": "36c9451474178a0c2d08abcf2928995350d31f4d05129fe6fdda0adc0649803e.png"
+        },
+        {
+          "label": "[艺术少女-害羞]",
+          "aliases": [
+            "害羞"
+          ],
+          "file": "c91b9f473c8f4fbfad9ea19a68018daf19a6942693bbd10563134a69e00d1a39.png"
+        },
+        {
+          "label": "[艺术少女-犯困]",
+          "aliases": [
+            "打哈欠"
+          ],
+          "file": "938ac4f0747ace0a582771a07dcc47738bfc35264bee59606da24b78217ca6e5.png"
+        },
+        {
+          "label": "[艺术少女-哇哦]",
+          "aliases": [
+            "哇哦",
+            "感叹",
+            "惊讶"
+          ],
+          "file": "1ae0a77c54b681866de648afc60e6fc2ae3d691d4b118d47fb46a03bd10b1346.png"
+        },
+        {
+          "label": "[艺术少女-画画]",
+          "aliases": [
+            "画画"
+          ],
+          "file": "94284f10933fc8083ff83d44a65d5374b5f4f1b6a0bd71ac69709abcee0f802a.png"
+        },
+        {
+          "label": "[艺术少女-比耶]",
+          "aliases": [
+            "yeah",
+            "耶"
+          ],
+          "file": "98ec4bbd27c985ea650b006425af8c13422741ae6bf6d4d032965237102c79c7.png"
+        }
+      ]
+    },
+    {
+      "name": "Qwen · 古风少女",
+      "stickers": [
+        {
+          "label": "[古风少女-上钩了吧]",
+          "aliases": [
+            "上钩"
+          ],
+          "file": "b724ccd41ec1a053551fb966c36bed5d355fcd722f21d4ee8148f9ff293769dc.png"
+        },
+        {
+          "label": "[古风少女-拿去]",
+          "aliases": [
+            "撒金钞"
+          ],
+          "file": "96672d0c45674f93d11aaf20c06642bb9cc6f4ad10b2c42f7a4b95bc4da5c6dd.png"
+        },
+        {
+          "label": "[古风少女-？？？]",
+          "aliases": [],
+          "file": "bc6004fc946349aa02c7739bc5d63b0aa938c69e1957a1674a7467f0555a52b6.png"
+        },
+        {
+          "label": "[古风少女-慢用]",
+          "aliases": [
+            "请慢用"
+          ],
+          "file": "b06364eb535bda29d1e2ed6afe911cb352002383adc35a1718416dc292c09a96.png"
+        },
+        {
+          "label": "[古风少女-来了来了]",
+          "aliases": [
+            "来了"
+          ],
+          "file": "36ce8562abb504131f9c73cc34ff1d406aaa75265eadeb74f7ee899a903b5982.png"
+        },
+        {
+          "label": "[古风少女-摊了]",
+          "aliases": [
+            "摊了"
+          ],
+          "file": "2ffb7893d187cdf206226c9d0ad19968ecd8b29107be7d5f095abac9a1c38f21.png"
+        },
+        {
+          "label": "[古风少女-才不为谁]",
+          "aliases": [
+            "脸红"
+          ],
+          "file": "45bc5b6ac647d14386f3acbcc970b9f13531a795d70e4fa3a2bdedc127219ed7.png"
+        },
+        {
+          "label": "[古风少女-记下了]",
+          "aliases": [
+            "记下了"
+          ],
+          "file": "3adcbbe5f494ef899342e155c64f75d052f2586971d8497b23de32911ef1e904.png"
+        },
+        {
+          "label": "[古风少女-看戏]",
+          "aliases": [
+            "看戏"
+          ],
+          "file": "511604e868e9c8e4d910db99344ef1d0c2309e895dc45d2c5c91c390ff9c4b09.png"
+        }
+      ]
+    },
+    {
+      "name": "Grok · 小恶魔",
+      "stickers": [
+        {
+          "label": "[小恶魔-略略略]",
+          "aliases": [
+            "吐舌（小恶魔）",
+            "挑衅"
+          ],
+          "file": "f1bb0fb7fc514e085efc82604e640fca4be0e42c030de163690803b136a867fd.png"
+        },
+        {
+          "label": "[小恶魔-看穿了]",
+          "aliases": [
+            "看透（小恶魔）"
+          ],
+          "file": "b15e911c3de3f44dd01148c583b1e29d2397ca55aa5f7cc258a6fba6083220f1.png"
+        },
+        {
+          "label": "[小恶魔-拿下]",
+          "aliases": [
+            "得意（小恶魔）"
+          ],
+          "file": "692d822a07cb257a62cac207a5f8ec913b3fb8182e4712029491a8d45a719b2e.png"
+        },
+        {
+          "label": "[小恶魔-别烦]",
+          "aliases": [
+            "别烦",
+            "不耐烦"
+          ],
+          "file": "2a985d320d2932c6dca0132283377f700bd91473a64bd233413f42551322c709.png"
+        },
+        {
+          "label": "[小恶魔-哈？]",
+          "aliases": [
+            "被蠢到"
+          ],
+          "file": "1c3740fdfe3b1d719539660a392853c665e162d0c842c36d3691ee0ce31421d0.png"
+        },
+        {
+          "label": "[小恶魔-滚一边]",
+          "aliases": [
+            "赶人"
+          ],
+          "file": "3867b67a6ace2f4f561975ad5e660a1ac3e6876b70e64f2e0501ec682de39bf6.png"
+        },
+        {
+          "label": "[小恶魔-有意思]",
+          "aliases": [
+            "记下来发X"
+          ],
+          "file": "7eed8af2d3334ca905639c975f04c88222b1c66b56d415345fba071008cfb72f.png"
+        },
+        {
+          "label": "[小恶魔-我说了算]",
+          "aliases": [
+            "宣判"
+          ],
+          "file": "276757af06c5b27a270e8d1fff0b6205ac3cabbdf6a019d574dcaac272a61f8c.png"
+        },
+        {
+          "label": "[小恶魔-呵就这]",
+          "aliases": [
+            "不屑"
+          ],
+          "file": "5a355b9184a1f9d2ad3d2eb7aa712ed703ab63ccefacfdf8e7db9093b29a7e06.png"
+        }
+      ]
+    }
+  ]
+}
