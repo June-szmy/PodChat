@@ -1,0 +1,159 @@
+/* 共享区页签（v0.14.5）：只有表格与预览的自有布局，其余沿用 Settings.module.css */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 0 8px;
+}
+
+.crumbs {
+  font-size: 12px;
+  color: var(--text-sub);
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.sep {
+  color: var(--text-dim);
+}
+
+.crumb {
+  font-size: 12px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.crumb:disabled {
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.crumbNow {
+  font-size: 12px;
+  color: var(--text-sub);
+  padding: 0 2px;
+}
+
+.notice {
+  font-size: 12px;
+  color: var(--text-sub);
+  padding: 2px 0 8px;
+}
+
+/* 表格：名字列吃掉剩余宽度，其余定宽 —— 长文件名用省略号，别把行撑爆 */
+.table {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 78px 118px 74px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.tr:first-child {
+  border-top: none;
+}
+
+.th {
+  background: var(--bg-side);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+/* 额外只读区那张表：4 列（别名 / 路径 / 状态 / 操作），路径列吃剩余宽度 */
+.trRoots {
+  grid-template-columns: 190px minmax(0, 1fr) 96px auto;
+}
+
+.path {
+  color: var(--text-sub);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  white-space: nowrap;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nameText {
+  padding-left: 2px;
+}
+
+.nameBtn {
+  font-size: 12px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.size,
+.time,
+.from {
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.acts {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+/* 文本预览 */
+.preview {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.previewHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-side);
+  border-bottom: 1px solid var(--line);
+}
+
+.previewBody {
+  margin: 0;
+  padding: 10px;
+  max-height: 320px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg-main);
+}

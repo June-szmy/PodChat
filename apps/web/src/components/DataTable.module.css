@@ -1,0 +1,75 @@
+/* ★ v0.21.8：可拖列宽的表格（设置→数据 的审计表 / 共享区的文件列表共用） */
+
+.wrap {
+  border: 1px solid var(--border, var(--line));
+  border-radius: 8px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+
+.scroll {
+  overflow-x: hidden;
+}
+
+.row {
+  display: grid;
+  align-items: start;
+  border-top: 1px solid var(--border, var(--line));
+  font-size: 12.5px;
+}
+
+.row:first-child {
+  border-top: none;
+}
+
+.head {
+  background: var(--bg-side);
+  color: var(--text-dim);
+  font-size: 11px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.cell {
+  position: relative;
+  padding: 6px 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分隔条：默认一条细线，悬停变蓝变粗 */
+.resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.resizer::after {
+  content: '';
+  position: absolute;
+  top: 15%;
+  left: 3px;
+  width: 1px;
+  height: 70%;
+  background: var(--line);
+}
+
+.resizer:hover::after {
+  background: var(--accent);
+  width: 2px;
+  left: 2.5px;
+}
+
+.empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--text-sub);
+}

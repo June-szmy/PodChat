@@ -1,0 +1,970 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 150;
+}
+
+.panel {
+  /* ★ v0.21.8：默认尺寸放大（880×680 → 1120×820），并且可拖 / 可最大化（见 Settings.tsx） */
+  width: min(1120px, 94vw);
+  height: min(820px, 90vh);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  background: var(--bg-main);
+  border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+/* 右下角拖大小的把手（不挡内容：贴在圆角里侧） */
+.sizeGrip {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 5;
+  border-end-end-radius: 12px;
+  background: linear-gradient(135deg, transparent 0 55%, var(--line) 55% 100%);
+  opacity: 0.7;
+}
+
+.sizeGrip:hover {
+  opacity: 1;
+  background: linear-gradient(135deg, transparent 0 55%, var(--accent) 55% 100%);
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.headerBtn {
+  border: 0;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 14px;
+  line-height: 1;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.headerBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  /* ★ v0.21.9：标题栏是拖动把手 —— 给个 move 光标，别让它看起来只是条分隔线 */
+  cursor: move;
+  user-select: none;
+}
+
+.title {
+  font-size: 16px;
+  margin: 0;
+}
+
+.close {
+  font-size: 14px;
+  color: var(--text-sub);
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.close:hover {
+  background: var(--bg-hover);
+}
+
+.tabs {
+  /**
+   * ★★ v0.23.3：13 个页签在手机上排不下 —— 横滑，别折行（折行会吃掉半屏）。
+   *   滚动条藏起来；`.tab` 加 `flex: none`，否则 flex 会把它们压扁。
+   */
+  overflow-x: auto;
+  scrollbar-width: none;
+  display: flex;
+  gap: 2px;
+  padding: 8px 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab {
+  flex: none;
+  white-space: nowrap;
+  padding: 7px 14px;
+  font-size: 13px;
+  color: var(--text-sub);
+  border-radius: 8px 8px 0 0;
+  border-bottom: 2px solid transparent;
+}
+
+.tabActive {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 500;
+}
+
+.body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px 24px;
+}
+
+.sectionTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin-bottom: 10px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sectionHead .sectionTitle {
+  margin-bottom: 0;
+}
+
+.formCard {
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg-main));
+}
+
+.formTitle {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkboxRow input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.row3 {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.quickFill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: -4px 0 12px;
+}
+
+.quickLabel {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.chip {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--text-sub);
+  background: var(--bg-main);
+}
+
+.chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.6;
+  margin: -4px 0 12px;
+}
+
+.hint code {
+  font-family: ui-monospace, monospace;
+  background: var(--bg-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.labelHint {
+  font-weight: 400;
+  color: var(--text-dim);
+  margin-left: 4px;
+}
+
+.dangerGhost {
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+.dangerGhost:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.newAgentButton {
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--line);
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.newAgentButton:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.pickList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pickItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  background: var(--bg-side);
+}
+
+.pickItem img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+.pickItem:hover {
+  border-color: var(--accent);
+}
+
+.pickItemOn {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.pickHandle {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.providerCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+
+/**
+ * ★ v0.21.9（DESIGN §4.2 / §4.3）：卡片列表限高。
+ *   **不加 `overscroll-behavior: contain`** —— 加了滚到底就卡住，
+ *   要移出鼠标才能继续滚外层，那才是「滚不动」的真正成因。
+ */
+.cardScroll {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.providerHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.providerName {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-sub);
+}
+
+.keyMask {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-family: ui-monospace, monospace;
+}
+
+.noKey {
+  font-size: 11px;
+  color: var(--warn);
+}
+
+.providerUrl {
+  font-size: 12px;
+  color: var(--text-dim);
+  margin: 4px 0 8px;
+  font-family: ui-monospace, monospace;
+}
+
+.providerActions {
+  display: flex;
+  gap: 6px;
+}
+
+.smallButton {
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: var(--text-sub);
+  background: var(--bg-side);
+}
+
+.smallButton:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/**
+ * ★ 2026-11-26：`.tiny` 一直**只在代码里用、CSS 里没有**（人工补充的「删」按钮就是这样，
+ *   拿到的 className 是 `undefined`，所以那按钮从来没被样式过）。
+ *   补上：比 smallButton 更小一号，用在表格行内的动作按钮上。
+ */
+.tiny {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: var(--text-sub);
+  background: transparent;
+  cursor: pointer;
+  line-height: 1.6;
+}
+
+.tiny:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.testResult,
+.testError {
+  font-size: 12px;
+  margin-top: 8px;
+  color: var(--text-sub);
+}
+
+.testError {
+  color: var(--danger);
+}
+
+.modelList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.modelChip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-sub);
+}
+
+.note {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.6;
+  margin-top: 12px;
+}
+
+.agentLayout {
+  display: flex;
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+}
+
+.agentList {
+  width: 170px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agentItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.agentItem:hover {
+  background: var(--bg-hover);
+}
+
+.agentActive {
+  background: var(--bg-active);
+}
+
+.agentHandle {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.agentForm {
+  flex: 1;
+  min-width: 0;
+}
+
+.field {
+  display: block;
+  margin-bottom: 10px;
+  flex: 1;
+}
+
+.label {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+
+.input {
+  width: 100%;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  padding: 0 10px;
+  outline: none;
+  font-size: 13px;
+}
+
+.input:focus {
+  border-color: var(--accent);
+  background: var(--bg-main);
+}
+
+.textarea {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  padding: 8px 10px;
+  outline: none;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.textarea:focus {
+  border-color: var(--accent);
+  background: var(--bg-main);
+}
+
+.row2 {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.primaryButton {
+  height: 32px;
+  padding: 0 18px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  flex: none;
+}
+
+.primaryButton:disabled {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+.saveMsg {
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.avatarGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.avatarPick {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  padding: 0;
+  background: var(--bg-hover);
+}
+
+.avatarPick img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatarPick:hover {
+  border-color: var(--accent);
+}
+
+.avatarPicked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.kv {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+  padding: 5px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.kv .label {
+  width: 90px;
+  flex: none;
+  margin: 0;
+}
+
+.warn {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  padding: 10px;
+  border-radius: 8px;
+  margin-top: 16px;
+}
+
+/* ---------------------------------------------------------------- 成本面板 */
+.costCards {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.costCard {
+  flex: 1;
+  min-width: 150px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--bg-side);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.costCardLabel {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.costCardValue {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.costCardSub {
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.chipActive {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+/* 按天柱状图：纯 div，不引图表库 */
+.dayBars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dayBarRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.dayBarLabel {
+  width: 44px;
+  flex: none;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.dayBarTrack {
+  flex: 1;
+  height: 10px;
+  background: var(--bg-hover);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.dayBarFill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-deep));
+  border-radius: 5px;
+  min-width: 2px;
+}
+
+.dayBarValue {
+  width: 116px;
+  flex: none;
+  text-align: right;
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+ * v0.11.2 竖屏 / 窄屏适配
+ *
+ * ★ 以前这个面板**一条媒体查询都没有**：平时 width: min(880px, 92vw) 在手机上
+ *   会被压到 92vw ≈ 344px，但里面全是「两列并排」的 row2、170px 固定的 agentList ——
+ *   于是每行都挤成一条缝，输入框按不到，agent 列表把表单压没了。
+ *
+ * ★ 断点选 640 而不是 720：设置面板是居中浮层，两边有 4vw 的留白，
+ *   720 会让 660px 的平板也掉进竖屏布局（其实它放得下两列）。
+ * ============================================================ */
+@media (max-width: 640px) {
+  .panel {
+    /* 手机上别做成「浮在中间的卡片」，直接铺满 —— 键盘弹起来时空间本来就紧 */
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+    padding-top: var(--sa-top);
+    padding-bottom: var(--sa-bottom);
+  }
+
+  .header {
+    padding: 10px 12px 6px;
+  }
+
+  /* 页签横向滚动：10 个页签在 344px 里塞不下，允许滑 */
+  .tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding: 6px 10px 0;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .tab {
+    flex: none;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .body {
+    padding: 12px 12px 28px;
+  }
+
+  /* ★ 所有「两列并排」在窄屏上竖过来 —— 这是这一轮最主要的一改 */
+  .row2 {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  /* Agent 页：左边 170px 的列表改成上面一条可横滑的条 */
+  .agentLayout {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .agentList {
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .agentList::-webkit-scrollbar {
+    display: none;
+  }
+  .agentItem {
+    flex: none;
+    white-space: nowrap;
+    padding: 7px 12px;
+  }
+
+  /* 供应商/会话卡片：头部可以换行，别把名字挤成省略号 */
+  .providerHead {
+    flex-wrap: wrap;
+  }
+  .providerActions {
+    flex-wrap: wrap;
+  }
+
+  /* 头像选择格：手机上 9 张预设要能两行放下 */
+  .avatarGrid {
+    gap: 8px;
+  }
+  .avatarPick {
+    width: 46px;
+    height: 46px;
+  }
+
+  /* 表单里的长文本域矮一点，不然一屏只看得见它 */
+  .textarea {
+    min-height: 88px;
+  }
+
+  /* 成本面板那种「左标签右数值」的行，窄屏上允许数值换到下一行 */
+  .dayBarValue {
+    width: auto;
+    min-width: 76px;
+  }
+}
+
+/* ============================================================
+ * v0.17.0 文件审计（设置 → 数据）
+ *
+ * ★ 用 table 而不是卡片列表：审计是「扫一眼找异常」的场景，列对齐比一排卡片快得多。
+ *   路径列允许换行（长路径截断会让人分不清是哪个文件）。
+ * ============================================================ */
+.auditTable {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.auditTable th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-sub);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.auditTable td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.auditTime {
+  color: var(--text-sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.auditPath {
+  word-break: break-all;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+/* ★ v0.21.8：审计页的按钮条（按钮以前被 width:100% 的 select 压成两行） */
+.auditBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 4px;
+}
+
+.noShrink {
+  flex: none;
+  white-space: nowrap;
+}
+
+/**
+ * ★ 2026-11-26：`.pageInfo` 也是「代码用了、CSS 里没有」——和 `.tiny` 一起补上。
+ *   审计分页那行「第 N 页 / 共 M 页」本来就没有样式，全靠 .noShrink 撑着。
+ */
+.pageInfo {
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.auditLimit {
+  width: 140px;
+  flex: none;
+}
+
+/* ★ v0.21.8：Agent 页「高档 / 省电档」两栏成对（以前主档的视觉和思考被省电三项隔开） */
+.modelGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 10px;
+  align-items: start;
+}
+
+/* 窄屏叠成一列：两栏里全是下拉框，宽度不够时并排会横溢 */
+@media (max-width: 980px) {
+  .modelGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.modelCard {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px 4px;
+  background: var(--bg-side);
+  min-width: 0;
+}
+
+.modelCardTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin-bottom: 8px;
+}
+
+/* ★ v0.21.8：现有会话两栏（私聊 / 群聊）—— 面板加宽之后单列长列表浪费一半宽度 */
+.chatColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .chatColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.chatColumn {
+  min-width: 0;
+}
+
+/**
+ * ★ v0.21.9（DESIGN §4.2）：会话两栏各自限高。
+ *   两栏高度不一致时（一栏 3 个、一栏 30 个）不限高的话，短的那栏下面全是空白。
+ *   **不设 `overscroll-behavior: contain`** —— 见 §4.3。
+ */
+.chatColScroll {
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.chatColumnTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin: 4px 0 8px;
+}
+
+/* ---------------------------------------------------------------- v0.21.9 成本页四张表 */
+
+/**
+ * 数字列：右对齐 + 等宽数字。
+ * ★ 等宽数字（tabular-nums）不是装饰：比例字体的 `1` 比 `8` 窄，
+ *   一列金额右对齐后小数点会跳来跳去，看着像对不齐。
+ */
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/** 名称列：允许被省略号截断，全文在 title 里（六月已确认可接受） */
+.costName {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.costWarn {
+  color: var(--warn);
+  font-style: normal;
+  margin-left: 6px;
+}
+
+.costPrice {
+  color: var(--text-dim);
+  font-style: normal;
+  margin-left: 6px;
+}
+
+/* ---------------------------------------------------------------- v0.21.9 成本币种 */
+
+/** 单位切换 + 汇率那一行 */
+.fxBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 0 6px;
+  border-bottom: 1px dashed var(--line);
+  margin-bottom: 8px;
+}
+
+.fxLabel {
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.fxInput {
+  width: 130px;
+  flex: none;
+}
+

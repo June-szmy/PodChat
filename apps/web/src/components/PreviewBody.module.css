@@ -1,0 +1,140 @@
+/* v0.18.0 文件预览浮层：右侧滑出，Esc / 点遮罩关闭 */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.28);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 60;
+}
+
+.panel {
+  width: min(560px, 92vw);
+  height: 100%;
+  background: var(--bg-panel, #fff);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.headText {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-weight: 600;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.path {
+  margin-top: 2px;
+  color: var(--text-sub);
+  font-size: 11.5px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.close:hover {
+  color: var(--text);
+}
+
+.body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 14px;
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.image {
+  max-width: 100%;
+  border-radius: 6px;
+  display: block;
+}
+
+.placeholder {
+  color: var(--text-sub);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.binarySize {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.error {
+  color: #b3261e;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.note {
+  margin-top: 10px;
+  color: var(--text-sub);
+  font-size: 12px;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.meta {
+  color: var(--text-sub);
+  font-size: 12px;
+}
+
+.download {
+  font-size: 13px;
+  color: var(--accent-deep);
+  text-decoration: none;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.download:hover {
+  background: var(--bg-hover);
+}
+
+@media (max-width: 640px) {
+  .panel {
+    width: 100vw;
+  }
+}

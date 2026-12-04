@@ -1,0 +1,205 @@
+/* 「它为什么这么说」面板 */
+.wrap {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  font-size: 12px;
+  color: var(--text-sub);
+  max-height: 460px;
+  overflow: auto;
+}
+
+.hint {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-sub);
+  margin-bottom: 8px;
+}
+
+.section {
+  margin-bottom: 10px;
+}
+
+.sectionTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+
+.sectionNote {
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-left: 4px;
+}
+
+/* 段拆分条 */
+.barRow {
+  display: grid;
+  grid-template-columns: 118px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+}
+
+.barLabel {
+  font-size: 11px;
+  color: var(--text-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.barTrack {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-deep));
+  border-radius: 4px;
+  min-width: 1px;
+}
+
+.barValue {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* 三层用量 */
+.tierRow {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+
+.tierName {
+  color: var(--text-sub);
+}
+
+.tierValue {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.coreBlocks {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.coreBlock {
+  display: grid;
+  grid-template-columns: 72px 1fr auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.coreName {
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.coreTrack {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.coreFill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  min-width: 1px;
+}
+
+.coreFill.coreWarn {
+  background: var(--warn);
+}
+
+.coreValue {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 记忆条目 */
+.memItem {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-main);
+  border: 1px solid var(--line);
+  margin-bottom: 5px;
+}
+
+.memHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.memIndex {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.memTier,
+.memVia {
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  font-size: 10px;
+}
+
+.memVia {
+  color: var(--accent);
+}
+
+.memScore {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.memText {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.memBreak {
+  display: flex;
+  gap: 10px;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  padding: 4px 0;
+}
+
+.footer {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  border-top: 1px dashed var(--line);
+  padding-top: 6px;
+}

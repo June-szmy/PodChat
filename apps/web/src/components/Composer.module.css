@@ -1,0 +1,431 @@
+.wrap {
+  border-top: 1px solid var(--line);
+  background: var(--bg-main);
+  padding: 4px 12px 10px;
+  position: relative;
+}
+
+/* 拖拽条：贴着上边框，hover 才明显（平时不抢视觉） */
+.resizeHandle {
+  height: 6px;
+  margin: -4px -12px 2px;
+  cursor: ns-resize;
+  position: relative;
+}
+
+.resizeHandle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background 0.15s;
+}
+
+.resizeHandle:hover::after {
+  background: var(--accent);
+}
+
+.hint {
+  font-size: 11px;
+  color: var(--text-sub);
+  padding: 2px 4px 6px;
+}
+
+/* 输入框本体：白底 + 圆角 + 边框，让「能写多少」有明确的视觉容器 */
+.inputBox {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-main);
+  transition: border-color 0.15s;
+  padding: 0 2px;
+}
+
+.inputBox:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.textarea {
+  width: 100%;
+  min-height: 60px;
+  max-height: 55vh;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  line-height: 1.65;
+  padding: 9px 10px;
+  font-size: 14px;
+  display: block;
+  overflow-y: auto;
+}
+
+.textarea::placeholder {
+  color: var(--text-dim);
+}
+
+.bottomBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tool {
+  font-size: 12px;
+  color: var(--text-sub);
+  padding: 4px 9px;
+  border-radius: 6px;
+}
+
+.tool:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.charCount {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sendButton {
+  height: 30px;
+  padding: 0 20px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background 0.15s;
+  flex: none;
+}
+
+.sendButton:hover:not(:disabled) {
+  background: var(--accent-deep);
+}
+
+.sendButton:disabled {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.mentionList {
+  position: absolute;
+  bottom: 100%;
+  left: 12px;
+  width: 220px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--bg-main);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  padding: 4px;
+  z-index: 20;
+}
+
+.mentionItem {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 13px;
+}
+
+.mentionItem:hover,
+.mentionActive {
+  background: var(--bg-hover);
+}
+
+.mentionHandle {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .textarea {
+    min-height: 52px;
+    /* ★ v0.23.1：16px 是 iOS 的分水岭 —— 小于 16px 时 Safari 一聚焦就把整页放大，收键盘也不缩回来 */
+    font-size: 16px;
+  }
+}
+
+/* 引用条（发出去会带 replyTo） */
+.quoteBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  border-left: 3px solid var(--accent);
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.quoteIcon {
+  font-size: 10px;
+  color: var(--accent);
+  flex: none;
+}
+
+.quoteWho {
+  color: var(--accent);
+  flex: none;
+}
+
+.quotePreview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quoteClose {
+  flex: none;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-dim);
+  padding: 0 4px;
+}
+
+.quoteClose:hover {
+  color: var(--danger);
+}
+
+/* ★ v0.21.16「将发到」条：写目标非默认时才出现，`×` 必须看得见（别藏 hover） */
+.sendTargetBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  border-left: 3px solid var(--warn, #d98324);
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.sendTargetLabel {
+  flex: none;
+  font-size: 10px;
+  color: var(--warn, #d98324);
+}
+
+.sendTargetName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.sendTargetClose {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-dim);
+  padding: 1px 6px;
+  border: 1px solid var(--border, #d5d5d5);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.sendTargetClose:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+/* ★ v0.21.16 摘要提示条：点「在这段里继续」时出现一次，发完 / 点 × 消失 */
+.anchorHintBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.anchorHintBar > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.anchorHintClose {
+  flex: none;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-dim);
+  padding: 0 4px;
+}
+
+.anchorHintClose:hover {
+  color: var(--danger);
+}
+/* 待发送附件区（拖拽 / 粘贴后先落这里，点发送才一起走） */
+.staged {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 2px 6px;
+}
+
+.stagedItem {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-side);
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+}
+
+.stagedThumb {
+  display: block;
+  height: 52px;
+  width: auto;
+  max-width: 120px;
+  object-fit: cover;
+}
+
+.stagedFile {
+  font-size: 11px;
+  color: var(--text-sub);
+  padding: 0 10px;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stagedRemove {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  line-height: 14px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  padding: 0;
+}
+
+.stagedLoading {
+  font-size: 11px;
+  color: var(--text-sub);
+  padding: 0 6px;
+}
+
+/* ★ v0.22.2：一键清空已挂上的附件（六月：一个个点 X 太烦） */
+.stagedClear {
+  align-self: center;
+  height: 24px;
+  padding: 0 10px;
+  margin-left: 4px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--text-sub);
+  flex: none;
+}
+
+.stagedClear:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.uploadErr {
+  font-size: 11px;
+  color: var(--danger);
+  padding: 2px 4px 4px;
+}
+
+/* 「放共享区」勾选（v0.14.5）：默认样子是普通小工具，勾上才亮 */
+.shareToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-sub);
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  border: 1px solid transparent;
+}
+
+.shareToggle:hover {
+  background: var(--bg-hover);
+}
+
+.shareOn {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.shareToggle input {
+  margin: 0;
+  cursor: pointer;
+}
+
+/* 发送后的成功反馈（「已放进共享区 N 个文件」） */
+.notice {
+  font-size: 11px;
+  color: var(--text-sub);
+  padding: 2px 4px 4px;
+}
+
+/* 拖拽遮罩：盖住整个输入区，提示松手即加 */
+.dropMask {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-main));
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.dropHint {
+  font-size: 13px;
+  color: var(--accent-deep);
+  background: var(--bg-main);
+  padding: 6px 14px;
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}

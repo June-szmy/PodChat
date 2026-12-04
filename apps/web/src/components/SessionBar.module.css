@@ -1,0 +1,167 @@
+.wrap {
+  position: relative;
+  flex: none;
+}
+
+/* ★ 2026-12-02：手机底部「会话段」抽屉里的内联形态（同一份列表，不绝对定位） */
+.wrapInline {
+  width: 100%;
+}
+
+/**
+ * ★★ v1.1（2026-12-03 六月手机端「会话段双滚动条」）：**必须用复合选择器**。
+ *
+ *   v1.0.1 的写法是单类 `.menuInline`，而 `.menu` 也是单类（特异性都是 0,1,0）。
+ *   同权重下 CSS 按**源码顺序**决胜，而 CSS Modules 按源码顺序输出 ——
+ *   这个块写在第 11 行、`.menu` 写在第 49 行，于是这 8 条覆盖**一条都没生效**，
+ *   实测产物里被 `.menu` 全部盖回去（`position` 变回 `absolute`、`max-height` 变回 9×48px、
+ *   还带着 `overflow-y:auto`）→ 内层滚 + 外层滚 = 双滚动条，标题行还被切掉一半。
+ *
+ *   ★ 为什么不「把这个块挪到文件末尾」：那是靠**行号顺序**这种隐式约定，
+ *     下次谁在前面插一条规则就又坏一次。复合选择器（0,2,0 > 0,1,0）把优先级写死，
+ *     以后无论怎么调整文件顺序都赢。
+ *   ★ `overflow: visible` 是「只滚一处」的关键：滚动容器只能是外层 `.sessionSheetBody`。
+ */
+.menu.menuInline {
+  position: static;
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+  padding: 5px 10px;
+  border-radius: 6px;
+  max-width: 260px;
+}
+
+.trigger:hover {
+  background: var(--bg-hover);
+}
+
+.triggerText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.caret {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.menu {
+  /** 一行的高度：'8 条 + 全部那一行' 的口径就靠它；手机端更高（触控目标 40px+） */
+  --row-h: 44px;
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 30;
+  min-width: 300px;
+  /**
+   * ★★ v0.23.3（六月）：「最多只显示 8 条会话，多出来做滚动条」。
+   *   9 = 8 条会话 + 顶上那行「全部」；行高用变量，手机端覆盖成 48px（触控目标更高）。
+   *   ★ 不截断 DOM：多出来的照常渲染、能滚 —— 截断会让后面的段永远点不到。
+   */
+  max-height: min(calc(9 * var(--row-h)), 70dvh);
+  overflow-y: auto;
+  background: var(--bg-panel, var(--bg-main));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 28%);
+  padding: 4px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.item:hover {
+  background: var(--bg-hover);
+}
+
+.itemActive {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.itemName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemMeta {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.tag,
+.tagDim {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 7px;
+  line-height: 15px;
+  flex: none;
+}
+
+.tag {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.tagDim {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+}
+
+/* ★ v0.21.16：写目标段标记（「看哪段」和「写哪段」分开之后，必须一眼能看出在写哪段） */
+.tagWrite {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 7px;
+  line-height: 15px;
+  flex: none;
+  background: var(--warn, #d98324);
+  color: #fff;
+}
+
+@media (max-width: 720px) {
+  .menu {
+    --row-h: 48px;
+    min-width: 0;
+    max-width: calc(100vw - 24px);
+  }
+}

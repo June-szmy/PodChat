@@ -1,0 +1,141 @@
+/* 反思状态面板（v0.21.12，右栏第三个页签） */
+
+.wrap {
+  padding: 10px 12px 16px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btn {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-main);
+  color: var(--text-sub);
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.btnPrimary {
+  flex: 1;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: none;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+
+.btnPrimary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.runRow {
+  display: flex;
+  margin-top: 8px;
+}
+
+.kv,
+.budgetRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.k {
+  color: var(--text-dim);
+}
+
+.v {
+  color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.vOver {
+  color: var(--danger, #c0392b);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dim {
+  color: var(--text-dim);
+  margin: 2px 0;
+}
+
+.err {
+  color: var(--danger, #c0392b);
+  margin: 4px 0 8px;
+}
+
+.warn {
+  color: var(--warn, #b8860b);
+  margin: 4px 0;
+  line-height: 1.5;
+}
+
+.paused {
+  color: var(--text-sub);
+  background: var(--bg-side);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin: 2px 0 4px;
+  line-height: 1.5;
+}
+
+.ready {
+  color: var(--accent);
+  margin: 2px 0 4px;
+}
+
+.msg {
+  color: var(--text-sub);
+  margin: 6px 0 0;
+}
+
+.note {
+  color: var(--text-dim);
+  margin: 8px 0 0;
+  line-height: 1.6;
+}
+
+/* 预算进度条（超出上限时画满并标红，不画溢出条） */
+.bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+  margin: 2px 0 6px;
+}
+
+.barFill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+
+.barOver {
+  background: var(--danger, #c0392b);
+}

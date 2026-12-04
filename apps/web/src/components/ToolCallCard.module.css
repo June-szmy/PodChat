@@ -1,0 +1,145 @@
+/* 工具调用折叠卡片（v0.11） */
+
+.card {
+  margin: 2px 0 6px 36px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-side);
+  font-size: 12px;
+  max-width: 640px;
+  overflow: hidden;
+}
+
+.cardFailed {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  color: var(--text-sub);
+  background: transparent;
+}
+
+.head:hover {
+  background: var(--bg-hover);
+}
+
+.icon {
+  flex: none;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chev {
+  flex: none;
+  transition: transform 0.15s ease;
+  color: var(--text-dim);
+}
+
+.chevOpen {
+  transform: rotate(180deg);
+}
+
+.body {
+  border-top: 1px solid var(--line);
+  padding: 6px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.itemHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.badge {
+  flex: none;
+  padding: 0 6px;
+  height: 16px;
+  line-height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-deep);
+  font-size: 10px;
+}
+
+.badgeFailed {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
+.itemName {
+  font-weight: 600;
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+
+.itemAt {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.brief {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--bg-main);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-sub);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.raw {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rawToggle {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--text-dim);
+  text-decoration: underline dotted;
+}
+
+.rawBody {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--bg-main);
+  border-radius: 6px;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.45;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  color: var(--text-sub);
+  white-space: pre-wrap;
+  word-break: break-all;
+}

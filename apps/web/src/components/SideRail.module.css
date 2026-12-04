@@ -1,0 +1,192 @@
+/* 右侧栏（v0.21.9 DESIGN §3）
+ *
+ * ★ 一个组件、三种宿主：桌面右栏 / 窄屏 sheet / 关。
+ *   宽度是 JS 算好写进 CSS 变量的（`--rail-w`），这里只管排版。
+ */
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  overflow: hidden;
+  /* 满高独立滚动面板：要 contain，否则滚到底会连带把聊天滚走 */
+  overscroll-behavior: contain;
+}
+
+/* ---- 级 1 头部 ---- */
+.subHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.back {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.subTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* ---- 级 0 ---- */
+.nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+/**
+ * ★ 级 1 打开时隐藏级 0。
+ *   用 class + `!important`，**不用 `hidden` 属性**：
+ *   `FilesPanel.module.css` 的 `.wrap` 是 `display: flex`，
+ *   作者样式覆盖了 UA 的 `[hidden] { display: none }`，加属性根本藏不住。
+ */
+.railHidden {
+  display: none !important;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.tab {
+  flex: 1;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tab:hover {
+  background: var(--bg-hover);
+}
+
+.tabActive {
+  background: var(--bg-hover);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ---- 级 1 内容 ---- */
+.content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ---- 窄屏 sheet 宿主 ---- */
+.sheetOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 170;
+  background: rgba(0, 0, 0, 0.36);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sheet {
+  width: min(84vw, 520px);
+  height: 100%;
+  background: var(--bg-main);
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.22);
+  padding-top: var(--sa-top);
+  padding-bottom: var(--sa-bottom);
+  animation: slideIn 0.16s ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/**
+ * ★ v0.23.2：综合页（成员 + 上下文）。
+ *   整页只有一个滚动容器：成员在上面按内容高，上下文接着往下排。
+ *   这样窄屏 sheet 里不会出现「成员只占三行、下面全空」。
+ */
+.combo {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.comboMembers {
+  flex: none;
+  /**
+   * ★ v0.23.2：成员一多就把上下文顶出屏幕（评审小克/小嘎都点了）。
+   *   限高 40dvh、内部自己滚；人少时高度按内容，不会白占。
+   */
+  max-height: 40vh;
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+
+.comboCtx {
+  flex: none;
+  border-top: 1px solid var(--line);
+}
+
+.comboTitle {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  padding: 8px 10px 4px;
+}

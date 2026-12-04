@@ -1,0 +1,247 @@
+/* v0.18.1 工作区抽屉：右栏「文件」页签 */
+.wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.roots {
+  display: flex;
+  gap: 4px;
+}
+
+.rootBtn {
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+  cursor: pointer;
+}
+
+.rootBtn:hover {
+  background: var(--bg-hover);
+}
+
+.rootActive {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.select {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+
+.crumb {
+  border: none;
+  background: transparent;
+  color: var(--accent-deep);
+  cursor: pointer;
+  padding: 1px 2px;
+  font-size: 11.5px;
+}
+
+.crumb:hover {
+  text-decoration: underline;
+}
+
+.quota {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quotaBar {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.quotaBar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.quotaText {
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 2px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.row:hover {
+  background: var(--bg-hover);
+}
+
+.nameBtn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.icon {
+  flex: none;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.size {
+  flex: none;
+  color: var(--text-sub);
+  font-size: 10.5px;
+}
+
+.rowActions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+}
+
+.row:hover .rowActions {
+  opacity: 1;
+}
+
+.mini {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.mini:hover {
+  color: var(--text);
+  background: var(--bg-panel, #fff);
+}
+
+.hint {
+  font-size: 11.5px;
+  color: var(--text-sub);
+  padding: 4px 2px;
+}
+
+.err {
+  font-size: 11.5px;
+  color: #b3261e;
+  padding: 4px 2px;
+}
+
+.foot {
+  font-size: 11px;
+  color: var(--text-sub);
+  padding-top: 4px;
+}
+
+
+/** ★ v0.24.0：排序工具条（下拉 + 升降序） */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.toolbar .select {
+  flex: 1;
+  min-width: 0;
+}
+
+/** 右键菜单：透明遮罩吃点击，菜单本体 fixed 定位（坐标由 JS clamp 到视口内） */
+.menuOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.menu {
+  position: fixed;
+  z-index: 61;
+  min-width: 160px;
+  padding: 4px;
+  background: var(--bg-panel, var(--bg-main));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 30%);
+}
+
+.menuItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.menuItem:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.menuItem:disabled {
+  color: var(--text-dim);
+  cursor: not-allowed;
+}
+
+/** md 预览：正文按 markdown 排，别继承 <pre> 的等宽字体 */
+.markdown {
+  font-size: 13px;
+  line-height: 1.65;
+  word-break: break-word;
+}

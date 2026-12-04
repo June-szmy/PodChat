@@ -1,0 +1,22 @@
+/**
+ * ★ v0.23.1：档位按钮的两种写法。
+ *   桌面 = 「模型 · 省电」（说明这是模型档位，不只是「省电」）；
+ *   手机（≤720）= 只留「省电 / 高档」—— 390px 的头里每多两个字都在挤标题。
+ *   用 CSS 切换而不是 JS 读屏宽：不依赖 resize 事件，也不会因为首帧宽度算错闪一下。
+ */
+.full {
+  display: inline;
+}
+
+.short {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .full {
+    display: none;
+  }
+  .short {
+    display: inline;
+  }
+}

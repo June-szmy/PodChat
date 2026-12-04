@@ -1,0 +1,77 @@
+.scroll {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--bg-main);
+  position: relative;
+  min-height: 0;
+}
+
+.inner {
+  padding: 12px 0 16px;
+}
+
+.segment {
+  display: block;
+}
+
+/* session 分隔线：比日期分隔线更重，因为它是「换了一段上下文」的信号 */
+.segSep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 24px 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.segSepActive {
+  color: var(--accent);
+}
+
+.segLine {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.segSepActive .segLine {
+  background: var(--accent);
+  opacity: 0.35;
+}
+
+.segText {
+  white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.segEmpty {
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 18px 0 22px;
+}
+
+.daySep {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-dim);
+  margin: 14px 0 8px;
+}
+
+.loading,
+.emptyChat {
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 13px;
+  padding: 40px 0;
+}
+
+.typingBar {
+  position: sticky;
+  bottom: 0;
+  font-size: 12px;
+  color: var(--text-sub);
+  background: var(--bg-main);
+  padding: 4px 20px 8px;
+}

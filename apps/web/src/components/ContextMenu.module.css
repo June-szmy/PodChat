@@ -1,0 +1,58 @@
+/* 共用右键菜单（v0.21.13）：气泡与左栏会话行都用这一份 */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.menu {
+  position: fixed;
+  z-index: 61;
+  min-width: 168px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-main);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  outline: none;
+  /* 量尺寸那一帧要藏起来，不然会「先出现在 0,0 再跳过去」闪一下 */
+  will-change: left, top;
+}
+
+.hidden {
+  visibility: hidden;
+}
+
+.item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-main, inherit);
+  cursor: pointer;
+}
+
+.item:hover:not(:disabled),
+.itemActive:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.item:disabled {
+  color: var(--text-dim);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.danger {
+  color: var(--danger, #c0392b);
+}
+
+.danger:hover:not(:disabled),
+.danger.itemActive:not(:disabled) {
+  background: rgba(192, 57, 43, 0.1);
+}

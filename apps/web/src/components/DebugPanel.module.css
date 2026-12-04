@@ -1,0 +1,148 @@
+.panel {
+  width: 300px;
+  flex: none;
+  background: var(--bg-side);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.close {
+  font-size: 12px;
+  color: var(--text-sub);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.close:hover {
+  background: var(--bg-hover);
+}
+
+.section {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sectionTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin-bottom: 8px;
+}
+
+.bar {
+  display: flex;
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--bg-hover);
+  margin-bottom: 6px;
+}
+
+.barSeg {
+  height: 100%;
+}
+
+.budget {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.segRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.segName {
+  flex: 1;
+  color: var(--text-sub);
+  font-size: 11px;
+}
+
+.segTokens {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.segNote {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.queueRow {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+}
+
+.queueAgent {
+  color: var(--text-sub);
+}
+
+.queueState {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.streaming {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+  color: var(--text-sub);
+}
+
+.kv b {
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.6;
+}
+
+.error {
+  font-size: 11px;
+  color: var(--danger);
+  padding: 8px 14px;
+}
+
+/**
+ * ★ v0.23.2：内容本体（`ContextBody`）。
+ *   独立成一块，好让「综合页」直接内嵌 —— 不再需要 `.panel` 那圈 300px 宽和左边框。
+ */
+.body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12px;
+}

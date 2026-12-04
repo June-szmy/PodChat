@@ -1,0 +1,169 @@
+// 消息流：session 分隔线 + 时间分隔 + 气泡列表 + 自动滚到底
+//
+// Created by Zhili
+// Executive Produced by June
+//
+// ★ v0.6.3：这一版开始真的按 session 分段渲染（DESIGN §5.1 第 434 行）。
+//   以前只按「天」分组 —— 于是点完「新会话」，库里多了一段、屏幕上一条没少，
+//   用户看到的就是「我点了新会话，但并没有打开新会话」。
+import { useEffect, useMemo, useRef } from 'react';
+import { MessageBubble } from './MessageBubble.tsx';
+import { ToolCallCard } from './ToolCallCard.tsx';
+import { useStore } from '../lib/store.ts';
+import { assembleView } from '../lib/timeline.ts';
+import { groupToolCalls } from '../lib/toolcards.ts';
+import type { Segment } from '../lib/timeline.ts';
+import type { Message } from '../lib/types.ts';
+import styles from './MessageList.module.css';
+
+function dayKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function dayLabel(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  if (dayKey(ts) === dayKey(now.getTime())) return `今天 ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const yesterday = new Date(now.getTime() - 86400000);
+  if (dayKey(ts) === dayKey(yesterday.getTime())) return `昨天 ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function hhmm(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 段分隔线上那行字：「11-20 新会话 · 14:32 · 进行中」 */
+function segmentLabel(seg: Segment): string {
+  const bits: string[] = [seg.title];
+  if (seg.startedAt) bits.push(hhmm(seg.startedAt));
+  if (seg.active) bits.push('进行中');
+  if (seg.forkedFrom) bits.push('↘ 分叉');
+  if (!seg.known) bits.push('（缺元数据）');
+  return bits.join(' · ');
+}
+
+/** 段内再按「天」分组（一天里跨多段时，每段各自从自己的日期头开始） */
+function groupByDay(list: Message[]): { day: string; label: string; items: Message[] }[] {
+  const out: { day: string; label: string; items: Message[] }[] = [];
+  for (const m of list) {
+    const k = dayKey(m.createdAt);
+    let g = out[out.length - 1];
+    if (!g || g.day !== k) {
+      g = { day: k, label: dayLabel(m.createdAt), items: [] };
+      out.push(g);
+    }
+    g.items.push(m);
+  }
+  return out;
+}
+
+export function MessageList() {
+  const messages = useStore((s) => s.messages);
+  const sessions = useStore((s) => s.sessions);
+  const sessionFilter = useStore((s) => s.sessionFilter);
+  const focusSessionId = useStore((s) => s.focusSessionId);
+  const streaming = useStore((s) => s.streaming);
+  const typing = useStore((s) => s.typing);
+  const agents = useStore((s) => s.agents);
+  const loading = useStore((s) => s.loading);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  /** 焦点段的 DOM 锚点：点完「新会话」要滚到它，而不是滚到最底 */
+  const focusRef = useRef<HTMLDivElement>(null);
+  const lastFocus = useRef<string | null>(null);
+
+  // ★ 分段逻辑在 lib/timeline.ts（纯函数），这里只消费结果 —— 验收脚本能直接 import 跑断言
+  // ★ v0.21.11：`sessionFilter` 是三态（'auto' / 'all' / {sessionId}），`assembleView` 内部负责解
+  const view = useMemo(
+    () => assembleView({ messages, sessions, filter: sessionFilter }),
+    [messages, sessions, sessionFilter],
+  );
+
+  // ★ v0.11：把 tool_result 从主消息流里摘出来，挂到它所属的 agent 气泡下面做折叠项。
+  //   以前它们是一条条独立气泡，长得跟 agent 说的话一样 —— 用户分不清「它说的」和「它查到的」。
+  //   分组规则在 lib/toolcards.ts（纯函数），验收直接 import 跑断言。
+  const toolGroups = useMemo(() => groupToolCalls(messages), [messages]);
+
+  // 流式期间保持贴底（焦点跳转优先）
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [messages, streaming, typing]);
+
+  // 点完「新会话」/「分叉」：滚到那一段的分隔线，别滚到最底
+  useEffect(() => {
+    if (!focusSessionId || focusSessionId === lastFocus.current) return;
+    const el = focusRef.current;
+    if (!el) return;
+    lastFocus.current = focusSessionId;
+    stickToBottom.current = false;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [focusSessionId, view]);
+
+  function onScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
+
+  const typingNames = Object.entries(typing)
+    .filter(([, on]) => on)
+    .map(([id]) => agents.find((a) => a.id === id)?.name ?? id);
+
+  return (
+    <div className={styles.scroll} ref={scrollRef} onScroll={onScroll}>
+      <div className={styles.inner}>
+        {loading && messages.length === 0 && <div className={styles.loading}>加载中…</div>}
+
+        {/* 片段式渲染：每段前面一条分隔线（就是 DESIGN 说的「像 QQ 的日期分隔线」） */}
+        {view.segments.map((seg) => (
+          <div key={seg.sessionId} className={styles.segment} ref={seg.sessionId === focusSessionId ? focusRef : null}>
+            <div className={`${styles.segSep} ${seg.active ? styles.segSepActive : ''}`}>
+              <span className={styles.segLine} />
+              <span className={styles.segText}>{segmentLabel(seg)}</span>
+              <span className={styles.segLine} />
+            </div>
+            {seg.messages.length === 0 && (
+              <div className={styles.segEmpty}>这一段还没有消息，说点什么吧（上下文已清空）</div>
+            )}
+            {groupByDay(seg.messages.filter((m) => m.kind !== 'tool_result')).map((g) => (
+              <div key={g.day}>
+                <div className={styles.daySep}>{g.label}</div>
+                {g.items.map((m, i) => {
+                  const prev = g.items[i - 1];
+                  const showName = !prev || prev.senderId !== m.senderId || prev.senderKind !== m.senderKind;
+                  return (
+                    <div key={m.id}>
+                      <MessageBubble msg={m} showName={showName} />
+                      {/* 这条回复下面挂的「已调用工具 ⌄」；★ v0.21.13 传 agentId 让 chipsOnly 能绑 self/ */}
+                      {toolGroups.get(m.id) && (
+                        <ToolCallCard group={toolGroups.get(m.id)!} agentId={m.senderKind === 'agent' ? (m.senderId ?? undefined) : undefined} />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ))}
+
+        {/**
+         * ★ 找不到归属的工具结果也得显示（`groupToolCalls` 会把它们收进 `__orphan__`）。
+         *   归属对不上通常意味着那一轮中途断了（用户中断 / 崩溃 reconcile），
+         *   但**工具确实被调用了、钱确实花了** —— 让它们凭空消失比位置怪更糟。
+         */}
+        {toolGroups.get('__orphan__') && <ToolCallCard group={toolGroups.get('__orphan__')!} />}
+
+        {view.total === 0 && !loading && view.filtered && <div className={styles.emptyChat}>这一段还没有消息</div>}
+        {view.total === 0 && !loading && !view.filtered && <div className={styles.emptyChat}>还没有消息，说点什么吧</div>}
+      </div>
+      {typingNames.length > 0 && <div className={styles.typingBar}>{typingNames.join('、')} 正在输入…</div>}
+    </div>
+  );
+}
