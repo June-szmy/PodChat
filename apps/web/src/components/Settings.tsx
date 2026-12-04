@@ -688,6 +688,11 @@ interface AgentDraft {
 const REASONING_PRESETS = ['', 'off', 'low', 'medium', 'high'];
 const isReasoningPreset = (v: string) => REASONING_PRESETS.includes(v);
 
+/** ★ v1.4.0：与后端 `repo.ts` 的新建 agent 默认值同一口径（`params_json ?? '{"temperature":0.8,"max_tokens":65536}'`）。
+ *  以前这里写 1024，新建表单显示 1024、点保存才变 65536 —— 中途改别的字段保存就会把 1024 写进库。
+ *  `accept-max-tokens` 守着这两处不许再漂。 */
+const DEFAULT_AGENT_MAX_TOKENS = 65536;
+
 function toAgentDraft(a?: Agent | null): AgentDraft {
   return {
     id: a?.id,
@@ -697,7 +702,7 @@ function toAgentDraft(a?: Agent | null): AgentDraft {
     provider_id: a?.provider_id ?? '',
     model_id: a?.model_id ?? '',
     temperature: a?.params?.temperature ?? 0.8,
-    max_tokens: a?.params?.max_tokens ?? 1024,
+    max_tokens: a?.params?.max_tokens ?? DEFAULT_AGENT_MAX_TOKENS,
     reasoning: ((a?.params?.reasoning as AgentDraft['reasoning']) ?? ''),
     avatar_thumb_blob: a?.avatar_thumb_blob ?? '',
     speak_weight: a?.speak_weight ?? 1,

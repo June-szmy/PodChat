@@ -180,6 +180,8 @@ export const SUITES = [
   { name: 'v0.21.12 消息菜单（动作表 id/顺序/disabled / 选区两项排最前 / prompt 带说话人 / Markdown 格式 / 一份表两处渲染）', file: 'scripts/accept-menu.mjs', tsx: true },
   { name: 'v0.21.13 计数对账（账本自检 / 名字集合 / SUITES.md 漂移 / --write 幂等 / --table 只读）', file: 'scripts/accept-counts.mjs', tsx: false },
   { name: 'v0.21.13 Markdown 第二轮（真渲染 XSS 14 / chip 修好 / GFM 表格 / 链接文字不包 chip / 工具卡 chipsOnly）', file: 'scripts/accept-markdown.mjs', tsx: true },
+  // ★ v1.4.0 新增一套
+  { name: 'v1.4.0 agent 默认值（前端 max_tokens 兜底 65536 / 与后端同口径 / 两处变异必红）', file: 'scripts/accept-agent-defaults.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

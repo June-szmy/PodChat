@@ -177,7 +177,13 @@ async function main() {
 
   // ================================================================ ① 依赖面
   console.log('--- ① 依赖面：选窗这个模块不许有时间能力 ---');
-  const winSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'stickerwindow.ts'), 'utf8');
+  // ★ 切片前先把换行归一成 LF：仓库里这份是 LF，但 `core.autocrlf=true` 检出后工作区是 CRLF，
+  //   而下面几处终点标记写的是 `'/**\n * ...'` —— 找不到就 indexOf 返回 -1，
+  //   切片一路切到文件尾，把 `ensureWindow()` 里的 `Date.now()` 也算进来，凭空红一条。
+  //   （2026-12-05 实测：文件 CRLF 时 nextBody 长 2947 字符、命中 Date.now；归一后只剩本函数。）
+  const winSrc = fs
+    .readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'stickerwindow.ts'), 'utf8')
+    .replace(/\r\n/g, '\n');
   const imports = [...winSrc.matchAll(/^import\s+([^;]+)\s+from\s+['"]([^'"]+)['"]/gm)].map((m) => ({ spec: m[2], raw: m[1] }));
   ok('抓到 import 列表（不然下面两条会空转）', imports.length >= 2, imports.map((i) => i.spec).join('、'));
   ok(
