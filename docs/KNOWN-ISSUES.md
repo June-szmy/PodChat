@@ -30,7 +30,7 @@
 
 ---
 
-| **`file_text_fts` 索引体积远超正文**（2026-12-04 发现 · 2026-12-05 根因已查清，待 v1.4 落地） | `file_chunks` 3984 行 / 3.85 MB 正文，`file_text_fts_data` 占 **62.69 MB**（同库 `messages_fts` 只有 6.79 B/字，它是 17.07 B/字）。孤儿行、孤儿 chunk、已删文件残留均为 **0** | **根因 = churn，不是漏 delete**：`rememberFile()` 每次重建都 delete+insert 整份 chunk，FTS5 的 `DELETE` 只写 tombstone 不回收块。`file_chunks` 历史插入 **23,885** 行、现存 3,984（**6.0×**）。**回收实测有效**：`optimize` 让索引本体 62.69 → **15.06 MB**（-76%，1.2 s），再 `VACUUM` 文件 107.41 → **52.36 MB**；行数不变、`integrity-check` 通过、三字片段 `MATCH` 命中与 `LIKE` 真值逐条相同。**v1.4 要做的是把 optimize+VACUUM 挂到维护路径**（何时跑、活库 WAL 43 MB 怎么处理）。2026-12-04 记的「optimize 反而涨 1.95 MB」按实测推翻，量到的是 db+WAL 合计。详见 `docs/research/FTS-ROOT-CAUSE-20261205.md` |
+| ~~**`file_text_fts` 索引体积远超正文**~~ | ✅ **v1.4.0 已修（2026-12-05）**。根因两层：① churn（`rememberFile()` 每次重建都整份 delete+insert，FTS5 的 `DELETE` 只写 tombstone 不回收块；`file_chunks` 历史上插 23,885 行、现存 3,984，6.0×）② **写路径传 `mtime: Date.now()`、扫描判据是 `Math.floor(st.mtimeMs)`，实测 20 次写里 16 次不等（80%）→ 每次启动把这些文件全判成「变了」整份重建**。修法：`WriteResult` / `AppendResult` 带磁盘真实 mtime，两个调用点（`filetools.ts` 的 `indexWritten`、`turn.ts` 的过长回复落盘）都用它。存量用 `npm run compact-index` 回收：**活库实测 107.41 → 53.25 MB，索引本体 63.26 → 15.23 MB，WAL 43.10 → 0**，行数不变、`integrity-check` 通过、三字词命中数与整理前完全一致。`accept-fts-maintenance` 38 项守着。详见 `docs/research/FTS-ROOT-CAUSE-20261205.md` |
 
 ---
 
@@ -229,8 +229,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 118 套 / 4009 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「118 套 / 4009 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 119 套 / 4043 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「119 套 / 4043 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

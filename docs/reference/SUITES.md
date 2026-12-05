@@ -125,5 +125,6 @@
 | v1.4.0 agent 默认值（前端 max_tokens 兜底 65536 / 与后端同口径 / 两处变异必红） | 20 | `scripts/accept-agent-defaults.mjs` |
 | v1.4.1 额外只读区大小写（旧小写配置能读 / 新挂归一 / 真 junction 仍拒 / 比较方式静态断言） | 12 | `scripts/accept-extra-case.mjs` |
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
+| v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 34 | `scripts/accept-fts-maintenance.mjs` |
 
-**合计：118 套 / 4009 项**
+**合计：119 套 / 4043 项**
