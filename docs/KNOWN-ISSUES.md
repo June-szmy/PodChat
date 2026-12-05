@@ -137,7 +137,7 @@
 | **右键菜单首帧隐藏再定位**（v0.21.13） | 菜单宽高要渲染后才能量，所以首帧 `visibility:hidden`、`useLayoutEffect` 量完再定位。正常肉眼看不到跳，但极慢的机器上可能闪一帧空位 |
 | **静态白名单是进程内缓存**（v0.21.18） | 兜底路由只放行**启动后第一次请求时枚举到的** `dist/web` 文件。`pnpm build:web` 产出了新 hash 的 js/css 之后**必须重启服务**，否则新产物 404（页面还引用旧的 index.html）。开发期走 `pnpm dev`（vite 自己服务静态资源），不踩这条 |
 | **老的「（生成失败：…）」占位句洗不掉**（v0.21.18） | v0.21.18 起占位句不再进 `body.text`，但**存量数据**里还留着（合并后的段尾那句）。气泡/续写/L1 都做了兼容剥离，`error.chars` 的准确性覆盖新消息，历史值不重算。副作用：FTS 里搜「生成失败」会命中老行，导出也保留原文 —— 不做全表迁移（那要把每条消息重写一遍，风险大于收益） |
-| **`extra/` 挂载点的根必须还是它自己**（v0.21.18） | 根的 realpath 解析结果必须逐字等于配置值，否则一律 `not_found`。所以：挂载目录被删 / 改名 / 被换成 junction 之后，agent 会读不到（fail-closed），得去设置 → 共享区重新挂一次 |
+| ~~**`extra/` 挂载点的根必须还是它自己**（v0.21.18）~~ | ✅ **v1.4.1 修正（2026-12-05）**：「逐字等于」改成**大小写归一后**逐字等于。原实现严格比大小写，而活库 `files.extra_roots` 存的是 `D:\podchat\docs`、`realpathSync.native()` 回 `D:\PodChat\docs`，Windows 上同一个目录却不相等 → **所有 agent 的 `list_dir('extra/docs')` 全部报「目录不在了，或者被换成了 junction」**（评审群三人同时踩到）。防洞职责不变：真被换成 junction 时 realpath 指向链接目标，归一后仍不等，照样 `not_found`。`accept-extra-case` 12 项守着两边（旧小写配置能读 + 真 junction 仍然拒） |
 | **`stat` 对 pdf 恒报 `readable:true`**（v0.21.21 记录） | 这个字段全仓没有消费者（`filetools` 的 stat 渲染也不输出它），加密 pdf 实际 `read_file` 会报 `pdf_encrypted`。删它怕碰坏导出，就先留着 —— 别以为它是「能不能读」的判据 |
 | **`body.error.note` 是新字段**（v0.21.18） | 只在「这一跳零输出失败」时写。老消息没有它，前端/导出读不到就当没有（不报错）；`realProducedText()` 同时认 `startsWith` 和段尾剥离两种老形状 |
 
@@ -229,8 +229,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 116 套 / 3964 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「116 套 / 3964 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 117 套 / 3976 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「117 套 / 3976 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
