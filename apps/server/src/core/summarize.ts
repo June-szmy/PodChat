@@ -14,6 +14,7 @@
 // Executive Produced by June
 import { adapterFor, providerConfig } from '../providers/index.js';
 import { getAgent, getChat, getSession, listMembers, patchSessionStats, touchChat, visibleMessages, chatRules } from './repo.js';
+import { sendBackgroundTemperature } from './limits.js';
 import { summaryEnabled } from './summaryswitch.js';
 import { resolveModel } from './modeltier.js';
 import { pickUtility, markUtilityFailure } from './utility.js';
@@ -383,8 +384,12 @@ async function summarizeSessionInner(
   }
 
   const runOnce = async (prompt: string, m = useModel, c = useCfg): Promise<{ text: string; tin: number; tout: number; error?: string; code?: string }> => {
-    const base = { temperature: 0.3, max_tokens: SUMMARY_MAX_TOKENS } as const;
-    const streamOnce = async (params: { temperature: number; max_tokens: number; reasoning?: string }) => {
+    const base: { temperature?: number; max_tokens: number } = {
+      max_tokens: SUMMARY_MAX_TOKENS,
+      /** ★ v1.5：后台调用可整体关掉 temperature（有些上游模型不收这个字段，传了直接 400） */
+      ...(sendBackgroundTemperature() ? { temperature: 0.3 } : {}),
+    };
+    const streamOnce = async (params: { temperature?: number; max_tokens: number; reasoning?: string }) => {
       let out = '';
       let tin = 0;
       let tout = 0;

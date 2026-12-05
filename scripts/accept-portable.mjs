@@ -40,13 +40,29 @@ const NO_BROWSER = { ...process.env, PODCHAT_NO_BROWSER: '1', PORT: PACK_PORT };
  *   每发一版目录名都会变，写死的话「换了版本这一套就找不到包」——
  *   而它会去重打包（跑一次 pack），于是 CI 里悄悄多花一分钟、还可能拿到旧目录。
  *   现在：挑 tmp/portable 下最新的那个 `podchat-便携-v*-win-x64`。
+ *
+ * ★★ v1.5.0（2026-12-06）：**只认「当前版本」的组装目录**。
+ *   以前挑「最新的那个」，于是发版后 tmp/portable 里躺着上一版的组装目录时，
+ *   这一套会拿**旧包**跑完 32 项 —— 断言里「更新日志含当前版本」红，而人以为是自己漏写文档。
+ *   现在版本对不上 = 视为没有组装目录 → 重新 pack 一次（多花一分钟，但测的是这一版）。
  */
+const CUR_VERSION = (() => {
+  try {
+    const src = fs.readFileSync(path.join(ROOT, 'apps/server/src/version.ts'), 'utf8');
+    return (src.match(/APP_VERSION\s*=\s*['"]([^'"]+)/) ?? [])[1] ?? '';
+  } catch {
+    return '';
+  }
+})();
+
 function findStage() {
   const base = path.join(ROOT, 'tmp', 'portable');
-  if (!fs.existsSync(base)) return null;
+  if (!fs.existsSync(base) || !CUR_VERSION) return null;
   const dirs = fs
     .readdirSync(base, { withFileTypes: true })
     .filter((e) => e.isDirectory() && /^podchat-便携-v.+-win-x64$/.test(e.name))
+    // ★ 版本必须对得上：旧版本的组装目录不算「已经有包」
+    .filter((e) => e.name.includes(`-v${CUR_VERSION}-`))
     .map((e) => ({ name: e.name, mtime: fs.statSync(path.join(base, e.name)).mtimeMs }))
     .sort((a, b) => b.mtime - a.mtime);
   return dirs[0] ? path.join(base, dirs[0].name) : null;

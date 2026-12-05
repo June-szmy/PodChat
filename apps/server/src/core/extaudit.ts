@@ -30,7 +30,14 @@ export type ExtAdminAction =
   /** 读统计（v1.1 批 3） */
   | 'stats'
   /** 写笔记（v1.1 批 3） */
-  | 'note';
+  | 'note'
+  /**
+   * ★ v1.5：外部 agent 建群（`POST /api/ext/chats`）。
+   *   这是第一个**结构类**动作，所以除了 ok/reason 还记了建出来的形状
+   *   （kind / membersCount / inviteUser / clientChatId）——「谁在什么时候建了个什么群」
+   *   现在只有这一处能回答。
+   */
+  | 'chat_create';
 
 export interface ExtAdminEntry {
   ts: number;
@@ -55,6 +62,17 @@ export interface ExtAdminEntry {
   reason?: string;
   /** 这一次实际跑了几轮（`/round` 一次调用可能放大成 N 个子轮，小克第 1 轮指出的口径） */
   rounds?: number;
+  /** ★ v1.5 `chat_create`：建的群是什么形状（**不记标题明文**） */
+  kind?: 'group' | 'dm';
+  /** ★ v1.5 `chat_create`：成员数（含创建者与自己、含 user 时也计入） */
+  membersCount?: number;
+  /** ★ v1.5 `chat_create`：有没有把 `user:june` 放进群 */
+  inviteUser?: boolean;
+  /**
+   * ★ v1.5 `chat_create`：调用方给的幂等键。
+   *   ★ 幂等就是靠「翻这里」实现的 —— 不动 schema 也能有持久幂等（进程内 Map 重启就没了）。
+   */
+  clientChatId?: string;
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -164,4 +182,27 @@ export async function drainExtAdminAudit(ms = 500): Promise<void> {
   while ((queue.length > 0 || flushing) && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 10));
   }
+}
+
+/**
+ * ★ v1.5：按 `agentId + clientChatId` 找最近一次**成功**的建群（幂等用）。
+ *
+ * ★ 只认 `ok:true`：失败行不能把同一个 id 卡死（猫猫第 2 轮 B2）。
+ * ★ 只看最近 `scan` 条（默认 500）——审计是 append-only，最近的都在尾部；
+ *   24 小时内建不出 500 个群，超出窗口就等于「没命中」，代价是可能重复建一个群（方向安全）。
+ */
+export function findRecentChatCreate(
+  agentId: string,
+  clientChatId: string,
+  withinMs = 24 * 3600_000,
+  scan = 500,
+): ExtAdminEntry | null {
+  const now = Date.now();
+  for (const e of readExtAdminAudit(scan)) {
+    if (e.action !== 'chat_create' || !e.ok) continue;
+    if (e.agentId !== agentId || e.clientChatId !== clientChatId) continue;
+    if (now - e.ts > withinMs) return null;
+    return e;
+  }
+  return null;
 }

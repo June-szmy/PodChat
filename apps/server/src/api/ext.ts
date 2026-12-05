@@ -13,12 +13,14 @@ import {
   appendMessage,
   chatRules,
   extReadMessages,
+  ExternalMemberLimitError,
   findDedupedExternalMessage,
   getAgent,
   getChat,
   getCursor,
   getExternalKeyByHash,
   getMessage,
+  insertChat,
   insertExternalKey,
   lastAgentMessage,
   latestSession,
@@ -37,11 +39,11 @@ import { noteSystem, startRoundFromMessage } from '../core/orchestrator.js';
 import { matchMentions } from '../core/strategy.js';
 import { sweepStaleRounds, tryClaimExternalRound, unregisterRound } from '../core/roundreg.js';
 import { ulid } from '../core/ulid.js';
-import { logExtAdmin, payloadFingerprint } from '../core/extaudit.js';
+import { logExtAdmin, payloadFingerprint, findRecentChatCreate } from '../core/extaudit.js';
 import { adminGate, chatStats, findExternalNote } from '../core/extadmin.js';
 import { broadcast } from './ws.js';
 import { EXT_READ_KINDS, extUnread, generateExternalKey, getExternalSettings, hashExternalKey, looksLikeExternalKey, setExternalSettings, windowBounds } from '../core/external.js';
-import type { Agent, Message } from '../core/types.js';
+import type { Agent, Chat, ChatRules, Message } from '../core/types.js';
 
 const READ_PER_MIN = 120;
 const WRITE_PER_MIN = 20;
@@ -221,6 +223,120 @@ function recordTrigger(chatId: string, now = Date.now()): void {
   rec.hits = [...rec.hits.filter((t) => now - t < 300_000), now];
   triggerLog.set(chatId, rec);
 }
+
+// ---------------------------------------------------------------- 结构面（v1.5）
+//
+// 口径（DESIGN-20261206 v2.1 §2.1，别改回去）：
+//   · 默认关（`external.structure_actions`），关着 403 EXT_STRUCTURE_OFF
+//   · 只收 kind:'group'；私聊 / 加成员 / 改规则 / 删群 全部推 v1.6
+//   · 规则白名单 7 键，混进白名单外的键 → 整个请求 400（不静默丢）
+//   · 顺序钉死：幂等 → 配额（检查与自增同一同步段）→ 落库。**先幂等后配额**
+//   · 建群动作写审计 `chat_create`；幂等的第二层（重启后）也是翻这份审计
+
+/** 用户身份（与 orchestrator.ts:107 同一个常量值）。 */
+const USER_ID = 'user:june';
+
+/** 外部 agent 能设的群规则键。加键之前先想清：这是「外部能改系统行为」的边界。 */
+export const EXT_RULE_KEYS = [
+  'speak_policy',
+  'pool_size',
+  'max_speakers_per_round',
+  'gate_mode',
+  'agent_can_pass',
+  'auto_continue',
+  'cooldown_seconds',
+] as const;
+type ExtRuleKey = (typeof EXT_RULE_KEYS)[number];
+
+/**
+ * 规则值域校验。
+ *
+ * ★ 不是「复用内部 PUT /api/chats/:id 那套」—— 那个口**没有值域校验**，
+ *   `rules` 直接 merge 进 `rules_json`（见逐行的 `updateChat`）。所以这里是新写的一张显式表，
+ *   评审 v2 里我写「复用内部那套」是错的，v1.5 落地时按真实情况写。
+ */
+export function validateExtRules(
+  input: Record<string, unknown>,
+): { ok: true; rules: Partial<ChatRules> } | { ok: false; field: string } {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(input)) {
+    const v = input[k];
+    switch (k as ExtRuleKey) {
+      case 'speak_policy':
+        if (v !== 'mention' && v !== 'pooled') return { ok: false, field: k };
+        out[k] = v;
+        break;
+      case 'gate_mode':
+        if (v !== 'off' && v !== 'local' && v !== 'llm') return { ok: false, field: k };
+        out[k] = v;
+        break;
+      case 'agent_can_pass':
+      case 'auto_continue':
+        if (typeof v !== 'boolean') return { ok: false, field: k };
+        out[k] = v;
+        break;
+      case 'pool_size':
+      case 'max_speakers_per_round':
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 20) return { ok: false, field: k };
+        out[k] = v;
+        break;
+      case 'cooldown_seconds':
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 3600) return { ok: false, field: k };
+        out[k] = v;
+        break;
+      default:
+        return { ok: false, field: k };
+    }
+  }
+  return { ok: true, rules: out as Partial<ChatRules> };
+}
+
+/** 进程内：当天成功建群的时间戳（与冷却同一套口径，重启清零 —— 见 KNOWN-ISSUES）。 */
+const createLog = new Map<string, number[]>();
+/** 进程内幂等缓存（第一层）；重启后由审计那一层兜（`findRecentChatCreate`）。 */
+const recentCreates = new Map<string, { chatId: string; hash: string; ts: number }>();
+/** 按 agentId 串行化「幂等查询 → 配额预留 → 落库」。 */
+const createChains = new Map<string, Promise<unknown>>();
+
+function startOfToday(now = Date.now()): number {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function usedToday(agentId: string, now = Date.now()): number {
+  const arr = (createLog.get(agentId) ?? []).filter((t) => t >= startOfToday(now));
+  createLog.set(agentId, arr);
+  return arr.length;
+}
+
+function reserveCreate(agentId: string, now = Date.now()): void {
+  const arr = createLog.get(agentId) ?? [];
+  arr.push(now);
+  createLog.set(agentId, arr);
+}
+
+function releaseCreate(agentId: string): void {
+  createLog.get(agentId)?.pop();
+}
+
+/**
+ * 按 agentId 串行化。
+ * ★ 为什么必须有：审计是**异步刷盘**的，第二个请求可能在第一条落盘前就来查 ——
+ *   不串行会建出两个群（A14 的变异就是去掉这一层，必须变红）。
+ */
+function withCreateLock<T>(agentId: string, fn: () => T | Promise<T>): Promise<T> {
+  const prev = createChains.get(agentId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  createChains.set(
+    agentId,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run as Promise<T>;
+}
 // ---------------------------------------------------------------- routes
 
 export function registerExtRoutes(app: FastifyInstance, deps: { version: string }): void {
@@ -234,10 +350,18 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
   app.get('/api/external/settings', async () => getExternalSettings());
 
-  app.put<{ Body: Partial<{ enabled: boolean; mentionPassthrough: boolean; cooldownSec: number; quotaPer5min: number; maxPerChat: number }> }>(
-    '/api/external/settings',
-    async (req) => ({ ok: true, ...setExternalSettings(req.body ?? {}) }),
-  );
+  app.put<{
+    Body: Partial<{
+      enabled: boolean;
+      mentionPassthrough: boolean;
+      cooldownSec: number;
+      quotaPer5min: number;
+      maxPerChat: number;
+      structureActions: boolean;
+      readWindow: number;
+      chatCreatePerDay: number;
+    }>;
+  }>('/api/external/settings', async (req) => ({ ok: true, ...setExternalSettings(req.body ?? {}) }));
 
   app.get('/api/external/keys', async () => ({
     keys: listExternalKeys().map((k) => ({
@@ -772,6 +896,182 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     const fresh = getMessage(msg.id);
     if (fresh) broadcast({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
     return { ok: true, messageId: msg.id, sessionId: session.id, deduped: false };
+  });
+
+  // ---------- 结构面（v1.5）：外部 agent 自助建群 ----------
+  app.post<{
+    Body?: {
+      kind?: string;
+      title?: string;
+      members?: unknown;
+      rules?: Record<string, unknown>;
+      inviteUser?: boolean;
+      clientChatId?: string;
+    };
+  }>('/api/ext/chats', async (req, reply) => {
+    const a = authenticate(req);
+    if (!a.ok) return fail(reply, a.fail);
+    const { agent, keyPrefix } = a.auth;
+    if (rateLimited(agent.id, 'write')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+
+    /** 失败也记账（「谁在敲门」比「谁进来了」更重要）；chatId 未知时留空串。 */
+    const deny = (status: number, error: string, extra: Record<string, unknown> = {}) => {
+      logExtAdmin({
+        ts: Date.now(),
+        agentId: agent.id,
+        keyPrefix,
+        chatId: '',
+        action: 'chat_create',
+        ok: false,
+        reason: error,
+      });
+      return extError(reply, status, error, extra);
+    };
+
+    const settings = getExternalSettings();
+    if (!settings.structureActions) return deny(403, 'EXT_STRUCTURE_OFF', { message: '外部建群未开启（设置 → 外部）' });
+
+    const b = req.body ?? {};
+    // ① kind：本版只收 group
+    if (b.kind !== undefined && b.kind !== 'group') return deny(400, 'EXT_BAD_REQUEST', { field: 'kind' });
+    // ② title
+    if (b.title !== undefined && typeof b.title !== 'string') return deny(400, 'EXT_BAD_REQUEST', { field: 'title' });
+    const title = typeof b.title === 'string' ? b.title.trim() : '';
+    if (title.length > 80) return deny(400, 'EXT_BAD_REQUEST', { field: 'title' });
+    // ③ members：1..8、去重、只收 hosted 且 enabled
+    if (!Array.isArray(b.members)) return deny(400, 'EXT_BAD_MEMBER', { field: 'members' });
+    const members = [...new Set(b.members.filter((m): m is string => typeof m === 'string' && !!m))];
+    if (members.length < 1 || members.length > 8) return deny(400, 'EXT_BAD_MEMBER', { field: 'members', count: members.length });
+    const badMembers = members.filter((id) => {
+      const ag = getAgent(id);
+      return !ag || ag.kind !== 'hosted' || ag.enabled !== 1;
+    });
+    if (badMembers.length) return deny(400, 'EXT_BAD_MEMBER', { unknown: badMembers });
+    // ④ rules：白名单键，混进别的整个拒（不静默丢）
+    const rawRules =
+      b.rules && typeof b.rules === 'object' && !Array.isArray(b.rules) ? (b.rules as Record<string, unknown>) : {};
+    const unknownKeys = Object.keys(rawRules).filter((k) => !(EXT_RULE_KEYS as readonly string[]).includes(k));
+    if (unknownKeys.length) return deny(400, 'EXT_BAD_RULE', { unknown: unknownKeys });
+    // ⑤ 值域
+    const checked = validateExtRules(rawRules);
+    if (!checked.ok) return deny(400, 'EXT_BAD_RULE', { field: checked.field });
+    // ⑥ inviteUser / clientChatId
+    if (b.inviteUser !== undefined && typeof b.inviteUser !== 'boolean') return deny(400, 'EXT_BAD_REQUEST', { field: 'inviteUser' });
+    const inviteUser = b.inviteUser !== false;
+    if (b.clientChatId !== undefined && (typeof b.clientChatId !== 'string' || b.clientChatId.length < 1 || b.clientChatId.length > 64)) {
+      return deny(400, 'EXT_BAD_REQUEST', { field: 'clientChatId' });
+    }
+    const clientChatId = typeof b.clientChatId === 'string' ? b.clientChatId : '';
+    const payloadHash = payloadFingerprint({ kind: 'group', title, members, rules: rawRules, inviteUser });
+
+    const shapeOf = (chat: Chat) => ({
+      id: chat.id,
+      kind: chat.kind,
+      title: chat.title,
+      members: listMembers(chat.id),
+      rules: chatRules(chat),
+      archived: !!chat.archived,
+    });
+
+    /** ⑦ 幂等 → 配额 → 落库：同一个串行队列里，顺序不许换。 */
+    type CreateOutcome =
+      | { kind: 'created'; chat: Chat }
+      | { kind: 'deduped'; chat: Chat }
+      | { kind: 'conflict' }
+      | { kind: 'quota'; limit: number }
+      | { kind: 'limit'; max: number };
+
+    const outcome: CreateOutcome = await withCreateLock(agent.id, async (): Promise<CreateOutcome> => {
+      if (clientChatId) {
+        const memKey = agent.id + '::' + clientChatId;
+        const mem = recentCreates.get(memKey);
+        const hit =
+          mem ??
+          (() => {
+            const old = findRecentChatCreate(agent.id, clientChatId);
+            return old ? { chatId: old.chatId, hash: old.payloadHash ?? '', ts: old.ts } : null;
+          })();
+        /**
+         * ★ 测试注入点（A14）：把延迟放在「查完幂等、还没落库」之间。
+         *   没有串行队列时两个并发请求会都走到这里 → 都建一个群；
+         *   有队列时第二个请求根本进不来。这条延迟本身不改变生产行为（默认 0）。
+         */
+        /**
+         * ★ 测试注入点（A14）：把延迟放在「幂等查过、配额查过、还没预留」之间。
+         *   没有串行队列时：同 id 的两个请求都会走到这里 → 各建一个群；
+         *   配额边界那一组五个请求都会看到 used=0 → 建出五个。
+         *   有队列时第二个请求根本进不来，两种情况都只按规矩建。
+         *   生产环境这个值默认 0，不改变任何行为。
+         */
+        const inject = Number(process.env.PODCHAT_EXT_CREATE_DELAY_MS ?? 0);
+        if (inject > 0) await new Promise((r) => setTimeout(r, inject));
+        if (hit) {
+          if (hit.hash && hit.hash !== payloadHash) return { kind: 'conflict' };
+          const chat = getChat(hit.chatId);
+          // 群被删了（或查到的是一条坏账）→ 当成没命中，继续建
+          if (chat) return { kind: 'deduped', chat };
+        }
+      }
+
+      const limit = settings.chatCreatePerDay;
+      const used = usedToday(agent.id);
+      if (limit === 0 || used >= limit) return { kind: 'quota', limit };
+
+      /** ★ 第二处注入点：过了配额检查、还没预留（证明「检查与自增同一同步段」这条不变量）。 */
+      const inject2 = Number(process.env.PODCHAT_EXT_CREATE_DELAY_MS ?? 0);
+      if (inject2 > 0) await new Promise((r) => setTimeout(r, inject2));
+
+      reserveCreate(agent.id);
+      try {
+        const chat = insertChat({
+          kind: 'group',
+          title: title || null,
+          members: [agent.id, ...members, ...(inviteUser ? [USER_ID] : [])],
+          rules: checked.rules,
+        });
+        if (clientChatId) {
+          recentCreates.set(agent.id + '::' + clientChatId, { chatId: chat.id, hash: payloadHash, ts: Date.now() });
+        }
+        logExtAdmin({
+          ts: Date.now(),
+          agentId: agent.id,
+          keyPrefix,
+          chatId: chat.id,
+          action: 'chat_create',
+          payloadHash,
+          ok: true,
+          kind: 'group',
+          membersCount: listMembers(chat.id).length,
+          inviteUser,
+          ...(clientChatId ? { clientChatId } : {}),
+        });
+        return { kind: 'created', chat };
+      } catch (e) {
+        // 落库失败 → 把预留的那个名额退回来（只成功才计数）
+        releaseCreate(agent.id);
+        if (e instanceof ExternalMemberLimitError) return { kind: 'limit', max: e.max };
+        throw e;
+      }
+    });
+
+    if (outcome.kind === 'conflict') {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: '', action: 'chat_create', ok: false, reason: 'idempotency_conflict' });
+      return extError(reply, 409, 'EXT_IDEMPOTENCY_CONFLICT', { clientChatId });
+    }
+    if (outcome.kind === 'quota') {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: '', action: 'chat_create', ok: false, reason: 'chat_quota' });
+      return extError(reply, 429, 'EXT_CHAT_QUOTA', {
+        limit: outcome.limit,
+        retryAfterSec: Math.max(1, Math.ceil((startOfToday() + 24 * 3600_000 - Date.now()) / 1000)),
+      });
+    }
+    if (outcome.kind === 'limit') {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: '', action: 'chat_create', ok: false, reason: 'external_member_limit' });
+      return extError(reply, 409, 'EXT_TOO_MANY_IN_CHAT', { max: outcome.max });
+    }
+
+    if (outcome.kind === 'created') broadcast({ t: 'chats_changed' });
+    return { chat: shapeOf(outcome.chat), deduped: outcome.kind === 'deduped' };
   });
 
   app.get('/api/ext/chats', async (req, reply) => {

@@ -1668,6 +1668,9 @@ function GlobalLimitsCard() {
   const [defaultMs, setDefaultMs] = useState(60000);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  /** ★ v1.5：true = 后台三个调用**不带** temperature */
+  const [bgOff, setBgOff] = useState(false);
+  const [bgMsg, setBgMsg] = useState('');
 
   useEffect(() => {
     api
@@ -1675,9 +1678,21 @@ function GlobalLimitsCard() {
       .then((r) => {
         setDefaultMs(r.defaultTurnTimeoutMs);
         setSec(r.turnTimeoutMs > 0 ? String(Math.round(r.turnTimeoutMs / 1000)) : '');
+        setBgOff(!r.backgroundTemperature);
       })
       .catch(() => setMsg('读不到当前设置'));
   }, []);
+
+  async function saveBgTemp(send: boolean) {
+    setBgMsg('');
+    try {
+      const r = await api.setBackgroundTemperature(send);
+      setBgOff(!r.backgroundTemperature);
+      setBgMsg(r.backgroundTemperature ? '已保存：后台调用带 temperature' : '已保存：后台调用不带 temperature（下一次调用生效）');
+    } catch (e) {
+      setBgMsg(`保存失败：${(e as Error).message}`);
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -1725,6 +1740,24 @@ function GlobalLimitsCard() {
         </button>
         {msg && <span className={styles.saveMsg}>{msg}</span>}
       </div>
+
+      {/* ★ v1.5：门控 / 摘要 / 反思这三个后台调用也带 temperature；有些上游模型不收这个字段 */}
+      <label className={styles.checkboxRow} style={{ marginTop: 12 }}>
+        <input
+          type="checkbox"
+          checked={!bgOff}
+          onChange={(e) => void saveBgTemp(!e.target.checked)}
+        />
+        <span>
+          后台调用（门控 / 摘要 / 反思）<strong>发送</strong> temperature
+        </span>
+      </label>
+      <div className={styles.hint} style={{ padding: '4px 0 0' }}>
+        取消勾选 = 三处后台调用都不带这个字段。有些上游模型（例如只收 temperature=1 或完全不吃这个参数的）
+        收到它会直接 400，而且这部分失败是<strong>悄悄退到兜底</strong>的 —— 门控退安全值、摘要退原文，
+        页面上看不出来，只有账单和摘要质量能感觉到。
+      </div>
+      {bgMsg && <div className={styles.saveMsg} style={{ marginTop: 6 }}>{bgMsg}</div>}
     </div>
   );
 }

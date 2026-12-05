@@ -1,0 +1,452 @@
+// v1.5 外部 agent 自助建群（DESIGN-20261206 v2.1 · A1~A14）
+//
+// 覆盖：结构口开关 / 建群 / 成员与规则校验 / 幂等（含重启后）/ 配额（含只计成功、0=禁建）/
+//       审计指纹可复算 / 读窗口可配 / 身份不借号 / 未开的口确实 404 / 并发（同 id 与配额边界）。
+//
+// 变异自查（去掉对应实现必须红，已手验）：
+//   · 把 `withCreateLock` 换成直接执行 → A14-a 会建出两个群
+//   · 把配额检查与自增拆开 → A14-b 会建出超过配额的数量
+//   · 把幂等只查内存（不看审计）→ A8-c 重启后不复用
+//
+// 用法：node scripts/accept-ext-chats.mjs
+//
+// Created by Zhili
+// Executive Produced by June
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { freePort } from './lib/port.mjs';
+import { uniqueHandle } from './lib/unique.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const DATA = path.join(ROOT, 'tmp', 'ext-chats-data');
+fs.rmSync(DATA, { recursive: true, force: true });
+const PORT = await freePort(14681);
+const BASE = `http://127.0.0.1:${PORT}`;
+
+const results = [];
+function ok(name, cond, detail = '') {
+  results.push({ name, pass: !!cond });
+  console.log(`${cond ? '[OK]' : '[NG]'} ${name}${detail ? ` — ${detail}` : ''}`);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function api(p, init) {
+  const res = await fetch(BASE + p, init);
+  const text = await res.text();
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  return { status: res.status, body };
+}
+const json = (body) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/** 带 ext key 的请求 */
+const ext = (key, p, method, body) =>
+  api(p, {
+    method,
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+/** extaudit 的 payloadFingerprint 复刻（stableStringify + sha256 前 12 位） */
+function stableStringify(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(v).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(v[k])}`).join(',')}}`;
+}
+const fingerprint = (payload) => crypto.createHash('sha256').update(stableStringify(payload), 'utf8').digest('hex').slice(0, 12);
+
+/** 审计尾部（等异步刷盘一下） */
+async function auditTail(n = 200) {
+  await sleep(120);
+  const file = path.join(DATA, 'audit', 'ext-admin.jsonl');
+  if (!fs.existsSync(file)) return [];
+  const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  return lines
+    .slice(-n)
+    .map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+let child = null;
+async function startServer() {
+  child = spawn(
+    process.execPath,
+    [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(ROOT, 'apps', 'server', 'src', 'main.ts')],
+    {
+      cwd: ROOT,
+      // ★ 注入 40ms 延迟：让「查幂等」与「落库」之间真的出现 async 窗口，
+      //   否则 Node 单线程里 A14 永远绿（小克第 2 轮 K9 那条）。
+      env: { ...process.env, PORT: String(PORT), DATA_DIR: DATA, PODCHAT_EXT_CREATE_DELAY_MS: '40' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let boot = '';
+  child.stdout.on('data', (d) => (boot += d));
+  child.stderr.on('data', (d) => (boot += d));
+  let ready = null;
+  for (let i = 0; i < 150; i++) {
+    try {
+      const h = await api('/api/health');
+      if (h.status === 200) {
+        ready = h.body;
+        break;
+      }
+    } catch {
+      /* not up yet */
+    }
+    await sleep(200);
+  }
+  if (!ready) throw new Error('server 没起来：' + boot.slice(-500));
+  await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
+  return ready;
+}
+async function stopServer() {
+  if (!child) return;
+  child.kill();
+  child = null;
+  await sleep(400);
+}
+
+const hostedIds = [];
+let key = '';
+let extAgentId = '';
+let chatTotal = 0;
+
+async function chatCount() {
+  const r = await api('/api/chats');
+  return (r.body ?? []).length;
+}
+
+try {
+  const ready = await startServer();
+  ok('服务起来（schema 12）', ready?.schema?.version === 12, String(ready?.schema?.version));
+
+  // ---------------------------------------------------------------- ① 两道开关
+  console.log('\n--- ① 总开关 / 结构口开关（A1 / A2）---');
+  {
+    const off = await ext('pk_ext_' + 'x'.repeat(43), '/api/ext/chats', 'POST', { kind: 'group', members: ['x'] });
+    ok('通道关 → 403 EXT_CHANNEL_OFF（先于一切，不泄露 key 有效性）', off.status === 403 && off.body?.error === 'EXT_CHANNEL_OFF', JSON.stringify(off.body));
+    await api('/api/external/channel', { method: 'PUT', ...json({ enabled: true }) });
+  }
+  {
+    // 造外部 agent + 钥匙 + 三个托管 agent（mock provider，A7 要用真抽人）
+    const ag = await api('/api/agents', { method: 'POST', ...json({ name: '建群员', handle: uniqueHandle('ec'), kind: 'external' }) });
+    extAgentId = ag.body.id;
+    const k = await api('/api/external/keys', { method: 'POST', ...json({ agentId: extAgentId, name: 'k1' }) });
+    key = k.body.secret;
+    for (let i = 0; i < 3; i++) {
+      const h = await api('/api/agents', {
+        method: 'POST',
+        ...json({ name: `建群测试${i + 1}`, handle: uniqueHandle('ech'), persona: '测试。', provider_id: 'p_mock', model_id: 'mock-echo' }),
+      });
+      hostedIds.push(h.body.id);
+    }
+    chatTotal = await chatCount();
+
+    const denied = await ext(key, '/api/ext/chats', 'POST', { kind: 'group', members: [hostedIds[0]] });
+    ok('结构口关着 → 403 EXT_STRUCTURE_OFF', denied.status === 403 && denied.body?.error === 'EXT_STRUCTURE_OFF', JSON.stringify(denied.body));
+    ok('被拒后没有多出群（A1 阴性）', (await chatCount()) === chatTotal);
+
+    const on = await api('/api/external/settings', { method: 'PUT', ...json({ structureActions: true }) });
+    ok('打开结构口（默认是关的）', on.body?.structureActions === true, JSON.stringify(on.body?.structureActions));
+  }
+
+  // ---------------------------------------------------------------- ② 建群 / 成员 / 身份
+  console.log('\n--- ② 建群 + 成员口径（A3 / A4）---');
+  let g1 = null;
+  {
+    const r = await ext(key, '/api/ext/chats', 'POST', {
+      kind: 'group',
+      title: '外部自建群 A',
+      members: [hostedIds[0], hostedIds[1]],
+      rules: { speak_policy: 'pooled', pool_size: 2, gate_mode: 'off' },
+    });
+    g1 = r.body?.chat;
+    ok('建群成功：成员 = 创建者 + 2 个托管 + user（4 个）', r.status === 200 && g1?.members?.length === 4, JSON.stringify(r.body).slice(0, 160));
+    ok('★★ 创建者是**外部 agent 自己**，不是 user（不借号）', g1?.members?.[0] === extAgentId, g1?.members?.[0]);
+    ok('回执里带上了落库的规则', g1?.rules?.speak_policy === 'pooled' && g1?.rules?.pool_size === 2, JSON.stringify(g1?.rules?.pool_size));
+
+    const list = await ext(key, '/api/ext/chats', 'GET');
+    ok('建完立刻能在 /api/ext/chats 里看到', Array.isArray(list.body?.chats) && list.body.chats.some((c) => c.id === g1.id));
+  }
+  {
+    const r = await ext(key, '/api/ext/chats', 'POST', {
+      kind: 'group',
+      title: '不带六月的群',
+      members: [hostedIds[0]],
+      inviteUser: false,
+    });
+    const members = r.body?.chat?.members ?? [];
+    ok('inviteUser:false → members 里没有 user:june（A4）', r.status === 200 && !members.includes('user:june'), JSON.stringify(members.length));
+    ok('阴性对照：上一个群（默认 true）里必须有 user:june', (g1?.members ?? []).includes('user:june'));
+  }
+
+  // ---------------------------------------------------------------- ③ 校验（A5 / A6 / A4b）
+  console.log('\n--- ③ 成员与规则校验（A5 / A6）---');
+  {
+    const before = await chatCount();
+    const badExt = await ext(key, '/api/ext/chats', 'POST', { kind: 'group', members: [extAgentId] });
+    ok('members 塞外部 agent → 400 EXT_BAD_MEMBER', badExt.status === 400 && badExt.body?.error === 'EXT_BAD_MEMBER', JSON.stringify(badExt.body));
+
+    const ghost = await ext(key, '/api/ext/chats', 'POST', { kind: 'group', members: ['01NOTANAGENT'] });
+    ok('members 里有不存在的 id → 400', ghost.status === 400 && ghost.body?.error === 'EXT_BAD_MEMBER');
+
+    await api(`/api/agents/${hostedIds[2]}`, { method: 'PUT', ...json({ enabled: 0 }) });
+    const disabled = await ext(key, '/api/ext/chats', 'POST', { kind: 'group', members: [hostedIds[2]] });
+    ok('members 里有已停用的 agent → 400', disabled.status === 400 && disabled.body?.error === 'EXT_BAD_MEMBER');
+    await api(`/api/agents/${hostedIds[2]}`, { method: 'PUT', ...json({ enabled: 1 }) });
+
+    ok('三次被拒都没多出群（A4b 阳性侧）', (await chatCount()) === before);
+
+    const audits = await auditTail();
+    const fails = audits.filter((e) => e.action === 'chat_create' && e.ok === false);
+    ok('被拒也写审计（ok:false，A4b 阴性侧）', fails.length >= 3, String(fails.length));
+  }
+  {
+    const before = await chatCount();
+    const mixed = await ext(key, '/api/ext/chats', 'POST', {
+      kind: 'group',
+      members: [hostedIds[0]],
+      rules: { speak_policy: 'pooled', safe_mode: true },
+    });
+    ok(
+      '规则混进白名单外的键（safe_mode）→ 400 且回 unknown',
+      mixed.status === 400 && mixed.body?.error === 'EXT_BAD_RULE' && (mixed.body?.unknown ?? []).includes('safe_mode'),
+      JSON.stringify(mixed.body),
+    );
+    ok('混发被拒后没建出群（A6 阴性）', (await chatCount()) === before);
+
+    const badValue = await ext(key, '/api/ext/chats', 'POST', {
+      kind: 'group',
+      members: [hostedIds[0]],
+      rules: { pool_size: 0 },
+    });
+    ok('白名单键但值越界（pool_size:0）→ 400 field=pool_size', badValue.status === 400 && badValue.body?.field === 'pool_size', JSON.stringify(badValue.body));
+
+    const dm = await ext(key, '/api/ext/chats', 'POST', { kind: 'dm', members: [hostedIds[0]] });
+    ok('本版只收 group：kind:dm → 400（A13 的前半）', dm.status === 400 && dm.body?.field === 'kind', JSON.stringify(dm.body));
+  }
+
+  // ---------------------------------------------------------------- ④ 规则真生效（A7）
+  console.log('\n--- ④ pool_size 真生效（A7）---');
+  {
+    const created = await ext(key, '/api/ext/chats', 'POST', {
+      kind: 'group',
+      title: '抽三人',
+      members: [hostedIds[0], hostedIds[1], hostedIds[2]],
+      rules: {
+        speak_policy: 'pooled',
+        pool_size: 3,
+        max_speakers_per_round: 3,
+        gate_mode: 'off',
+        agent_can_pass: false,
+        auto_continue: false,
+        cooldown_seconds: 0,
+      },
+    });
+    const cid = created.body?.chat?.id;
+    await api('/api/__mock__/clear', { method: 'POST' });
+    const sent = await api(`/api/chats/${cid}/messages`, { method: 'POST', ...json({ text: '在吗，各说一句。' }) });
+    ok(
+      '★★ 建群时带的 pool_size=3 真的抽到 3 个人（不是只验规则落库）',
+      Array.isArray(sent.body?.speakers) && sent.body.speakers.length === 3,
+      JSON.stringify(sent.body?.speakers?.length),
+    );
+  }
+
+  // ---------------------------------------------------------------- ⑤ 幂等（A8）
+  console.log('\n--- ⑤ 幂等（A8）---');
+  let idemChatId = null;
+  {
+    const before = await chatCount();
+    const body = { kind: 'group', title: '幂等群', members: [hostedIds[0]], clientChatId: 'idem-1' };
+    const first = await ext(key, '/api/ext/chats', 'POST', body);
+    idemChatId = first.body?.chat?.id;
+    const second = await ext(key, '/api/ext/chats', 'POST', body);
+    ok(
+      '同 clientChatId 双发 → 同一个群 + deduped:true',
+      first.status === 200 && second.status === 200 && second.body?.deduped === true && second.body?.chat?.id === idemChatId,
+      JSON.stringify({ a: first.body?.deduped, b: second.body?.deduped }),
+    );
+    ok('只多出 1 个群', (await chatCount()) === before + 1);
+
+    const conflict = await ext(key, '/api/ext/chats', 'POST', { ...body, title: '换了标题' });
+    ok('同 id 换请求体 → 409 EXT_IDEMPOTENCY_CONFLICT（不静默返回旧群）', conflict.status === 409 && conflict.body?.error === 'EXT_IDEMPOTENCY_CONFLICT', JSON.stringify(conflict.body));
+  }
+  {
+    // 重启：内存缓存清空，只剩审计那一层
+    await stopServer();
+    await startServer();
+    const again = await ext(key, '/api/ext/chats', 'POST', { kind: 'group', title: '幂等群', members: [hostedIds[0]], clientChatId: 'idem-1' });
+    ok(
+      '★★ 重启服务后再发同 id 仍复用（证明幂等落在审计而不是内存）',
+      again.status === 200 && again.body?.deduped === true && again.body?.chat?.id === idemChatId,
+      JSON.stringify({ status: again.status, deduped: again.body?.deduped }),
+    );
+  }
+
+  // ---------------------------------------------------------------- ⑥ 配额（A9）
+  console.log('\n--- ⑥ 配额（A9）---');
+  {
+    // 换一个外部 agent，免得和上面的建群数混着算
+    const ag = await api('/api/agents', { method: 'POST', ...json({ name: '配额员', handle: uniqueHandle('eq'), kind: 'external' }) });
+    const k2 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag.body.id, name: 'k2' }) });
+    const key2 = k2.body.secret;
+
+    // 先插一条 400 失败，再看它有没有被算进配额（默认 5）
+    await ext(key2, '/api/ext/chats', 'POST', { kind: 'group', members: ['nope'] });
+    let made = 0;
+    for (let i = 0; i < 5; i++) {
+      const r = await ext(key2, '/api/ext/chats', 'POST', { kind: 'group', title: `配额${i}`, members: [hostedIds[0]] });
+      if (r.status === 200) made += 1;
+    }
+    ok('★★ 失败请求不占配额：插了一条 400 之后仍能建满 5 个', made === 5, String(made));
+
+    const sixth = await ext(key2, '/api/ext/chats', 'POST', { kind: 'group', members: [hostedIds[0]] });
+    ok('第 6 个 → 429 EXT_CHAT_QUOTA', sixth.status === 429 && sixth.body?.error === 'EXT_CHAT_QUOTA', JSON.stringify(sixth.body));
+
+    await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 0 }) });
+    const ag3 = await api('/api/agents', { method: 'POST', ...json({ name: '禁用员', handle: uniqueHandle('ez'), kind: 'external' }) });
+    const k3 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag3.body.id, name: 'k3' }) });
+    const zero = await ext(k3.body.secret, '/api/ext/chats', 'POST', { kind: 'group', members: [hostedIds[0]] });
+    ok('★★ 配额 0 = 禁建（不是「不限」）', zero.status === 429 && zero.body?.error === 'EXT_CHAT_QUOTA', JSON.stringify(zero.body));
+    await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 5 }) });
+  }
+
+  // ---------------------------------------------------------------- ⑦ 审计（A10）
+  console.log('\n--- ⑦ 审计指纹（A10）---');
+  {
+    const audits = await auditTail(400);
+    const hit = audits.filter((e) => e.action === 'chat_create' && e.ok === true && e.chatId === g1?.id).pop();
+    ok('建群写了 chat_create 审计（带 chatId / membersCount / inviteUser）', !!hit && hit.membersCount === 4 && hit.inviteUser === true, JSON.stringify(hit && { m: hit.membersCount, i: hit.inviteUser }));
+
+    const expect = fingerprint({
+      kind: 'group',
+      title: '外部自建群 A',
+      members: [hostedIds[0], hostedIds[1]],
+      rules: { speak_policy: 'pooled', pool_size: 2, gate_mode: 'off' },
+      inviteUser: true,
+    });
+    ok('★★ payloadHash 可复算（sha256 前 12 位），不是随便一个串', hit?.payloadHash === expect, `${hit?.payloadHash} vs ${expect}`);
+    ok('审计里不写群标题明文、也不写完整 key', !!hit && !JSON.stringify(hit).includes('外部自建群 A') && !JSON.stringify(hit).includes(key));
+  }
+
+  // ---------------------------------------------------------------- ⑧ 读窗口（A11）
+  console.log('\n--- ⑧ 读窗口可配（A11）---');
+  {
+    const created = await ext(key, '/api/ext/chats', 'POST', { kind: 'group', title: '长窗群', members: [hostedIds[0]] });
+    const cid = created.body?.chat?.id;
+    // 直接灌 60 条用户消息：走 API 会抽人烧 mock，没必要（这条测的是读窗口口径）
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path.join(DATA, 'app.db'));
+    const sid = db.prepare('SELECT id FROM sessions WHERE chat_id = ? ORDER BY started_at LIMIT 1').get(cid).id;
+    const maxSeq = db.prepare('SELECT COALESCE(MAX(seq),0) AS s FROM messages WHERE chat_id = ?').get(cid).s;
+    const ins = db.prepare(
+      "INSERT INTO messages (id,chat_id,session_id,seq,sender_kind,sender_id,kind,status,body_json,created_at,deleted) VALUES (?,?,?,?,?,?,?,?,?,?,0)",
+    );
+    for (let i = 0; i < 60; i++) {
+      ins.run(`seed${cid}${i}`, cid, sid, maxSeq + i + 1, 'user', 'user:june', 'text', 'done', JSON.stringify({ text: `第 ${i + 1} 条` }), Date.now());
+    }
+    db.close();
+
+    await api('/api/external/settings', { method: 'PUT', ...json({ readWindow: 200 }) });
+    const wide = await ext(key, `/api/ext/chats/${cid}/messages?limit=1`, 'GET');
+    ok('readWindow=200：回执 window=200、且能看到第 61 条之前的历史', wide.body?.window === 200 && wide.body?.windowStart === 0, JSON.stringify({ w: wide.body?.window, s: wide.body?.windowStart }));
+
+    await api('/api/external/settings', { method: 'PUT', ...json({ readWindow: 50 }) });
+    const narrow = await ext(key, `/api/ext/chats/${cid}/messages?limit=1`, 'GET');
+    ok('readWindow=50：window=50、windowStart 抬到第 11 条之后（同一段历史读不到了）', narrow.body?.window === 50 && narrow.body?.windowStart > 0, JSON.stringify({ w: narrow.body?.window, s: narrow.body?.windowStart }));
+  }
+
+  // ---------------------------------------------------------------- ⑨ 身份（A12）
+  console.log('\n--- ⑨ 不借号（A12）---');
+  {
+    const said = await ext(key, `/api/ext/chats/${g1.id}/messages`, 'POST', { text: '这是外部 agent 说的。', trigger: 'none' });
+    ok('外部 agent 能在自己建的群里说话', said.status === 200 && !!said.body?.message?.id, String(said.status));
+
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path.join(DATA, 'app.db'));
+    const row = db.prepare('SELECT sender_kind, sender_id, body_json FROM messages WHERE id = ?').get(said.body.message.id);
+    db.close();
+    const body = JSON.parse(row?.body_json ?? '{}');
+    ok('落库 sender_kind=agent（不是 user）', row?.sender_kind === 'agent' && row?.sender_id === extAgentId, String(row?.sender_kind));
+    ok('落库 body.external.keyId 有值（能查到是哪把钥匙）', typeof body?.external?.keyId === 'string' && body.external.keyId.length > 0);
+  }
+
+  // ---------------------------------------------------------------- ⑩ 没开的口（A13）
+  console.log('\n--- ⑩ 本版不开放的口（A13）---');
+  {
+    const rules = await api(`/api/ext/chats/${g1.id}/rules`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pool_size: 2 }),
+    });
+    const member = await api(`/api/ext/chats/${g1.id}/members`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId: hostedIds[0] }),
+    });
+    // ★ DELETE 不能带 Content-Type（没有 body 会被 Fastify 判成 FST_ERR_CTP_EMPTY_JSON_BODY 400），
+    //   否则验的就不是「路由存不存在」，而是「body 解析失败」。
+    const del = await api(`/api/ext/chats/${g1.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${key}` } });
+    ok('改规则口不存在（404）', rules.status === 404, String(rules.status));
+    ok('加成员口不存在（404）', member.status === 404, String(member.status));
+    ok('删群口不存在（404）', del.status === 404, String(del.status));
+  }
+
+  // ---------------------------------------------------------------- ⑪ 并发（A14）
+  console.log('\n--- ⑪ 并发（A14）---');
+  {
+    const ag = await api('/api/agents', { method: 'POST', ...json({ name: '并发员', handle: uniqueHandle('ep'), kind: 'external' }) });
+    const k4 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag.body.id, name: 'k4' }) });
+    const key4 = k4.body.secret;
+
+    const before = await chatCount();
+    const same = { kind: 'group', title: '并发同 id', members: [hostedIds[0]], clientChatId: 'race-1' };
+    const [r1, r2] = await Promise.all([ext(key4, '/api/ext/chats', 'POST', same), ext(key4, '/api/ext/chats', 'POST', same)]);
+    const ids = new Set([r1.body?.chat?.id, r2.body?.chat?.id].filter(Boolean));
+    ok(
+      '★★ 并发同 clientChatId → 只建一个群（串行队列起作用）',
+      ids.size === 1 && (await chatCount()) === before + 1,
+      JSON.stringify({ ids: [...ids], plus: (await chatCount()) - before }),
+    );
+
+    // 配额边界：剩 2 个额度时齐发 5 个不同 id，只能成功 2 个
+    await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 2 }) });
+    const ag5 = await api('/api/agents', { method: 'POST', ...json({ name: '抢额员', handle: uniqueHandle('er'), kind: 'external' }) });
+    const k5 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag5.body.id, name: 'k5' }) });
+    const key5 = k5.body.secret;
+    const before2 = await chatCount();
+    const outs = await Promise.all(
+      [0, 1, 2, 3, 4].map((i) => ext(key5, '/api/ext/chats', 'POST', { kind: 'group', title: `抢${i}`, members: [hostedIds[0]], clientChatId: `race-q-${i}` })),
+    );
+    const made = outs.filter((r) => r.status === 200).length;
+    ok(
+      '★★ 配额 2 时齐发 5 个不同 id → 恰好成功 2 个（检查与自增同一同步段）',
+      made === 2 && (await chatCount()) === before2 + 2,
+      JSON.stringify({ made, plus: (await chatCount()) - before2 }),
+    );
+    await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 5 }) });
+  }
+} catch (e) {
+  ok('脚本自身没炸', false, String(e?.stack ?? e).slice(0, 400));
+} finally {
+  await stopServer();
+}
+
+const pass = results.filter((r) => r.pass).length;
+console.log(`\n外部建群：${pass}/${results.length} 通过`);
+process.exit(pass === results.length ? 0 : 1);

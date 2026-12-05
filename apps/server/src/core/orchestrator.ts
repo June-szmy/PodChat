@@ -51,6 +51,7 @@ import {
 import type { Agent, Chat, ChatRules, Message, MessageBody, PickMeta, Session, Usage } from './types.js';
 import { ulid } from './ulid.js';
 import { registerRound, touchRound, unregisterRound } from './roundreg.js';
+import { sendBackgroundTemperature } from './limits.js';
 import { estimateContinueTokens, realProducedText } from './continuepoint.js';
 import { providerConfig } from '../providers/index.js';
 
@@ -1238,7 +1239,7 @@ async function runGate(
         {
           model: m,
           messages: [{ role: 'user', content: prompt }],
-          params: { max_tokens: 24, temperature: 0 },
+          params: { max_tokens: 24, ...(sendBackgroundTemperature() ? { temperature: 0 } : {}) },
           signal: controller.signal,
         },
         c,

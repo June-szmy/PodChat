@@ -47,3 +47,28 @@ export function writeTurnTimeoutMs(input: number | null | undefined): { ok: true
   setSetting(KEY, { plain: String(ms) });
   return { ok: true, ms };
 }
+
+// ---------------------------------------------------------------- 后台调用的 temperature（v1.5）
+//
+// 背景：v1.4.0 给 agent 轮次做了「键不存在 = 不发送」（有些上游模型不收 temperature，传了就 400，
+//   而且不计用量）。但**三个后台调用**还写死着：门控 0 / 摘要 0.3 / 反思 0.4。
+//   它们撞上严格模型时是**悄悄失败**的 —— 门控失败退安全值、摘要失败退原文，页面上看不出来。
+//
+// ★ 做成「一个勾」而不是自动重试（2026-12-06 三人评审一致）：
+//   自动重试要在三处各写一遍 400 判据，而且重试会让门控多花一次钱；
+//   勾掉就等于「这家模型不收温度」这件事由用户告诉系统一次。
+// ★ 默认 **发送**（true）—— 与 v1.4.0 之前的行为一致，不偷偷改口径。
+
+const BG_TEMP_KEY = 'llm.background_temperature';
+
+/** 后台调用要不要带 temperature（默认 true = 带）。 */
+export function sendBackgroundTemperature(): boolean {
+  return (getSetting(BG_TEMP_KEY)?.plain ?? '1') === '1';
+}
+
+/** 写：只有明确的假值才关掉，其余一律当成开（路由层不再另做校验）。 */
+export function writeSendBackgroundTemperature(input: unknown): boolean {
+  const on = !(input === false || input === 0 || input === '0' || input === 'false');
+  setSetting(BG_TEMP_KEY, { plain: on ? '1' : '0' });
+  return on;
+}

@@ -348,7 +348,7 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
    * ★ 写进去以后**下一轮就生效**（turn 开始时现读），不用重启。
    */
   app.get('/api/limits', async () => {
-    const { DEFAULT_TURN_TIMEOUT_MS, MAX_TURN_TIMEOUT_MS, readTurnTimeoutMs } = await import('../core/limits.js');
+    const { DEFAULT_TURN_TIMEOUT_MS, MAX_TURN_TIMEOUT_MS, readTurnTimeoutMs, sendBackgroundTemperature } = await import('../core/limits.js');
     const { BUDGET_DEFAULTS, BUDGET_FRUGAL, BUDGET_RANGES, TOOL_ROUND_CEILING, readToolBudget, truncationBonus } = await import('../core/budgets.js');
     const budget = readToolBudget();
     return {
@@ -367,14 +367,29 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
        *   合并成一个的话，「填 64 却只跑 64」和「填 8 截断补偿到 12」都说不清。
        */
       toolRoundCeiling: TOOL_ROUND_CEILING,
+      /** ★ v1.5：后台调用（门控 / 摘要 / 反思）要不要带 temperature；false = 这家模型不收这个字段 */
+      backgroundTemperature: sendBackgroundTemperature(),
     };
   });
 
-  app.put<{ Body: { turnTimeoutMs?: number | null; budget?: Record<string, unknown>; preset?: 'frugal' | 'default' } }>('/api/limits', async (req, reply) => {
-    const { MAX_TURN_TIMEOUT_MS, readTurnTimeoutMs, writeTurnTimeoutMs } = await import('../core/limits.js');
+  app.put<{
+    Body: { turnTimeoutMs?: number | null; budget?: Record<string, unknown>; preset?: 'frugal' | 'default'; backgroundTemperature?: unknown };
+  }>('/api/limits', async (req, reply) => {
+    const { MAX_TURN_TIMEOUT_MS, readTurnTimeoutMs, writeTurnTimeoutMs, sendBackgroundTemperature, writeSendBackgroundTemperature } = await import(
+      '../core/limits.js'
+    );
     const { BUDGET_DEFAULTS, BUDGET_FRUGAL, readToolBudget, writeToolBudget } = await import('../core/budgets.js');
-    const body = (req.body ?? {}) as { turnTimeoutMs?: number | null; budget?: Record<string, unknown>; preset?: 'frugal' | 'default' };
+    const body = (req.body ?? {}) as {
+      turnTimeoutMs?: number | null;
+      budget?: Record<string, unknown>;
+      preset?: 'frugal' | 'default';
+      backgroundTemperature?: unknown;
+    };
     let touched = false;
+    if ('backgroundTemperature' in body) {
+      writeSendBackgroundTemperature(body.backgroundTemperature);
+      touched = true;
+    }
     if ('turnTimeoutMs' in body) {
       const r = writeTurnTimeoutMs(body.turnTimeoutMs);
       if (!r.ok) {
@@ -401,9 +416,15 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
     }
     if (!touched) {
       reply.code(400);
-      return { error: '要给 turnTimeoutMs / budget / preset 其中一个' };
+      return { error: '要给 turnTimeoutMs / budget / preset / backgroundTemperature 其中一个' };
     }
-    return { ok: true, turnTimeoutMs: readTurnTimeoutMs(), maxTurnTimeoutMs: MAX_TURN_TIMEOUT_MS, budget: readToolBudget() };
+    return {
+      ok: true,
+      turnTimeoutMs: readTurnTimeoutMs(),
+      maxTurnTimeoutMs: MAX_TURN_TIMEOUT_MS,
+      budget: readToolBudget(),
+      backgroundTemperature: sendBackgroundTemperature(),
+    };
   });
 
   // ------------------------------------------------------------ 空闲自动锁（v0.14.9）

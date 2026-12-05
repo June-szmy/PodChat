@@ -14,8 +14,29 @@ import { getSetting, setSetting } from './repo.js';
  */
 export const EXT_READ_KINDS = ['text', 'image', 'file', 'sticker'] as const;
 
-/** 读取窗口：最近 50 条**可读消息**（六月 2026-12-02 拍板）。 */
+/**
+ * 读取窗口的**默认值**（六月 2026-12-02 拍板 50）。
+ *
+ * ★ v1.5 起可配：`settings.external.read_window`（50..500）。
+ *   这个常量只剩两个用途：缺省值、以及给验收当基准。
+ *   真正常用的是下面的 `extReadWindow()` —— 只写一处，别在调用点自己读设置。
+ */
 export const EXT_READ_WINDOW = 50;
+
+/** 读取窗口的上下限（设置页与 DTO 都从这里取，别各写一份）。 */
+export const EXT_READ_WINDOW_MIN = 50;
+export const EXT_READ_WINDOW_MAX = 500;
+
+/**
+ * 当前生效的读取窗口（每次调用现读设置 → 改完下一次读就生效，不用重启）。
+ * 脏数据/缺省一律回落 50。
+ */
+export function extReadWindow(): number {
+  const raw = getSetting('external.read_window')?.plain;
+  const n = raw == null || raw === '' ? EXT_READ_WINDOW : Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return EXT_READ_WINDOW;
+  return Math.min(EXT_READ_WINDOW_MAX, Math.max(EXT_READ_WINDOW_MIN, n));
+}
 
 /** 外部通道的设置项（全部全局，不按群覆盖）。 */
 export interface ExternalSettings {
@@ -39,6 +60,21 @@ export interface ExternalSettings {
    *     只给全局开关的话，「这个群不想让外部 agent 写笔记」就没法单独关。
    */
   allowAdmin: boolean;
+  /**
+   * ★★ v1.5：**结构口总开关**（默认关）。
+   *
+   *   开了之后外部 agent 才能建群（`POST /api/ext/chats`）。
+   *   关着时那个口回 403 `EXT_STRUCTURE_OFF`。
+   *
+   *   ★ 为什么必须默认关：开它等于推翻 v1.0.0 定的「外部 agent 不能改系统结构」那条边界
+   *     （KNOWN-ISSUES 二·五 #3）。默认关 = 现状一个字不变，要的人自己去设置页打开。
+   *   ★ 它也是这个功能的回滚路径：关掉 = 回到 v1.4.0 的行为。
+   */
+  structureActions: boolean;
+  /** 读取窗口（条），默认 50，范围 50..500；只影响外部读，不影响站内。 */
+  readWindow: number;
+  /** 每个外部 agent 每天最多建几个群，默认 5；**0 = 禁建**（不是不限）。 */
+  chatCreatePerDay: number;
 }
 
 function num(key: string, dflt: number, min: number, max: number): number {
@@ -57,6 +93,11 @@ export function getExternalSettings(): ExternalSettings {
     maxPerChat: num('external.max_per_chat', 1, 1, 10),
     /** ★ v1.1：L3 辅助管理，默认**关** */
     allowAdmin: (getSetting('external.allow_admin')?.plain ?? '0') === '1',
+    /** ★ v1.5：结构口（外部建群），默认**关** */
+    structureActions: (getSetting('external.structure_actions')?.plain ?? '0') === '1',
+    readWindow: extReadWindow(),
+    /** ★ 0 = 禁建；缺省 5 */
+    chatCreatePerDay: num('external.chat_create_per_day', 5, 0, 50),
   };
 }
 
@@ -67,6 +108,11 @@ export function setExternalSettings(patch: Partial<ExternalSettings>): ExternalS
   if (patch.quotaPer5min !== undefined) setSetting('external.quota_per_5min', { plain: String(clampInt(patch.quotaPer5min, 0, 1000)) });
   if (patch.maxPerChat !== undefined) setSetting('external.max_per_chat', { plain: String(clampInt(patch.maxPerChat, 1, 10)) });
   if (patch.allowAdmin !== undefined) setSetting('external.allow_admin', { plain: patch.allowAdmin ? '1' : '0' });
+  if (patch.structureActions !== undefined) setSetting('external.structure_actions', { plain: patch.structureActions ? '1' : '0' });
+  if (patch.readWindow !== undefined) {
+    setSetting('external.read_window', { plain: String(clampInt(patch.readWindow, EXT_READ_WINDOW_MIN, EXT_READ_WINDOW_MAX)) });
+  }
+  if (patch.chatCreatePerDay !== undefined) setSetting('external.chat_create_per_day', { plain: String(clampInt(patch.chatCreatePerDay, 0, 50)) });
   return getExternalSettings();
 }
 
@@ -131,15 +177,17 @@ export function floorOf(chatId: string, agentId: string, opts: { scope?: 'all' |
   const kinds = EXT_READ_KINDS.map((k) => `'${k}'`).join(',');
   const sessionFilter = opts.scope === 'session' && opts.sessionId ? 'AND session_id = ?' : '';
   const params: (string | number)[] = opts.scope === 'session' && opts.sessionId ? [chatId, opts.sessionId] : [chatId];
+  /** ★ v1.5：窗口现读设置（默认 50，可配到 500） */
+  const win = extReadWindow();
   const rows = db
     .prepare(
       `SELECT seq FROM messages
         WHERE chat_id = ? AND deleted = 0 AND kind IN (${kinds}) ${sessionFilter}
-        ORDER BY seq DESC LIMIT ${EXT_READ_WINDOW + 1}`,
+        ORDER BY seq DESC LIMIT ${win + 1}`,
     )
     .all(...params) as unknown as { seq: number }[];
 
-  const prev = rows.length > EXT_READ_WINDOW ? rows[EXT_READ_WINDOW].seq : 0;
+  const prev = rows.length > win ? rows[win].seq : 0;
   return Math.max(joined, prev);
 }
 
@@ -150,7 +198,7 @@ export function windowBounds(
   opts: { scope?: 'all' | 'session'; sessionId?: string } = {},
 ): WindowBounds {
   const floor = floorOf(chatId, agentId, opts);
-  return { floor, readStart: Math.max(cursor, floor), windowStart: floor, window: EXT_READ_WINDOW };
+  return { floor, readStart: Math.max(cursor, floor), windowStart: floor, window: extReadWindow() };
 }
 
 /**

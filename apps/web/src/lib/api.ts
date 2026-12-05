@@ -198,16 +198,41 @@ export const api = {
   lockState: () =>
     req<{ locked: boolean; mode: 'passphrase' | 'auto'; hasPassphrase: boolean; salt: string | null }>('/api/lock-state'),
 
-  /** ★ v0.20 外部 agent 通道 */
+  /** ★ v0.20 外部 agent 通道；★ v1.5 加结构口开关 / 读窗口 / 每日建群数 */
   externalSettings: () =>
-    req<{ enabled: boolean; mentionPassthrough: boolean; cooldownSec: number; quotaPer5min: number; maxPerChat: number }>(
-      '/api/external/settings',
-    ),
-  setExternalSettings: (patch: Partial<{ enabled: boolean; mentionPassthrough: boolean; cooldownSec: number; quotaPer5min: number; maxPerChat: number }>) =>
-    req<{ ok: boolean; enabled: boolean; mentionPassthrough: boolean; cooldownSec: number; quotaPer5min: number; maxPerChat: number }>(
-      '/api/external/settings',
-      { method: 'PUT', body: JSON.stringify(patch) },
-    ),
+    req<{
+      enabled: boolean;
+      mentionPassthrough: boolean;
+      cooldownSec: number;
+      quotaPer5min: number;
+      maxPerChat: number;
+      structureActions: boolean;
+      readWindow: number;
+      chatCreatePerDay: number;
+    }>('/api/external/settings'),
+  setExternalSettings: (
+    patch: Partial<{
+      enabled: boolean;
+      mentionPassthrough: boolean;
+      cooldownSec: number;
+      quotaPer5min: number;
+      maxPerChat: number;
+      structureActions: boolean;
+      readWindow: number;
+      chatCreatePerDay: number;
+    }>,
+  ) =>
+    req<{
+      ok: boolean;
+      enabled: boolean;
+      mentionPassthrough: boolean;
+      cooldownSec: number;
+      quotaPer5min: number;
+      maxPerChat: number;
+      structureActions: boolean;
+      readWindow: number;
+      chatCreatePerDay: number;
+    }>('/api/external/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   externalKeys: () =>
     req<{
       keys: {
@@ -243,11 +268,19 @@ export const api = {
        *   合并成一个的话，「填 64 却只跑 64」和「填 8 截断补偿到 12」都说不清。
        */
       toolRoundCeiling: number;
+      /** ★ v1.5：后台调用（门控 / 摘要 / 反思）要不要带 temperature */
+      backgroundTemperature: boolean;
     }>('/api/limits'),
   setTurnTimeout: (turnTimeoutMs: number | null) =>
     req<{ ok: boolean; turnTimeoutMs: number; maxTurnTimeoutMs: number }>('/api/limits', {
       method: 'PUT',
       body: JSON.stringify({ turnTimeoutMs }),
+    }),
+  /** ★ v1.5：后台调用不带 temperature（有些上游模型不收这个字段，传了直接 400） */
+  setBackgroundTemperature: (backgroundTemperature: boolean) =>
+    req<{ ok: boolean; backgroundTemperature: boolean }>('/api/limits', {
+      method: 'PUT',
+      body: JSON.stringify({ backgroundTemperature }),
     }),
 
   /** ★ v0.14.10 工具预算（单次读 / 每 turn 读 / 工具轮数） */

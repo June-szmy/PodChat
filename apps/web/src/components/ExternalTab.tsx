@@ -31,6 +31,12 @@ interface ExtSettings {
   cooldownSec: number;
   quotaPer5min: number;
   maxPerChat: number;
+  /** ★ v1.5：外部 agent 建群（默认关） */
+  structureActions: boolean;
+  /** ★ v1.5：外部读窗口（条），50..500 */
+  readWindow: number;
+  /** ★ v1.5：每个外部 agent 每天最多建几个群；0 = 禁建 */
+  chatCreatePerDay: number;
 }
 
 interface KeyRow {
@@ -44,7 +50,16 @@ interface KeyRow {
   revokedReason: string | null;
 }
 
-const DEFAULTS: ExtSettings = { enabled: false, mentionPassthrough: false, cooldownSec: 30, quotaPer5min: 5, maxPerChat: 1 };
+const DEFAULTS: ExtSettings = {
+  enabled: false,
+  mentionPassthrough: false,
+  cooldownSec: 30,
+  quotaPer5min: 5,
+  maxPerChat: 1,
+  structureActions: false,
+  readWindow: 50,
+  chatCreatePerDay: 5,
+};
 
 function when(ts: number | null): string {
   if (!ts) return '—';
@@ -84,7 +99,16 @@ export function ExternalTab() {
   const save = async (patch: Partial<ExtSettings>) => {
     try {
       const r = await api.setExternalSettings(patch);
-      setS({ enabled: r.enabled, mentionPassthrough: r.mentionPassthrough, cooldownSec: r.cooldownSec, quotaPer5min: r.quotaPer5min, maxPerChat: r.maxPerChat });
+      setS({
+        enabled: r.enabled,
+        mentionPassthrough: r.mentionPassthrough,
+        cooldownSec: r.cooldownSec,
+        quotaPer5min: r.quotaPer5min,
+        maxPerChat: r.maxPerChat,
+        structureActions: r.structureActions,
+        readWindow: r.readWindow,
+        chatCreatePerDay: r.chatCreatePerDay,
+      });
       setMsg('已保存（运行时生效，不用重启）');
     } catch (e) {
       setMsg(String(e));
@@ -216,6 +240,48 @@ export function ExternalTab() {
             onBlur={() => void save({ quotaPer5min: s.quotaPer5min })}
           />
           <span className={styles.hint}>0 = 关掉这道闸</span>
+        </label>
+      </div>
+
+      <div className={styles.sectionTitle} style={{ marginTop: 18 }}>
+        外部 agent 建群（v1.5）
+      </div>
+      <label className={styles.checkboxRow} style={{ marginBottom: 8 }}>
+        <input type="checkbox" checked={s.structureActions} onChange={(e) => void save({ structureActions: e.target.checked })} />
+        <span>
+          允许外部 agent 自己建群（关着时 <code>POST /api/ext/chats</code> 一律 403）
+        </span>
+      </label>
+      <div className={styles.hint} style={{ marginBottom: 8 }}>
+        开着 = 外部 agent 能用自己那把 key 建群、把托管 agent 拉进去；每个动作写审计（谁建的、几个人、有没有带
+        user），不记群标题正文。这是第一个「外部能改系统结构」的口子，默认关。
+      </div>
+      <div className={styles.row2}>
+        <label className={styles.field}>
+          <span className={styles.label}>外部读窗口（条）</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={50}
+            max={500}
+            value={s.readWindow}
+            onChange={(e) => setS({ ...s, readWindow: Number(e.target.value) })}
+            onBlur={() => void save({ readWindow: s.readWindow })}
+          />
+          <span className={styles.hint}>外部 agent 一次能看到多少条最近消息，默认 50；调大 = 能跑更长的评审</span>
+        </label>
+        <label className={styles.field}>
+          <span className={styles.label}>每个外部 agent 每天最多建几个群</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={0}
+            max={50}
+            value={s.chatCreatePerDay}
+            onChange={(e) => setS({ ...s, chatCreatePerDay: Number(e.target.value) })}
+            onBlur={() => void save({ chatCreatePerDay: s.chatCreatePerDay })}
+          />
+          <span className={styles.hint}>0 = 不允许建（不是不限）；计数在进程内，重启清零</span>
         </label>
       </div>
 
