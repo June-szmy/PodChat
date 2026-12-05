@@ -227,7 +227,7 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 - **更新日志**（每一版做了什么）：[docs/CHANGELOG-SUMMARY.md](./docs/CHANGELOG-SUMMARY.md)
 - 已知问题与边界：[docs/KNOWN-ISSUES.md](./docs/KNOWN-ISSUES.md)
 - 细节与「定稿和实现哪里不一样」：[docs/reference/PROGRESS.md](./docs/reference/PROGRESS.md) 和 [docs/design/DESIGN-落地差异.md](./docs/design/DESIGN-落地差异.md)
-- 验收：`node scripts/accept-all.mjs`（119 套 / 4043 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
+- 验收：`node scripts/accept-all.mjs`（122 套 / 4109 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
 
 ---
 

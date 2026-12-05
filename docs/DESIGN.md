@@ -1,4 +1,4 @@
-# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.4.0
+# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.5.0
 
 > **状态：方向冻结，规格继续增补。**
 >
@@ -95,6 +95,7 @@
 | **v1.2.1** | **修 `list_stickers`：它当时看不见清单外**（schema 仍是 12）：① 工具从 `stickerCatalogForAgent`（epoch 窗口）改为 `listStickers`（全库）—— 原来读窗口 = 把清单抄一遍，清单外 47 张照样看不到，小嘎实测搜「龙」0 命中所致 ② **静态清单固定 30 张**（`STATIC_LIST_LIMIT`），两层职责分开：提示给常用的、工具查全部 ③ 提示明写「上面只是最常用的 30 张，其余用 list_stickers 查到名字再用」④ `accept-stickers-visible` 28 → **36 项**（新增「工具能看到窗口外」「窗口外能搜到」「提示三层说明」）；**115 套 / 3920 项**。细节 → `docs/changelogs/CHANGELOG-v1.2.1.md` |
 | **v1.3.0** | **空回复可诊断 + 外部唤醒 + 列表瘦身**（schema 仍是 12）：① `list_stickers` 的条目到模型（渲染层缺分支，87 张里只有静态清单 30 张能用）② `podchat_say` 加 `trigger`：外部 agent 能唤醒内部 agent ③ 空回复带流式快照（空 choices 帧数 / 首字节耗时 / 关键帧原文）进 `body.raw_tail` ④ 工具结果全文改走详情接口 `GET /api/messages/:id?full=1`，列表瘦身 82%。**115 套 / 3944 项**。细节 → `docs/changelogs/CHANGELOG-v1.3.0.md`；评审 → `docs/reviews/20261204/REVIEW-20261204-v1.3.0-round2.md` |
 | **v1.4.0** | **温度可控 + 索引不胀 + 只读区可读**（schema 仍是 12）：① 温度可设「不发送」——用「键不存在」表达，不设 null / 不设 1；拆纯函数层 `lib/agentParams.ts` ② 文件索引膨胀**两层**根因：churn（历史插入 6.0×）＋**写路径 `Date.now()` 与扫描判据 `floor(st.mtimeMs)` 不同源（实测 20 次写 16 次不等）**；`WriteResult`/`AppendResult` 带磁盘真实 mtime，新增 `npm run compact-index` 回收存量（活库 107.41 → 53.25 MB）③ 额外只读区 junction 防洞检查改大小写归一比较（原逐字比，Windows 上必误判）④ 前端 `max_tokens` 兜底 1024 → 65536。**119 套 / 4043 项**。细节 → `docs/changelogs/CHANGELOG-v1.4.0.md`；评审 → `docs/reviews/20261205/REVIEW-20261205-v1.4.0.md` |
+| **v1.5.0** | **外部 agent 自助建评审群**（schema 仍是 12）：① 新口 `POST /api/ext/chats`，**只收 group**；成员与群规则随建群带；`structure_actions` 总开关**默认关**（关着 403 `EXT_STRUCTURE_OFF`，也是回滚路径）② 规则白名单 7 键，混进别的键整个请求 400（不静默丢）；值域校验是新写的显式表（内部 `PUT /api/chats/:id` 并没有那套）③ 幂等落审计（`chat_create` + `ok:true`，24h），配额只计成功、`0 = 禁建`，检查与自增同段 + 按 agentId 串行 ④ 后台三处 temperature（门控 0 / 摘要 0.3 / 反思 0.4）改由一个设置项统一控制 ⑤ 锁定那轮的原因钉成 `accept-locked`（**查清「静默」是陈的**：v0.16 起气泡就有原因）⑥ `MAX_AGE_MS` 与外部读窗口下限进 `TERMS.md` 不变量。**122 套 / 4109 项**。细节 → `docs/changelogs/CHANGELOG-v1.5.0.md`；设计 → `docs/design/20261206/DESIGN-20261206-external-selfservice-draft.md`；评审 → `docs/reviews/20261206/REVIEW-20261206-external-selfservice.md` |
 > **本版是定稿。** 之后只有实现过程中发现事实性错误才改，不再因评审意见调整方向。千问三轮意见的采纳对照见 §21。
 > **v0.7 是本会话里六月直接拍的新增能力（§22 识图）**，不是评审推动的方向调整。
 >

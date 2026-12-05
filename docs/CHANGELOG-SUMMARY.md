@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.4.0**，schema **v12**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.5.0**，schema **v12**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知理 · 2026-12-05
+> by 知理 · 2026-12-06
+
+## v1.5.0 · 2026-12-06
+
+> 外部 agent 能用自己那把 key 建评审群（默认关、有身份、写审计）；后台三个调用的 temperature 可整体不发；锁定那轮的原因钉成断言；`MAX_AGE_MS` 进不变量清单。schema 仍是 v12。
 
 ## v1.4.0 · 2026-12-05
 
