@@ -18,7 +18,8 @@
     "start": "node dist/server.js",
     "typecheck": "node node_modules/typescript/bin/tsc -p apps/server/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p apps/web/tsconfig.json --noEmit",
     "test": "node scripts/accept-all.mjs",
-    "smoke": "node scripts/smoke-p0.mjs"
+    "smoke": "node scripts/smoke-p0.mjs",
+    "compact-index": "node scripts/compact-index.mjs"
   },
   "dependencies": {
     "fastify": "^5.2.1",

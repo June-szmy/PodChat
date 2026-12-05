@@ -332,8 +332,21 @@ send?: { path: string; name: string; mime: string; bytes: number; data: Buffer }
 function fail(name: string, e: FileError): FileToolOutcome {
 
 return { name, ok: false, brief: `${name} 失败：${e.error}`, result: { error: e.error, code: e.code } };}/** 审计/归属要用的根 → 索引 owner；发布区按 `shared` 记（v0.15.0 §29.13） */function ownerOf(root: 'self' | 'shared' | 'extra', agentId: string): string {
+  return indexOwnerFor(root, agentId);
+}
 
-return indexOwnerFor(root, agentId);}/** 把刚写/追加的文件塞进全文索引（失败不阻塞写入，靠启动扫描兜底） */function indexWritten(agentId: string, root: 'self' | 'shared' | 'extra', display: string, text: string, bytes: number, hash: string, encoding = 'utf-8'): void {
+/**
+ * 把刚写/追加的文件塞进全文索引（失败不阻塞写入，靠启动扫描兜底）。
+ *
+ * ★★ v1.4.0：`mtime` 必须用**调用方从 `WriteResult.mtime` 拿到的磁盘真实值**，
+ *   不能在这里写 `Date.now()`。索引的判据是 `live.mtime === Math.floor(st.mtimeMs)`，
+ *   传墙钟会让「刚写完的文件」在下一次启动扫描时被判成「变了」、整份重建，
+ *   于是 `file_text_fts` 里堆 tombstone（实测 62.69 MB 索引撑 3.85 MB 正文）。
+ *
+ *   `mtime` 给成可选是为了兼容「没有 WriteResult 的历史路径」：那时退回墙钟，
+ *   行为与改之前一致，不会有新的坏处。
+ */
+function indexWritten(agentId: string, root: 'self' | 'shared' | 'extra', display: string, text: string, bytes: number, hash: string, encoding = 'utf-8', mtime?: number): void {
 
 try {
     rememberFile({
@@ -342,7 +355,7 @@ try {
       display,
       text,
       size: bytes,
-      mtime: Date.now(),
+      mtime: mtime ?? Date.now(),
       hash,
       encoding,
     });
@@ -470,7 +483,7 @@ const r = await writeFileOpAsync(ctx.agentId, rawPath, content, {
 
 if (isFileError(r))
 return fail(name, r);
-      indexWritten(ctx.agentId, r.root, r.path, content, r.bytes, r.hash);
+      indexWritten(ctx.agentId, r.root, r.path, content, r.bytes, r.hash, 'utf-8', r.mtime);
       /**    
    * ★ v0.18.2：发布区的写 → 记进 turn 级的交接 note。    
    *   只有 `shared/agents/<自己>/…` 才算（不是 shared 根、不是别的目录）；    
@@ -503,7 +516,7 @@ if (!isFileError(rr)) {
 
 const dec = decodeText(fs.readFileSync(rr.abs));
 
-if (!isFileError(dec)) indexWritten(ctx.agentId, r.root, r.path, dec.text, r.bytes, r.hash, dec.encoding);
+if (!isFileError(dec)) indexWritten(ctx.agentId, r.root, r.path, dec.text, r.bytes, r.hash, dec.encoding, r.mtime);
         }
       }
 catch {

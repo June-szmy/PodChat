@@ -1216,6 +1216,18 @@ export interface WriteResult {
   bytes: number;
   created: boolean;
   hash: string;
+  /**
+   * ★★ v1.4.0：落盘后的**磁盘真实 mtime**（`Math.floor(st.mtimeMs)`）。
+   *
+   *   为什么要有这个字段：写完之后要把文件塞进全文索引，而索引那边判「要不要重建」
+   *   看的是 `live.mtime === Math.floor(st.mtimeMs)`。以前调用方传的是 `Date.now()`，
+   *   与磁盘 mtime 差 1~2 ms（实测 20 次写里 16 次不等，80%），
+   *   于是下一次启动扫描把这些文件全部判成「变了」、整份重建 → FTS 里堆 tombstone。
+   *
+   *   这里 stat 一次把真实值带回给调用方，**让写路径和扫描路径用同一个口径**。
+   *   拿不到时（极端情况：写完立刻被删）退回写入时刻，不至于让调用方崩。
+   */
+  mtime: number;
   usage: Usage;
 }
 
@@ -1286,6 +1298,23 @@ function checkGrowQuota(r: ResolvedPath, deltaBytes: number, created: boolean): 
 
 function finishWrite(p: WritePlan, bytes: number, created: boolean, opts: { chatId?: string; turnId?: string }): WriteResult {
   const hash = sha256Hex(p.data);
+  /**
+   * ★★ v1.4.0：这里 stat 一次拿**磁盘真实 mtime**给调用方。
+   *
+   *   `Date.now()` 是「我写的时候」的墙钟，而 `filesystem` 记的 mtime 是「写完那一刻」，
+   *   两者差 1~2 ms 是常态（同一次事件循环里写盘 + 记时间，盘那边通常会晚一点）。
+   *   索引的判据是 `live.mtime === Math.floor(st.mtimeMs)`，
+   *   所以传 `Date.now()` 等于**每次写都埋一颗「下次扫描判成变了」的雷**。
+   *
+   *   放在 `finishWrite` 而不是让每个调用方自己 stat：两张写路径（write / append）
+   *   都走这里，一处改完就都在同一口径上，不会出现「一处对了另一处还错」。
+   */
+  let mtime = Date.now();
+  try {
+    mtime = Math.floor(fs.statSync(p.r.abs).mtimeMs);
+  } catch {
+    /* 写完立刻被删 / 权限变了：退回墙钟，不让调用方崩 */
+  }
   logFileOp({
     ts: Date.now(),
     agentId: p.r.agentId,
@@ -1305,6 +1334,7 @@ function finishWrite(p: WritePlan, bytes: number, created: boolean, opts: { chat
     bytes,
     created,
     hash,
+    mtime,
     // ★ 发布区写要回**发布区**的用量，别把 self 的数报给模型看（v0.15.0 review 补）
     usage: p.isPublish ? publishUsageOfDir(publishDirOfRel(p.r.rel) ?? '') : usageOf(p.r.agentId),
   };
@@ -1386,6 +1416,8 @@ export interface AppendResult {
   /** 追加后的文件大小 */
   bytes: number;
   hash: string;
+  /** ★★ v1.4.0：落盘后的磁盘真实 mtime（与 `WriteResult.mtime` 同一口径，理由见那里） */
+  mtime: number;
   /** 文件末尾本来不是换行，我们替它补了一个 */
   addedNewline: boolean;
   usage: Usage;
@@ -1480,6 +1512,14 @@ function finishAppend(p: AppendPlan, payload: Buffer, addedNewline: boolean, opt
     appended: payload.length,
     bytes: buf.length,
     hash,
+    // ★★ v1.4.0：与 WriteResult.mtime 同一口径 —— 拿磁盘真实值，不拿墙钟
+    mtime: (() => {
+      try {
+        return Math.floor(fs.statSync(p.r.abs).mtimeMs);
+      } catch {
+        return Date.now();
+      }
+    })(),
     addedNewline,
     usage: p.isPublish ? publishUsageOfDir(publishDirOfRel(p.r.rel) ?? '') : usageOf(p.r.agentId),
   };

@@ -1463,7 +1463,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     const w = writeFileOp(agent.id, rel, full, { chatId: chat.id, turnId: msgId });
     if (!isFileError(w)) {
       try {
-        rememberFile({ agentId: agent.id, pathKey: w.path.toLowerCase(), display: w.path, text: full, size: w.bytes, mtime: Date.now(), hash: w.hash, encoding: 'utf-8' });
+        rememberFile({ agentId: agent.id, pathKey: w.path.toLowerCase(), display: w.path, text: full, size: w.bytes, mtime: w.mtime, hash: w.hash, encoding: 'utf-8' });
       } catch {
         /* 索引失败不影响落盘，靠启动扫描兜底 */
       }
