@@ -229,8 +229,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 117 套 / 3976 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「117 套 / 3976 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 118 套 / 4009 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「118 套 / 4009 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

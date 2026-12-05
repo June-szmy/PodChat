@@ -124,5 +124,6 @@
 | v0.21.13 Markdown 第二轮（真渲染 XSS 14 / chip 修好 / GFM 表格 / 链接文字不包 chip / 工具卡 chipsOnly） | 54 | `scripts/accept-markdown.mjs` |
 | v1.4.0 agent 默认值（前端 max_tokens 兜底 65536 / 与后端同口径 / 两处变异必红） | 20 | `scripts/accept-agent-defaults.mjs` |
 | v1.4.1 额外只读区大小写（旧小写配置能读 / 新挂归一 / 真 junction 仍拒 / 比较方式静态断言） | 12 | `scripts/accept-extra-case.mjs` |
+| v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 
-**合计：117 套 / 3976 项**
+**合计：118 套 / 4009 项**
