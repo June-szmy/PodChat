@@ -9,6 +9,7 @@ import { chatDisplayName, dmPartner } from '../lib/chatname.ts';
 import { invalidateVisionMode } from '../lib/visionState.ts';
 import { useFloatDrag } from '../lib/useFloatDrag.ts';
 import { formatMoney, formatAmount, rateReady } from '../lib/money.ts';
+import { readTemperature, writeTemperature, parseTemperatureInput, DEFAULT_TEMPERATURE } from '../lib/agentParams.ts';
 import { StickersTab } from './StickerTab.tsx';
 import { SharedTab } from './SharedTab.tsx';
 import { Avatar } from './Avatar.tsx';
@@ -676,7 +677,8 @@ interface AgentDraft {
   persona: string;
   provider_id: string;
   model_id: string;
-  temperature: number;
+  /** ★ v1.4.0：`undefined` = 「不发送」这个参数（不是「没填」）。判据见 `lib/agentParams.ts` */
+  temperature: number | undefined;
   max_tokens: number;
   /** ★ v0.19：思考等级（映射到各家 reasoning_effort；空 = 不传，跟模型默认；也允许自定义值） */
   reasoning: string;
@@ -694,6 +696,13 @@ const isReasoningPreset = (v: string) => REASONING_PRESETS.includes(v);
 const DEFAULT_AGENT_MAX_TOKENS = 65536;
 
 function toAgentDraft(a?: Agent | null): AgentDraft {
+  /**
+   * ★★ v1.4.0：温度走 `readTemperature()`，**不再用 `?? 0.8` 兜底**。
+   *   `a?.params?.temperature ?? 0.8` 会把「键不存在」变成 0.8，
+   *   而「键不存在」正是用户勾了「不发送」的表达 —— 兜底一写，状态就永远读不回来。
+   *   纯函数在 `lib/agentParams.ts`，验收直接 import（`accept-temperature-unset`）。
+   */
+  const temp = readTemperature(a?.params as Record<string, unknown> | null, { isNew: !a });
   return {
     id: a?.id,
     name: a?.name ?? '',
@@ -701,7 +710,7 @@ function toAgentDraft(a?: Agent | null): AgentDraft {
     persona: a?.persona ?? '',
     provider_id: a?.provider_id ?? '',
     model_id: a?.model_id ?? '',
-    temperature: a?.params?.temperature ?? 0.8,
+    temperature: temp.value,
     max_tokens: a?.params?.max_tokens ?? DEFAULT_AGENT_MAX_TOKENS,
     reasoning: ((a?.params?.reasoning as AgentDraft['reasoning']) ?? ''),
     avatar_thumb_blob: a?.avatar_thumb_blob ?? '',
@@ -1117,6 +1126,13 @@ function AgentsTab() {
     setSaving(true);
     setMsg('');
     try {
+      /**
+       * ★★ v1.4.0：勾了「不发送」时**不写 temperature 这个键**（不是写 null、不是写 0）。
+       *   适配器那边是 `req.params?.temperature !== undefined`，键不在就不发 ——
+       *   这是唯一能被正确识别、又不会误发任何值的表达。
+       *   `writeTemperature()` 负责「删键」，纯函数、验收直接 import。
+       */
+      const tempParams = writeTemperature({}, { value: draft.temperature });
       const payload = {
         name: draft.name.trim(),
         handle: draft.handle.trim() || undefined,
@@ -1126,7 +1142,7 @@ function AgentsTab() {
         avatar_thumb_blob: draft.avatar_thumb_blob || undefined,
         avatar_blob: draft.avatar_thumb_blob || undefined,
         params: {
-          temperature: draft.temperature,
+          ...tempParams,
           max_tokens: draft.max_tokens,
           // 不选就不传 —— 有些供应商不认 reasoning_effort，传空串反而可能 400
           ...(draft.reasoning ? { reasoning: draft.reasoning } : {}),
@@ -1564,9 +1580,25 @@ function AgentsTab() {
                   step="0.1"
                   min="0"
                   max="2"
-                  value={draft.temperature}
-                  onChange={(e) => setDraft({ ...draft, temperature: Number(e.target.value) })}
+                  /**
+                   * ★★ v1.4.0：`draft.temperature === undefined` = 「不发送」。
+                   *   输入框这时显示空串（不是 0：清空会变 `Number('') = 0`，
+                   *   那等于发一个温度 0 出去，正好是这次要避免的事）。
+                   */
+                  value={draft.temperature ?? ''}
+                  disabled={draft.temperature === undefined}
+                  onChange={(e) => setDraft({ ...draft, temperature: parseTemperatureInput(e.target.value) })}
                 />
+                <label className={styles.inlineCheck} title="有些模型不收 temperature（或只接受 1），传错会 400。勾上就完全不发这个参数">
+                  <input
+                    type="checkbox"
+                    checked={draft.temperature === undefined}
+                    onChange={(e) =>
+                      setDraft({ ...draft, temperature: e.target.checked ? undefined : DEFAULT_TEMPERATURE })
+                    }
+                  />
+                  不发送
+                </label>
               </label>
               <label className={styles.field}>
                 <span className={styles.label}>max_tokens</span>

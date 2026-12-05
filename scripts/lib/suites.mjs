@@ -183,6 +183,7 @@ export const SUITES = [
   // ★ v1.4.0 新增一套
   { name: 'v1.4.0 agent 默认值（前端 max_tokens 兜底 65536 / 与后端同口径 / 两处变异必红）', file: 'scripts/accept-agent-defaults.mjs', tsx: true },
   { name: 'v1.4.1 额外只读区大小写（旧小写配置能读 / 新挂归一 / 真 junction 仍拒 / 比较方式静态断言）', file: 'scripts/accept-extra-case.mjs', tsx: true },
+  { name: 'v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红）', file: 'scripts/accept-temperature-unset.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
