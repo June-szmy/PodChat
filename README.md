@@ -222,8 +222,8 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 
 ## 文档与现状
 
-- 设计文档：[docs/DESIGN.md](./docs/DESIGN.md)（入口 + 章节地图，正文在 `docs/design/spec/` 九篇；版本沿革表到 v1.2.1）
-- 最新交接：[docs/handoff/HANDOFF-20261204-v1.3.0.md](./docs/handoff/HANDOFF-20261204-v1.3.0.md)（**v1.3.0**：`list_stickers` 条目终于到模型 / 外部 agent 唤醒 / 空回复可诊断 / 列表瘦身 82%）；当前现状看 [docs/HANDOFF.md](./docs/HANDOFF.md)
+- 设计文档：[docs/DESIGN.md](./docs/DESIGN.md)（入口 + 章节地图，正文在 `docs/design/spec/` 九篇；版本沿革表到 v1.4.0）
+- 最新交接：[docs/handoff/HANDOFF-20261205-v1.4.0.md](./docs/handoff/HANDOFF-20261205-v1.4.0.md)（**v1.4.0**：温度「不发送」/ 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 `max_tokens` 兜底）；当前现状看 [docs/HANDOFF.md](./docs/HANDOFF.md)
 - **更新日志**（每一版做了什么）：[docs/CHANGELOG-SUMMARY.md](./docs/CHANGELOG-SUMMARY.md)
 - 已知问题与边界：[docs/KNOWN-ISSUES.md](./docs/KNOWN-ISSUES.md)
 - 细节与「定稿和实现哪里不一样」：[docs/reference/PROGRESS.md](./docs/reference/PROGRESS.md) 和 [docs/design/DESIGN-落地差异.md](./docs/design/DESIGN-落地差异.md)

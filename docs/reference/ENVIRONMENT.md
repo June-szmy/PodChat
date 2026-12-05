@@ -9,7 +9,7 @@
 
 ```
 podchat/
-  docs/DESIGN.md             设计入口 v1.3.0（状态 / 版本沿革表 / 章节地图；正文在 docs/design/spec/ 9 篇）
+  docs/DESIGN.md             设计入口 v1.4.0（状态 / 版本沿革表 / 章节地图；正文在 docs/design/spec/ 9 篇）
   docs/design/spec/     设计正文 9 篇（§0–§29，节号沿用原编号；01 架构 / 02 数据 / 03 群聊上下文 / 04 记忆 / 05 识图联网 / 06 运行态 / 07 文件共享区 / 08 界面配置 / 09 历史评审）
   docs/KNOWN-ISSUES.md       已知缺陷 / 能力边界 / 部署前须知
   README.md             三步启动 + 已能用的功能表
@@ -144,7 +144,7 @@ podchat/
 | 构建 | `npm run build`（走 node_modules 里的 tsc/vite，不依赖全局） |
 | 服务形态 | `node dist/server.js` 常驻，**不占会话后台任务** |
 | schema | v12 |
-| 设计版本 | v1.3.0（`/api/health` 的 `schema.design`） |
+| 设计版本 | v1.4.0（`/api/health` 的 `schema.design`） |
 | 库血统 | `schema.lineage`（报 bug 先看这个） |
 | 识图 | 设置页「识图」；没配 = 只给占位，不报错 |
 | 联网搜索 | 设置页「联网搜索」；必须选 DeepSeek 的 provider（`/v1/tools/search` 只有它有） |
@@ -175,4 +175,4 @@ podchat/
 | **占位消息三态** | agent 这轮没说话时分三种：`pass`（自己不说，淡字）／`noop_with_trace`（调了工具没说话，可点开看）／`empty_completion`（**故障**，红色提示 + 重试）。★ 重试上限：同一轮每人 3 次；它不算 chain、不算 speaker |
 | 验收计数 | 跑完 `npm test` 会写 `tmp/accept-count.json`；`node scripts/accept-count.mjs` 对账文档，`--write` 自动改 |
 
-by 知理 · 生成于 2026-11-20 11:10 · 末次更新 2026-12-04（小嘎对数：schema v12 / 设计版本 v1.3.0 / 115 套 / 口令口径与 README 对齐；目录速查的文件清单没逐版补，待下轮刷新）
+by 知理 · 生成于 2026-11-20 11:10 · 末次更新 2026-12-05（schema v12 / 设计版本 v1.4.0 / 119 套 / 口令口径与 README 对齐；目录速查的文件清单没逐版补，待下轮刷新）

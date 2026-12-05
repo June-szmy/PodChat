@@ -1,4 +1,4 @@
-# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.3.0
+# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.4.0
 
 > **状态：方向冻结，规格继续增补。**
 >
@@ -94,6 +94,7 @@
 | **v1.2.0** | **说清调了什么、看得见全部表情、能按字面找记忆**（schema 仍是 12，无迁移）：① 间隔线带工具名（`body.tools_after_segment`，与 `spoken_breaks` **恒等长**；按**调用次数**计、最多列 3 种、末尾「共 N 次」；`undefined`/`[]`/有值 三分叉；**无字工具跳并进上一段**）② 表情清单可见（**删掉 `LIST_LIMIT` 这道闸**——它才是「只看到 30 张」的真根因，不是 3400 字节预算；30→40 张；新增只读工具 `list_stickers`；`limits.listLimit` 改 `null`）③ 新增 `memory_grep`（只走字面 LIKE、不切词不融合 FTS、**按 `owner_kind+owner_id` 隔离**）④ `memory_rethink` 上限写进描述（relation 2500 / rules 1500，明说超限**报错**不是截断）。新套件 4 套；**115 套 / 3912 项**。细节 → `docs/changelogs/CHANGELOG-v1.2.0.md`、`docs/design/20261203/DESIGN-20261203-v1.2.md` |
 | **v1.2.1** | **修 `list_stickers`：它当时看不见清单外**（schema 仍是 12）：① 工具从 `stickerCatalogForAgent`（epoch 窗口）改为 `listStickers`（全库）—— 原来读窗口 = 把清单抄一遍，清单外 47 张照样看不到，小嘎实测搜「龙」0 命中所致 ② **静态清单固定 30 张**（`STATIC_LIST_LIMIT`），两层职责分开：提示给常用的、工具查全部 ③ 提示明写「上面只是最常用的 30 张，其余用 list_stickers 查到名字再用」④ `accept-stickers-visible` 28 → **36 项**（新增「工具能看到窗口外」「窗口外能搜到」「提示三层说明」）；**115 套 / 3920 项**。细节 → `docs/changelogs/CHANGELOG-v1.2.1.md` |
 | **v1.3.0** | **空回复可诊断 + 外部唤醒 + 列表瘦身**（schema 仍是 12）：① `list_stickers` 的条目到模型（渲染层缺分支，87 张里只有静态清单 30 张能用）② `podchat_say` 加 `trigger`：外部 agent 能唤醒内部 agent ③ 空回复带流式快照（空 choices 帧数 / 首字节耗时 / 关键帧原文）进 `body.raw_tail` ④ 工具结果全文改走详情接口 `GET /api/messages/:id?full=1`，列表瘦身 82%。**115 套 / 3944 项**。细节 → `docs/changelogs/CHANGELOG-v1.3.0.md`；评审 → `docs/reviews/20261204/REVIEW-20261204-v1.3.0-round2.md` |
+| **v1.4.0** | **温度可控 + 索引不胀 + 只读区可读**（schema 仍是 12）：① 温度可设「不发送」——用「键不存在」表达，不设 null / 不设 1；拆纯函数层 `lib/agentParams.ts` ② 文件索引膨胀**两层**根因：churn（历史插入 6.0×）＋**写路径 `Date.now()` 与扫描判据 `floor(st.mtimeMs)` 不同源（实测 20 次写 16 次不等）**；`WriteResult`/`AppendResult` 带磁盘真实 mtime，新增 `npm run compact-index` 回收存量（活库 107.41 → 53.25 MB）③ 额外只读区 junction 防洞检查改大小写归一比较（原逐字比，Windows 上必误判）④ 前端 `max_tokens` 兜底 1024 → 65536。**119 套 / 4043 项**。细节 → `docs/changelogs/CHANGELOG-v1.4.0.md`；评审 → `docs/reviews/20261205/REVIEW-20261205-v1.4.0.md` |
 > **本版是定稿。** 之后只有实现过程中发现事实性错误才改，不再因评审意见调整方向。千问三轮意见的采纳对照见 §21。
 > **v0.7 是本会话里六月直接拍的新增能力（§22 识图）**，不是评审推动的方向调整。
 >

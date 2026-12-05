@@ -1,22 +1,23 @@
 # podchat 新会话接手清单
 
-> 更新于 2026-12-04 02:40 · by 知理
-> ★★★ **最新交接 → [handoff/HANDOFF-20261204-v1.3.0.md](handoff/HANDOFF-20261204-v1.3.0.md)**（v1.3.0：list_stickers 条目终于到模型 / 外部唤醒 / 空回复可诊断 / 列表瘦身 82%）。
-> 上一版：[handoff/HANDOFF-20261203-v1.2.1.md](handoff/HANDOFF-20261203-v1.2.1.md)（v1.2.1：修 list_stickers 看不见清单外 / 静态清单固定 30 张）。
+> 更新于 2026-12-05 16:30 · by 知理
+> ★★★ **最新交接 → [handoff/HANDOFF-20261205-v1.4.0.md](handoff/HANDOFF-20261205-v1.4.0.md)**（v1.4.0：温度「不发送」/ 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 max_tokens 兜底）。
+> 上一版：[handoff/HANDOFF-20261204-v1.3.0.md](handoff/HANDOFF-20261204-v1.3.0.md)（v1.3.0：list_stickers 条目终于到模型 / 外部唤醒 / 空回复可诊断 / 列表瘦身 82%）。
+> 再上一版：[handoff/HANDOFF-20261203-v1.2.1.md](handoff/HANDOFF-20261203-v1.2.1.md)（v1.2.1：修 list_stickers 看不见清单外 / 静态清单固定 30 张）。
 > 再上一版：[`handoff/HANDOFF-20261203-v1.2.0.md`](handoff/HANDOFF-20261203-v1.2.0.md)（**v1.2.0**：间隔线工具名 / 表情全集可查 / `memory_grep` / rethink 上限；schema 仍是 12）。
 > 再上一版：[`handoff/HANDOFF-20261203-v1.1.0.md`](handoff/HANDOFF-20261203-v1.1.0.md)（v1.1.0：会话段滚动条 / 思考过程 / 发言间隔 / 连聊 N 轮 / 外部辅助管理 + 审计 / 六条工具缺陷）。
 > 再往前：`handoff/HANDOFF-20261202-v0.25.0.md`（反馈五件 / 群规则 / 摘要 / 预设表情）、
 > `handoff/HANDOFF-20261129-v0.23.0.md`（表情插进输入框 / 常驻按 uses / 分组学 B 站）、
 > `handoff/HANDOFF-20261129-v0.22.1.md`（表情三件）、`handoff/HANDOFF-20261129-v0.21.21.md`（小嘎全库审查 68 条）。
 > **`docs/handoff/` 是全部历史交接的文件夹**（含 `README.md` 索引）；根目录这一份是**当前现状总览**。
-> **v1.0.0**（外部 agent 通道 / schema v12 / 正式版）→ **v1.0.1**（外部通道补线 + DSH 插件）→ **v1.1.0**（会话段滚动条 / 思考过程 / 发言间隔 / 连聊 N 轮 / 外部辅助管理 / 六条工具缺陷）→ **v1.2.0**（间隔线工具名 / 表情全集可查 / memory_grep / rethink 上限）。
-> ★ **交接状态**：**119 套 / 4043 项全绿**，`/api/health` = `version 1.3.0 / schema 12`。
+> **v1.0.0**（外部 agent 通道 / schema v12 / 正式版）→ **v1.0.1**（外部通道补线 + DSH 插件）→ **v1.1.0**（会话段滚动条 / 思考过程 / 发言间隔 / 连聊 N 轮 / 外部辅助管理 / 六条工具缺陷）→ **v1.2.0**（间隔线工具名 / 表情全集可查 / memory_grep / rethink 上限）→ **v1.4.0**（温度不发送 / 索引膨胀修复 + 回收 / extra 大小写 / max_tokens 兜底）。
+> ★ **交接状态**：**119 套 / 4043 项全绿**，`/api/health` = `version 1.4.0 / schema 12`。
 
 ## 0. 交接状态（2026-12-04 02:40）
 
 > ★ 这一段以前是 **v0.21.9 / v0.21.21 的快照**，2026-11-29 按现状重写；
 >   2026-12-02 补 v0.25.0 / v1.0.0 / v1.0.1；**2026-12-03 按 v1.1.0 重写**。
-- **服务**：2333 跑 **v1.3.0**（dist 模式）。`/api/health` = `version 1.3.0 / design v1.3.0 / schema 12`。
+- **服务**：2333 跑 **v1.4.0**（dist 模式）。`/api/health` = `version 1.4.0 / design v1.4.0 / schema 12`。
   ★ 重启后 **vault 是锁的**（口令模式，KEK 只在内存），要在页面上输一次口令，agent 才能调模型。
 - **验收**：**119 套 / 4043 项全绿**，`node scripts/accept-count.mjs` 对账 0。v1.0.0 新增：
   `accept-external`（49）/ `accept-roundreg`（16）；
@@ -24,7 +25,12 @@
   `accept-reason-seg`(22) / `accept-toolcopy`(25) / `accept-discussion`(23) / `accept-ext-admin`(27)。
   **v1.2.0 新增 4 套**：`accept-spoken-tools`(20) / `accept-memory-rethink`(24) /
   `accept-stickers-visible`(36) / `accept-memory-grep`(34)。
-- **最近这一轮**（v1.3.0）：修 `list_stickers` 条目从来没到过模型（渲染层缺分支）／外部 agent 唤醒（插件加 `trigger`）／空回复可诊断（`body.raw_tail`）／列表瘦身 82%。**★ 要重启 DSH 宿主**。**细节 → [`handoff/HANDOFF-20261204-v1.3.0.md`](handoff/HANDOFF-20261204-v1.3.0.md)；CHANGELOG → `changelogs/CHANGELOG-v1.3.0.md`**。
+  **v1.4.0 新增 4 套**：`accept-agent-defaults`(20) / `accept-temperature-unset`(33) /
+  `accept-extra-case`(12) / `accept-fts-maintenance`(38)。
+- **最近这一轮**（v1.4.0）：温度「不发送」选项／文件索引膨胀两层根因（churn + **写路径 mtime 与扫描判据不同源，80% 不等**）并回收 54 MB／额外只读区大小写误判／前端 `max_tokens` 兜底。
+  **本版不需要重启 DSH 宿主。细节 → [`handoff/HANDOFF-20261205-v1.4.0.md`](handoff/HANDOFF-20261205-v1.4.0.md)；CHANGELOG → `changelogs/CHANGELOG-v1.4.0.md`**。
+- **库体积**：活库整理后 **53.25 MB**（原 107.41 MB），WAL 归零。后续涨了就跑 `npm run compact-index`（默认 dry-run）。
+- 〔v1.3.0〕修 `list_stickers` 条目从来没到过模型（渲染层缺分支）／外部 agent 唤醒（插件加 `trigger`）／空回复可诊断（`body.raw_tail`）／列表瘦身 82%。**★ 要重启 DSH 宿主**。**细节 → [`handoff/HANDOFF-20261204-v1.3.0.md`](handoff/HANDOFF-20261204-v1.3.0.md)；CHANGELOG → `changelogs/CHANGELOG-v1.3.0.md`**。
 - 〔v1.2.1〕修 `list_stickers` 看不见清单外（它原来读 epoch 窗口 = 把静态清单抄一遍，小嘎实测搜「龙」0 命中所致）／静态清单固定 30 张、工具查全库／提示说清两层关系。验收 **115 套 3920 项**。**细节 → [`handoff/HANDOFF-20261203-v1.2.1.md`](handoff/HANDOFF-20261203-v1.2.1.md)；CHANGELOG → `changelogs/CHANGELOG-v1.2.1.md`**。
   〔v1.2.0〕间隔线工具名 / 删 `LIST_LIMIT` / `memory_grep` / rethink 上限 → `handoff/HANDOFF-20261203-v1.2.0.md`。
   〔v1.1.0〕会话段滚动条 / 思考过程 / 发言间隔 / 连聊 N 轮 / 外部辅助管理 + 审计 / 六条工具缺陷 → `handoff/HANDOFF-20261203-v1.1.0.md`。
@@ -47,9 +53,9 @@
 ```powershell
 cd D:\PodChat
 
-# ① 确认服务在跑（schema 应该是 12 / design v1.3.0）
+# ① 确认服务在跑（schema 应该是 12 / design v1.4.0）
 (Invoke-RestMethod http://127.0.0.1:2333/api/health).schema
-#   期望：version=12, design="v1.3.0"
+#   期望：version=12, design="v1.4.0"
 
 # ② vault 是口令模式：不 unlock 的话 provider 测试会回 423（这回是真的锁着）
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:2333/api/unlock `
@@ -97,7 +103,7 @@ node scripts/check-promises.mjs        # 改过文档/版本表时顺手跑
 
 ## 2. 现状一句话
 
-**功能全做完了，119 套 / 4043 项全绿。** 设计 `docs/DESIGN.md` **v1.3.0**，schema **v12**。
+**功能全做完了，119 套 / 4043 项全绿。** 设计 `docs/DESIGN.md` **v1.4.0**，schema **v12**。
 ★ v0.17.x 把 agent 的文件能力补完（改一行不用重写全文 / 按行搜 / pdf 抽文本 / 审计列表）；
 v0.18.x 补的是**人看这些文件的路**（路径 chip / 工作区抽屉 / 跨 agent 交接）；
 v0.19.x 补的是**钱的档位**（房间切高档/省电 + 用途档）；

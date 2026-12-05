@@ -1,6 +1,6 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 2026-12-04（**v1.3.0**：最新交接指针 + 补 reports/research/旧路径对照进地图；修复损坏的 v1.0.0 表行 —— 小嘎代改）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 2026-12-05（**v1.4.0**：最新交接指针 + 新增 changelog v1.4.0 / 交接 20261205；research 补 FTS 根因调查）
 > 文档按用途分文件夹。**接手第一分钟先读 [`HANDOFF.md`](HANDOFF.md)**（当前现状），再按需点 `handoff/` 里最新那一份；这里只是地图。
 
 ```
@@ -48,7 +48,9 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261204-v1.3.0.md`** | ★★ **最新一轮交接**（v1.3.0）：`list_stickers` 条目终于到模型 / 外部 agent 唤醒（`podchat_say` 加 `trigger`）/ 空回复可诊断（`body.raw_tail`）/ 列表瘦身 82% |
+| **`handoff/HANDOFF-20261205-v1.4.0.md`** | ★★ **最新一轮交接**（v1.4.0）：温度「不发送」选项 / 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 `max_tokens` 兜底 |
+| `changelogs/CHANGELOG-v1.4.0.md` | v1.4.0 逐项说明（四件 + 两条测试修复） |
+| `handoff/HANDOFF-20261204-v1.3.0.md` | 上一轮交接（v1.3.0）：`list_stickers` 条目终于到模型 / 外部 agent 唤醒（`podchat_say` 加 `trigger`）/ 空回复可诊断（`body.raw_tail`）/ 列表瘦身 82% |
 | `changelogs/CHANGELOG-v1.3.0.md` | v1.3.0 逐项说明（四件 + 一顺手） |
 | `handoff/HANDOFF-20261203-v1.2.1.md` | 上一轮交接（v1.2.1）：修 `list_stickers` 看不见清单外 / 静态清单固定 30 张；含「验收要问『接错数据源哪条会红』」与「按行号覆盖写坏文件」两课 |
 | `changelogs/CHANGELOG-v1.2.1.md` | v1.2.1 逐项说明（含小嘎原始反馈 + 这个 bug 为什么溜过验收 + 写坏 filetools.ts 的事故记录） |
