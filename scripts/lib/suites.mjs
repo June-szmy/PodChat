@@ -182,6 +182,7 @@ export const SUITES = [
   { name: 'v0.21.13 Markdown 第二轮（真渲染 XSS 14 / chip 修好 / GFM 表格 / 链接文字不包 chip / 工具卡 chipsOnly）', file: 'scripts/accept-markdown.mjs', tsx: true },
   // ★ v1.4.0 新增一套
   { name: 'v1.4.0 agent 默认值（前端 max_tokens 兜底 65536 / 与后端同口径 / 两处变异必红）', file: 'scripts/accept-agent-defaults.mjs', tsx: true },
+  { name: 'v1.4.1 额外只读区大小写（旧小写配置能读 / 新挂归一 / 真 junction 仍拒 / 比较方式静态断言）', file: 'scripts/accept-extra-case.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

@@ -477,8 +477,19 @@ export function resolvePath(agentId: string, raw: string, need: 'read' | 'write'
      *   `isInside()` 恒真 → `extra/<别名>/…` 能读到链接目标下的任意文件，
      *   配置期的「双向排除 / 不许挂 data 目录」全被绕过。
      *   判据：根解析出来必须**逐字等于**配置值；不等（被换链接 / 已经不在）一律 not_found。
+     *
+     * ★★ v1.4.1 修正（2026-12-05，评审群三个 agent 同时踩到）：这条**不能逐字比大小写**。
+     *   活库里 `files.extra_roots` 存的是 `D:\podchat\docs`（挂载时用户那么写的），
+     *   而 `fs.realpathSync.native()` 回的是磁盘真实大小写 `D:\PodChat\docs`。
+     *   Windows 路径大小写不敏感，两者是同一个目录，严格比较却不相等
+     *   → 所有人 `list_dir('extra/docs')` 都拿到「目录不在了，或者被换成了 junction」。
+     *
+     *   为什么不能改成「比 inode/一次性 realpath 缓存」：目标是挡住「同一个位置被换成链接」，
+     *   而大小写不是位置差异。判据改成**逐字比（大小写归一后）**，防洞职责不变：
+     *   真被换成 junction 时 realpath 会指向链接目标，归一后仍然不等，照样 not_found。
+     *   `accept-extra-case` 守着两边：旧小写配置能读 + 真 junction 仍然拒。
      */
-    if (realpathNearest(cfg.path) !== path.resolve(cfg.path)) {
+    if (realpathNearest(cfg.path).toLowerCase() !== path.resolve(cfg.path).toLowerCase()) {
       return fileError('not_found', `额外只读区 extra/${cfg.alias} 的目录不在了，或者被换成了符号链接/junction。去设置 → 共享区 重新挂一次`);
     }
     const candidate = rest.length ? path.join(cfg.path, ...rest) : cfg.path;
