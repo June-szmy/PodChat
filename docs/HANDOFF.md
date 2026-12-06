@@ -45,7 +45,8 @@
   逐版说明 → `changelogs/CHANGELOG-v1.0.0.md`；接口速查 → `reference/EXTERNAL-API.md`**。
 - **手测**：外部通道目前只有 API 级验收（`accept-external` 49 项），**没做「真人拿 DSH 接入对话」的手测**；
   交互层 39 条 2026-11-29 已过（`docs/reference/MANUAL-CHECK-20261126.md` §12）。
-- **发布**：`backups\release\v1.0.0\`（zip **75.3 MB** + `SHA256SUMS.txt` + `.sig` + `RELEASE-NOTES.txt` + `verify-release.cmd`），
+- **发布**：**v1.5.1 没打包**（2026-12-06 六月定：等 v1.6 分档计价做完一起打）。`backups\release\` 最新仍是 `v1.4.0\`；
+  再往前 `v1.0.0\`（zip **75.3 MB** + `SHA256SUMS.txt` + `.sig` + `RELEASE-NOTES.txt` + `verify-release.cmd`），
   sha256 `9e35511a1991ba611445339cd44dacc07db8508d87217119ab613a75682a8ee0`；签名校验通过，便携包 3024 个文件 / 解压 169.3 MB / node v26.13.0。
 - **库**：schema **v12**（v0.21.10 以来的首次 DDL：`external_keys` + `chat_members.joined_seq` + `cost_ledger.trigger_source`）；
   老库自动迁移，`joined_seq` 回填 0。
