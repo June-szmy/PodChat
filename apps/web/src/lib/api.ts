@@ -246,10 +246,11 @@ export const api = {
         revokedReason: string | null;
       }[];
     }>('/api/external/keys'),
-  createExternalKey: (agentId: string, name?: string) =>
+  createExternalKey: (agentId: string, name?: string, force?: boolean) =>
     req<{ key: { id: string; agentId: string; name: string | null; prefix: string; createdAt: number }; secret: string }>(
       '/api/external/keys',
-      { method: 'POST', body: JSON.stringify({ agentId, name }) },
+      // ★ v1.5.1：force 只在「这个 agent 已有活钥匙、用户点了仍要新建」时传
+      { method: 'POST', body: JSON.stringify(force ? { agentId, name, force: true } : { agentId, name }) },
     ),
   revokeExternalKey: (id: string) => req<{ ok: boolean }>(`/api/external/keys/${id}`, { method: 'DELETE' }),
   /** ★ v0.14.7 全局运行时限：目前只有「单 turn 回复超时」（0 = 不设） */

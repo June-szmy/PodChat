@@ -376,17 +376,44 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     })),
   }));
 
-  app.post<{ Body: { agentId?: string; name?: string } }>('/api/external/keys', async (req, reply) => {
+  app.post<{ Body: { agentId?: string; name?: string; force?: boolean } }>('/api/external/keys', async (req, reply) => {
     const agentId = req.body?.agentId;
     const agent = agentId ? getAgent(agentId) : null;
     if (!agent || agent.kind !== 'external') {
       reply.code(400);
       return { error: 'EXT_BAD_REQUEST', field: 'agentId' };
     }
+    /**
+     * ★★ v1.5.1：409 闸门 —— 同一个 agent 已经有未撤销的钥匙时，不给他再发一把。
+     *
+     *   为什么（实测）：2026-12-06 的活库里 9 把钥匙 = 2 把活的 + 7 把已撤销，
+     *   **全部挂在同一个 agent 上**。根因不是忘了撤销，是「换个会话/换台机器就找不到 key，
+     *   于是顺手再发一把」——每次新会话都可能多发一把。
+     *
+     *   · 不自动撤销旧的：撤销是破坏性动作，得用户自己点（force 只是「再发一把」，不是「换一把」）。
+     *   · 只在 `!force` 时判；判与插入之间**不隔 await**，所以同一 agent 的并发请求
+     *     会在同一个同步段里依次看到彼此的结果（accept-ext-keys 用并发两把钉住了这一点）。
+     *   · 回执只回前缀，不回明文、不回 hash。
+     */
+    if (!req.body?.force) {
+      const live = listExternalKeys(agent.id).filter((k) => k.revoked_at == null);
+      if (live.length > 0) {
+        reply.code(409);
+        return {
+          error: 'EXT_KEY_EXISTS',
+          message: `这个 agent 已有 ${live.length} 把未撤销的钥匙；确认要再发一把请带 force:true`,
+          existing: live.map((k) => ({ id: k.id, prefix: k.key_prefix, name: k.name, createdAt: k.created_at, lastUsedAt: k.last_used_at })),
+        };
+      }
+    }
     const g = generateExternalKey();
     const row = insertExternalKey({ agent_id: agent.id, name: req.body?.name ?? null, key_hash: g.hash, key_prefix: g.prefix });
     // 明文只出现这一次
-    return { key: { id: row.id, agentId: agent.id, name: row.name, prefix: row.key_prefix, createdAt: row.created_at }, secret: g.secret };
+    return {
+      key: { id: row.id, agentId: agent.id, name: row.name, prefix: row.key_prefix, createdAt: row.created_at },
+      secret: g.secret,
+      ...(req.body?.force ? { forced: true } : {}),
+    };
   });
 
   app.delete<{ Params: { id: string } }>('/api/external/keys/:id', async (req, reply) => {
@@ -745,14 +772,22 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     const a = authenticate(req);
     if (!a.ok) return fail(reply, a.fail);
     const { agent, keyId, keyPrefix } = a.auth;
+    const s = getExternalSettings();
     return {
       agent: { id: agent.id, name: agent.name, handle: agent.handle, kind: agent.kind },
       key: { id: keyId, prefix: keyPrefix },
       /**
        * ★ v1.1：`admin` 是这个 agent **在当前这个 key 上**能用的辅助管理能力。
        *   ★ 全局开关关着 → 空数组（它自己就能判断「我能不能写笔记」，不用试探着调一次再收 403）。
+       * ★ v1.5.1：`structureActions` / `chatCreatePerDay` 同理 —— 外部 agent 查自己能不能建群、
+       *   今天还剩几个额度。以前这里没有，它只能试一次吃 403 `EXT_STRUCTURE_OFF`。
        */
-      channel: { enabled: getExternalSettings().enabled, admin: getExternalSettings().allowAdmin },
+      channel: {
+        enabled: s.enabled,
+        admin: s.allowAdmin,
+        structureActions: s.structureActions,
+        chatCreatePerDay: s.chatCreatePerDay,
+      },
       server: { version: deps.version },
     };
   });

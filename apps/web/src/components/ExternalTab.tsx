@@ -9,7 +9,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import type { Agent } from '../lib/types.ts';
+import { pickKeyConflict, revokedCount } from '../lib/extkeys.ts';
+import type { KeyLite } from '../lib/extkeys.ts';
 import { AvatarPicker } from './AvatarPicker.tsx';
+import { KeyConflictPanel } from './KeyConflictPanel.tsx';
+import { KeyList } from './KeyList.tsx';
+import { RevokedToggle } from './RevokedToggle.tsx';
 import styles from './Settings.module.css';
 
 /** 和 AgentsTab 同一份预设（`dist/web/preset-avatars/`），别自己另列一套。 */
@@ -84,6 +89,10 @@ export function ExternalTab() {
   const [avatarFor, setAvatarFor] = useState<string | null>(null);
   const [keyFor, setKeyFor] = useState('');
   const [keyName, setKeyName] = useState('');
+  /** ★ v1.5.1：钥匙列表默认隐藏已撤销（勾在 RevokedToggle，列表在 KeyList） */
+  const [showRevoked, setShowRevoked] = useState(false);
+  /** ★ v1.5.1：发钥匙撞 409 时，把已有的活钥匙摆出来 */
+  const [conflict, setConflict] = useState<KeyLite[] | null>(null);
 
   const load = useCallback(async () => {
     const [st, ks, ags] = await Promise.all([api.externalSettings(), api.externalKeys(), api.agents()]);
@@ -165,16 +174,32 @@ export function ExternalTab() {
     }
   };
 
-  const issueKey = async () => {
+  const issueKey = async (force = false) => {
     if (!keyFor) return;
+    setConflict(null);
     try {
-      const r = await api.createExternalKey(keyFor, keyName.trim() || undefined);
+      const r = await api.createExternalKey(keyFor, keyName.trim() || undefined, force);
       setSecret({ agent: keyFor, secret: r.secret });
       setKeyName('');
       await load();
-      setMsg('钥匙只显示这一次，复制走就别再回来找它');
+      setMsg(
+        force
+          ? '又发了一把新的。旧的那把没有撤销——不用了记得去列表里撤销。'
+          : '钥匙只显示这一次，复制走就别再回来找它',
+      );
     } catch (e) {
-      setMsg(String(e));
+      /**
+       * ★ v1.5.1：409（这个 agent 已有活钥匙）不当作普通错误条 ——
+       *   摆出已有前缀 + 一条明确出路（仍要新建，旧的不撤销）。
+       */
+      const err = e as Error & { status?: number; body?: unknown };
+      const hit = pickKeyConflict(err.status, err.body);
+      if (hit.conflict) {
+        setConflict(hit.existing);
+        setMsg('');
+      } else {
+        setMsg(String(err.message || err));
+      }
     }
   };
 
@@ -377,25 +402,14 @@ export function ExternalTab() {
       <div className={styles.hint} style={{ marginBottom: 8 }}>
         明文只在创建时显示一次，库里只有 sha256。撤销是软撤销，删 agent 会连带撤销。
       </div>
-      {keys.length === 0 && <div className={styles.hint}>还没有钥匙。</div>}
-      {keys.map((k) => {
-        const owner = agents.find((a) => a.id === k.agentId)?.name ?? k.agentId;
-        const dead = !!k.revokedAt;
-        return (
-          <div key={k.id} className={styles.formCard} style={{ marginBottom: 6, padding: '8px 10px', opacity: dead ? 0.55 : 1 }}>
-            <code>{k.prefix}…</code> <span className={styles.hint}>{owner}</span>
-            {k.name ? <span className={styles.hint}> · {k.name}</span> : null}
-            <span className={styles.hint}> · 建于 {when(k.createdAt)} · 最近 {when(k.lastUsedAt)}</span>
-            {dead ? (
-              <span className={styles.warn}> · 已撤销（{k.revokedReason === 'agent_deleted' ? 'agent 已删' : '手工'}）</span>
-            ) : (
-              <button className={styles.smallButton} style={{ marginLeft: 8 }} onClick={() => void api.revokeExternalKey(k.id).then(load)}>
-                撤销
-              </button>
-            )}
-          </div>
-        );
-      })}
+      {/* ★ v1.5.1：默认只列活钥匙（现库 7/9 是已撤销的，只降透明度等于没滤） */}
+      <RevokedToggle count={revokedCount(keys)} checked={showRevoked} onChange={setShowRevoked} />
+      <KeyList
+        keys={keys}
+        showRevoked={showRevoked}
+        ownerOf={(agentId) => agents.find((a) => a.id === agentId)?.name ?? agentId}
+        onRevoke={(id) => void api.revokeExternalKey(id).then(load)}
+      />
 
       <div className={styles.row2}>
         <label className={styles.field}>
@@ -417,6 +431,9 @@ export function ExternalTab() {
       <button className={styles.primaryButton} onClick={() => void issueKey()} disabled={!keyFor}>
         发一把新钥匙
       </button>
+
+      {/* ★ v1.5.1：409 时摆出已有钥匙 + 「仍要新建」（旧的不会自动撤销） */}
+      {conflict && <KeyConflictPanel existing={conflict} onForce={() => void issueKey(true)} />}
 
       {secret && (
         <div className={styles.formCard} style={{ marginTop: 12, padding: 12 }}>

@@ -68,6 +68,7 @@ export const SUITES = [
    */
   { name: '外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致）', file: 'scripts/accept-ext-audit.mjs', tsx: false },
   { name: '外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发）', file: 'scripts/accept-ext-chats.mjs', tsx: false },
+  { name: '外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本）', file: 'scripts/accept-ext-keys.mjs', tsx: false },
   { name: '后台调用温度开关（门控 0 / 摘要 0.3 / 反思 0.4 可整体不发；真端点录请求体）', file: 'scripts/accept-bg-temp.mjs', tsx: false },
   { name: 'vault 锁定可见（锁着那轮 status=error + 原因可见；解锁阴性对照）', file: 'scripts/accept-locked.mjs', tsx: false },
   /**

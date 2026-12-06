@@ -441,6 +441,36 @@ try {
     );
     await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 5 }) });
   }
+
+  // ---------------------------------------------------------------- v1.5.1：/api/ext/me 自报结构口状态
+  {
+    await api('/api/external/settings', { method: 'PUT', ...json({ structureActions: false, chatCreatePerDay: 3 }) });
+    const off = await ext(key, '/api/ext/me', 'GET');
+    const cfgOff = await api('/api/external/settings');
+    ok(
+      '★ me 自报 structureActions（关）与 /api/external/settings 一致',
+      off.body?.channel?.structureActions === false && off.body.channel.structureActions === cfgOff.body.structureActions,
+      JSON.stringify(off.body?.channel),
+    );
+
+    await api('/api/external/settings', { method: 'PUT', ...json({ structureActions: true }) });
+    const onMe = await ext(key, '/api/ext/me', 'GET');
+    const cfgOn = await api('/api/external/settings');
+    ok(
+      '★ me 自报 structureActions（开）与设置一致',
+      onMe.body?.channel?.structureActions === true && onMe.body.channel.structureActions === cfgOn.body.structureActions,
+      JSON.stringify(onMe.body?.channel),
+    );
+
+    ok('me 自报 chatCreatePerDay（它自己能算今天还剩几个）', onMe.body?.channel?.chatCreatePerDay === 3, JSON.stringify(onMe.body?.channel));
+
+    const raw = JSON.stringify(onMe.body);
+    ok(
+      '阴性：me 全文不含 pk_ext_ 明文与 64 位 hex',
+      !/pk_ext_[A-Za-z0-9_-]{8,}/.test(raw) && !/[0-9a-f]{64}/.test(raw),
+      raw.slice(0, 120),
+    );
+  }
 } catch (e) {
   ok('脚本自身没炸', false, String(e?.stack ?? e).slice(0, 400));
 } finally {

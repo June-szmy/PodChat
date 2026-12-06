@@ -103,7 +103,8 @@ try {
   ok('/me 认人（agent + key prefix）', me.status === 200 && me.body?.agent?.id === ag.body.id && me.body?.key?.prefix === key.body.key.prefix, JSON.stringify(me.body).slice(0, 120));
 
   // 撤销后立刻 401
-  const k2 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag.body.id, name: 'to-revoke' }) });
+  // ★ v1.5.1：同一 agent 已有活钥匙时默认 409 —— 这里要真发第二把去验撤销，所以显式 force
+  const k2 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag.body.id, name: 'to-revoke', force: true }) });
   await api(`/api/external/keys/${k2.body.key.id}`, { method: 'DELETE' });
   const revoked = await api('/api/ext/me', { headers: { Authorization: `Bearer ${k2.body.secret}` } });
   ok('★★ 撤销后下一次请求就 401 revoked（不留缓存）', revoked.status === 401 && revoked.body?.reason === 'revoked', JSON.stringify(revoked.body));
