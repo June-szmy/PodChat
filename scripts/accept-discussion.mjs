@@ -90,7 +90,7 @@ for (let i = 0; i < 150; i += 1) {
 }
 
 try {
-  ok('服务起来', ready?.schema?.version === 13);
+  ok('服务起来', ready?.schema?.version === 14);
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
 
   const ag = await api('/api/agents', { method: 'POST', ...json({ name: '连聊探针', handle: 'discprobe', kind: 'external' }) });

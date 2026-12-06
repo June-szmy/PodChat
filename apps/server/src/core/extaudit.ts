@@ -37,7 +37,13 @@ export type ExtAdminAction =
    *   （kind / membersCount / inviteUser / clientChatId）——「谁在什么时候建了个什么群」
    *   现在只有这一处能回答。
    */
-  | 'chat_create';
+  | 'chat_create'
+  /** ★ v1.7：外部 agent 往群里加成员（`POST /api/ext/chats/:id/members`） */
+  | 'chat_member_add'
+  /** ★ v1.7：外部 agent 退自己（`DELETE /api/ext/chats/:id/members/:memberId`） */
+  | 'chat_member_remove'
+  /** ★ v1.7：外部 agent 改群规则（`PUT /api/ext/chats/:id/rules`） */
+  | 'chat_rules';
 
 export interface ExtAdminEntry {
   ts: number;
@@ -73,6 +79,14 @@ export interface ExtAdminEntry {
    *   ★ 幂等就是靠「翻这里」实现的 —— 不动 schema 也能有持久幂等（进程内 Map 重启就没了）。
    */
   clientChatId?: string;
+  /** ★ v1.7 `chat_member_add`：这次真加进来几个 */
+  added?: number;
+  /** ★ v1.7 `chat_member_add`：本来就在群里、被跳过几个（幂等回执） */
+  skipped?: number;
+  /** ★ v1.7 `chat_member_remove`：退出去之后群里还剩几个 agent 成员 */
+  leftAfter?: number;
+  /** ★ v1.7 `chat_rules`：这次动了几个键（不记键名与值，留给指纹） */
+  keys?: number;
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;

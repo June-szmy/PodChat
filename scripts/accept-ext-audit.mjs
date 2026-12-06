@@ -92,7 +92,7 @@ function readAudit() {
 }
 
 try {
-  ok('服务起来（schema 13）', ready?.schema?.version === 13, JSON.stringify(ready?.schema?.version));
+  ok('服务起来（schema 14）', ready?.schema?.version === 14, JSON.stringify(ready?.schema?.version));
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
 
   // ---------------------------------------------------------------- 准备

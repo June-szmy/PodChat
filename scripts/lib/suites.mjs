@@ -70,6 +70,7 @@ export const SUITES = [
   { name: '外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发）', file: 'scripts/accept-ext-chats.mjs', tsx: false },
   { name: '外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本）', file: 'scripts/accept-ext-keys.mjs', tsx: false },
   { name: 'v1.6 分档计价（恰等阈值 / 多档取最大 / 档内 NULL 回落 / 缓存按总输入 / 快照与老账 / tiers 三态 / 值域 / 级联删 / 迁移）', file: 'scripts/accept-price-tiers.mjs', tsx: false },
+  { name: '外部结构口第二刀（加成员 / 退自己 / 改规则 / created_by；门禁同码、两条并发、带数据迁移）', file: 'scripts/accept-ext-structure.mjs', tsx: false },
   { name: '后台调用温度开关（门控 0 / 摘要 0.3 / 反思 0.4 可整体不发；真端点录请求体）', file: 'scripts/accept-bg-temp.mjs', tsx: false },
   { name: 'vault 锁定可见（锁着那轮 status=error + 原因可见；解锁阴性对照）', file: 'scripts/accept-locked.mjs', tsx: false },
   /**

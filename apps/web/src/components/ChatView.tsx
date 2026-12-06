@@ -271,6 +271,8 @@ export function ChatView({
             ) : (
               '私聊'
             )}
+            {/* ★ v1.7：外部 agent 建的群，标出是谁建的（NULL = 内部建的，不显示） */}
+            {chat.created_by ? <span className={styles.hint}> · 由 {chat.created_by_name ?? '已删除的外部 agent'} 建</span> : null}
           </span>
         </div>
         <div className={styles.actions}>

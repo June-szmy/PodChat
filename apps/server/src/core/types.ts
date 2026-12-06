@@ -468,6 +468,11 @@ export interface Chat {
   archived: number;
   created_at: number | null;
   updated_at: number | null;
+  /**
+   * ★ v1.7：谁建的（外部 agent 的 id）。NULL = 不是外部建的（内部建的 / 存量）。
+   *   agent 被删后**不级联清**，UI 查不到名字时显示「已删除的外部 agent」。
+   */
+  created_by?: string | null;
 }
 
 /**

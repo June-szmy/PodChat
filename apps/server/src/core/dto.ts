@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { chatFlags, chatRules, listMembers } from './repo.js';
+import { chatFlags, chatRules, getAgent, listMembers } from './repo.js';
 import type { Agent, Chat, LastMessagePreview, Message, ProviderSafe } from './types.js';
 
 export interface MessageDto {
@@ -230,6 +230,13 @@ export function toChatDto(c: Chat, lastMessage: LastMessagePreview | null = null
     last_message: lastMessage,
     pinned: flags.pinned === true,
     muted: flags.muted === true,
+    /**
+     * ★ v1.7：谁建的（外部 agent 的 id）。NULL = 内部建的或存量。
+     *   ★ agent 被删后这个字段仍是 id（不级联清）—— UI 查不到名字时显示「已删除的外部 agent」。
+     */
+    created_by: c.created_by ?? null,
+    /** ★ v1.7：创建者的名字（agent 删了就是 null，前端显示「已删除的外部 agent」） */
+    created_by_name: c.created_by ? (getAgent(c.created_by)?.name ?? null) : null,
   };
 }
 

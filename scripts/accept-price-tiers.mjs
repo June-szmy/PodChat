@@ -171,7 +171,7 @@ try {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
   FAKE_PORT = fake.address().port;
   const ready = await startServer();
-  ok('服务起来（schema 13）', ready?.schema?.version === 13, JSON.stringify(ready?.schema?.version));
+  ok('服务起来（schema 14）', ready?.schema?.version === 14, JSON.stringify(ready?.schema?.version));
 
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
   await api('/api/__mock__/clear', { method: 'POST', body: '{}' });
@@ -397,7 +397,7 @@ try {
   await stopServer();
   const again = await startServer();
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
-  ok('重启后 schema 仍是 13', again?.schema?.version === 13, JSON.stringify(again?.schema?.version));
+  ok('重启后 schema 仍是 13', again?.schema?.version === 14, JSON.stringify(again?.schema?.version));
   ok('★ 重启后档位还在（只建表不重建数据）', (await tiersOf('m-hit2')).length === beforeRestart, `${beforeRestart} 把`);
 } catch (e) {
   ok('脚本自身没炸', false, String(e?.stack ?? e).slice(0, 400));

@@ -617,6 +617,12 @@ export function insertChat(input: {
   title?: string | null;
   members: string[];
   rules?: Partial<ChatRules>;
+  /**
+   * ★ v1.7：谁建的（外部 agent 的 id）。NULL = 不是外部建的（内部/存量）。
+   *   ★ 与成员行、session 在同一次调用里落库 —— 不做「先建群再 UPDATE」，
+   *     那种写法崩在中间会出现「群在、没有创建者」，事后无法补。
+   */
+  createdBy?: string | null;
 }): Chat {
   const id = input.id || ulid();
   const ts = now();
@@ -633,9 +639,9 @@ export function insertChat(input: {
     ...(input.rules || {}),
   };
   db.prepare(
-    `INSERT INTO chats (id,kind,title,avatar_blob,avatar_thumb_blob,rules_json,shared_memory_json,pinned_json,archived,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,0,?,?)`,
-  ).run(id, input.kind, input.title ?? null, null, null, JSON.stringify(rules), JSON.stringify({}), null, ts, ts);
+    `INSERT INTO chats (id,kind,title,avatar_blob,avatar_thumb_blob,rules_json,shared_memory_json,pinned_json,archived,created_at,updated_at,created_by)
+     VALUES (?,?,?,?,?,?,?,?,0,?,?,?)`,
+  ).run(id, input.kind, input.title ?? null, null, null, JSON.stringify(rules), JSON.stringify({}), null, ts, ts, input.createdBy ?? null);
   for (const m of input.members) addMember(id, m, 'member');
   // 每个 chat 自动建 session#1
   const sid = ulid();
@@ -764,6 +770,32 @@ export function updateChat(
       now(),
       id,
     );
+  return getChat(id);
+}
+
+/**
+ * ★ v1.7：按「原样 merge」改 `rules_json`，**非白名单的键一个都不动**。
+ *
+ *   与 `updateChat({rules})` 的区别：那个走 `parseRules()`，只认识 `ChatRules` 类型里有的键，
+ *   会把库里别的键洗掉。外部结构口只能改白名单那 7 个，别的键要原样留着。
+ *
+ *   `patch[k] = null` 表示**删掉这个键**（回默认），不是写成 null。
+ */
+export function patchChatRulesRaw(id: string, patch: Record<string, unknown>): Chat | null {
+  const cur = getChat(id);
+  if (!cur) return null;
+  let raw: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(cur.rules_json ?? '{}') as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) raw = parsed as Record<string, unknown>;
+  } catch {
+    raw = {};
+  }
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete raw[k];
+    else raw[k] = v;
+  }
+  getDb().prepare('UPDATE chats SET rules_json=?, updated_at=? WHERE id=?').run(JSON.stringify(raw), now(), id);
   return getChat(id);
 }
 

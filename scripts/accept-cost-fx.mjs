@@ -232,7 +232,7 @@ try {
   ok('★★ 服务端 deleteManualCost 只删 kind=manual', /DELETE FROM cost_ledger WHERE id = \? AND kind = 'manual'/.test(costSrc), '');
   ok('★★ 人工补充不进 calls（isManual 分支）', /if \(isManual\)[\s\S]{0,200}out\.manualCount \+= 1/.test(costSrc), '');
   ok('★ 人工补充不进 byModel / byChat', /if \(isManual\) continue;/.test(costSrc), '');
-  ok('★★ schema 版本升到 13（v1.6）', /const SCHEMA_VERSION = 13;/.test(dbSrc), '');
+  ok('★★ schema 版本升到 14（v1.7）', /const SCHEMA_VERSION = 14;/.test(dbSrc), '');
   ok('★★ 三个可空列都加了 ensureColumn', /ensureColumn\(instance, 'models', 'price_currency'/.test(dbSrc) && /ensureColumn\(instance, 'cost_ledger', 'entry_amount'/.test(dbSrc) && /ensureColumn\(instance, 'cost_ledger', 'entry_currency'/.test(dbSrc), '');
   ok('★ 前端成本页有单位切换按钮', /人民币 ¥/.test(settingsSrc) && /美元 \$/.test(settingsSrc), '');
   ok('★ 前端成本页有汇率输入', /1 美元 = \? 元/.test(settingsSrc), '');

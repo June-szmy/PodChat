@@ -9,6 +9,7 @@
 // Executive Produced by June
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  addMember,
   advanceCursor,
   appendMessage,
   chatRules,
@@ -28,6 +29,8 @@ import {
   listExternalKeys,
   listMembers,
   maxSeq,
+  patchChatRulesRaw,
+  removeMember,
   resolveExtSendSession,
   revokeExternalKey,
   setCursor,
@@ -1063,6 +1066,8 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           title: title || null,
           members: [agent.id, ...members, ...(inviteUser ? [USER_ID] : [])],
           rules: checked.rules,
+          // ★ v1.7：与成员行同一条 INSERT 路径落库，不做「先建群再补写」
+          createdBy: agent.id,
         });
         if (clientChatId) {
           recentCreates.set(agent.id + '::' + clientChatId, { chatId: chat.id, hash: payloadHash, ts: Date.now() });
@@ -1109,6 +1114,194 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     return { chat: shapeOf(outcome.chat), deduped: outcome.kind === 'deduped' };
   });
 
+  // ---------- 结构面（v1.7）：加成员 / 退自己 / 改规则 ----------
+  //
+  // 三个口共用同一道门禁，顺序见 DESIGN `external-structure2` §3.0：
+  //   认证 → 限流 → 结构口开关 → 「不存在或非成员」合并 404 → 归档 400。
+  // ★ 404 合并：分开的话，非成员能靠 404/403 的差别探出这个群存不存在。
+
+  /** 成员的对外形状（与 `GET /api/ext/chats` 同一份口径）。 */
+  const extMemberShapes = (chatId: string, selfId: string) =>
+    listMembers(chatId).map((id) => {
+      const ag = getAgent(id);
+      return {
+        id,
+        name: ag?.name ?? (id === USER_ID ? '六月' : id),
+        handle: ag?.handle ?? null,
+        kind: id.startsWith('user:') ? 'user' : ag?.kind === 'external' ? 'external' : 'hosted',
+        external: ag?.kind === 'external',
+        self: id === selfId,
+      };
+    });
+
+  type StructAction = 'chat_member_add' | 'chat_member_remove' | 'chat_rules';
+
+  /**
+   * 三个结构口共用的门禁。通过 → 返回上下文；不通过 → 已经回过 reply，返回 null。
+   * ★ 失败也写审计（「谁在敲门」比「谁进来了」更重要）。
+   */
+  const structureGate = (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    action: StructAction,
+  ): { agent: Agent; keyPrefix: string; chat: Chat } | null => {
+    const a = authenticate(req);
+    if (!a.ok) {
+      fail(reply, a.fail);
+      return null;
+    }
+    const { agent, keyPrefix } = a.auth;
+    if (rateLimited(agent.id, 'write')) {
+      extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+      return null;
+    }
+    const chatId = (req.params as { id?: string } | undefined)?.id ?? '';
+    const chat = chatId ? getChat(chatId) : null;
+    const deny = (status: number, error: string, extra: Record<string, unknown> = {}) => {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: chat?.id ?? chatId, action, ok: false, reason: error });
+      return extError(reply, status, error, extra);
+    };
+    if (!getExternalSettings().structureActions) {
+      deny(403, 'EXT_STRUCTURE_OFF', { message: '外部结构操作未开启（设置 → 外部）' });
+      return null;
+    }
+    // ★ 不存在 与 非成员 返回同一个码：不给探测面
+    if (!chat || !memberOf(chat.id, agent.id)) {
+      deny(404, 'EXT_NO_CHAT', { chatId });
+      return null;
+    }
+    if (chat.archived) {
+      deny(400, 'EXT_ARCHIVED', { chatId: chat.id });
+      return null;
+    }
+    return { agent, keyPrefix, chat };
+  };
+
+  app.post<{ Params: { id: string }; Body?: { agentIds?: unknown } }>('/api/ext/chats/:id/members', async (req, reply) => {
+    const ctx = structureGate(req, reply, 'chat_member_add');
+    if (!ctx) return reply;
+    const { agent, keyPrefix, chat } = ctx;
+    const deny = (status: number, error: string, extra: Record<string, unknown> = {}) => {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: chat.id, action: 'chat_member_add', ok: false, reason: error });
+      return extError(reply, status, error, extra);
+    };
+
+    const b = req.body ?? {};
+    if (!Array.isArray(b.agentIds)) return deny(400, 'EXT_BAD_MEMBER', { field: 'agentIds' });
+    const ids = [...new Set(b.agentIds.filter((x): x is string => typeof x === 'string' && !!x))];
+    if (ids.length < 1 || ids.length > 8) return deny(400, 'EXT_BAD_MEMBER', { field: 'agentIds', count: ids.length });
+    // ★ 整包拒：混进一个坏的，一个都不加（可预测比「部分成功」好）
+    const bad = ids.filter((id) => {
+      const ag = getAgent(id);
+      return !ag || ag.kind !== 'hosted' || ag.enabled !== 1;
+    });
+    if (bad.length) return deny(400, 'EXT_BAD_MEMBER', { unknown: bad });
+
+    const current = listMembers(chat.id);
+    const skipped = ids.filter((id) => current.includes(id));
+    const toAdd = ids.filter((id) => !current.includes(id));
+    // 读当前 hosted 数 + 判断 + 插入在同一个同步段（`node:sqlite` 同步 API，中间不隔 await）
+    const hostedNow = current.filter((id) => getAgent(id)?.kind === 'hosted').length;
+    if (hostedNow + toAdd.length > 8) return deny(400, 'EXT_TOO_MANY_HOSTED', { limit: 8, hostedNow });
+
+    for (const id of toAdd) addMember(chat.id, id, 'member');
+    logExtAdmin({
+      ts: Date.now(),
+      agentId: agent.id,
+      keyPrefix,
+      chatId: chat.id,
+      action: 'chat_member_add',
+      payloadHash: payloadFingerprint({ agentIds: ids }),
+      ok: true,
+      added: toAdd.length,
+      skipped: skipped.length,
+    });
+    broadcast({ t: 'chats_changed' });
+    return { ok: true, members: extMemberShapes(chat.id, agent.id), added: toAdd, skipped };
+  });
+
+  app.delete<{ Params: { id: string; memberId: string } }>('/api/ext/chats/:id/members/:memberId', async (req, reply) => {
+    const ctx = structureGate(req, reply, 'chat_member_remove');
+    if (!ctx) return reply;
+    const { agent, keyPrefix, chat } = ctx;
+    const deny = (status: number, error: string, extra: Record<string, unknown> = {}) => {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: chat.id, action: 'chat_member_remove', ok: false, reason: error });
+      return extError(reply, status, error, extra);
+    };
+
+    if (req.params.memberId !== agent.id) return deny(403, 'EXT_NOT_SELF', { memberId: req.params.memberId });
+    /**
+     * ★ 内部口那条不变量：群不能一个 agent 都不剩（删空了 `pickSpeakers` 候选池为空，
+     *   「发了消息没人回」而且一个提示都没有）。外部退自己同样守这条。
+     *   判据是「除我之外还有没有 agent 成员」——hosted 与外部都算（六月不是 agent）。
+     */
+    const others = listMembers(chat.id).filter((id) => id !== agent.id && id !== USER_ID);
+    if (others.length === 0) return deny(400, 'EXT_LAST_AGENT', { chatId: chat.id });
+
+    removeMember(chat.id, agent.id);
+    logExtAdmin({
+      ts: Date.now(),
+      agentId: agent.id,
+      keyPrefix,
+      chatId: chat.id,
+      action: 'chat_member_remove',
+      payloadHash: payloadFingerprint({ memberId: agent.id }),
+      ok: true,
+      leftAfter: others.length,
+    });
+    broadcast({ t: 'chats_changed' });
+    return { ok: true, members: extMemberShapes(chat.id, agent.id) };
+  });
+
+  app.put<{ Params: { id: string }; Body?: { rules?: unknown } }>('/api/ext/chats/:id/rules', async (req, reply) => {
+    const ctx = structureGate(req, reply, 'chat_rules');
+    if (!ctx) return reply;
+    const { agent, keyPrefix, chat } = ctx;
+    const deny = (status: number, error: string, extra: Record<string, unknown> = {}) => {
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: chat.id, action: 'chat_rules', ok: false, reason: error });
+      return extError(reply, status, error, extra);
+    };
+
+    const raw = (req.body ?? {}).rules;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return deny(400, 'EXT_BAD_REQUEST', { field: 'rules' });
+    const src = raw as Record<string, unknown>;
+    const keys = Object.keys(src);
+    // ★ 空对象 400：既能理解成「不改」也能理解成「清空」，静默成功等于把歧义留给调用方
+    if (keys.length === 0) return deny(400, 'EXT_BAD_REQUEST', { field: 'rules', message: '要改哪个键就传哪个键；null = 删掉它' });
+    const unknownKeys = keys.filter((k) => !(EXT_RULE_KEYS as readonly string[]).includes(k));
+    if (unknownKeys.length) return deny(400, 'EXT_BAD_RULE', { unknown: unknownKeys });
+
+    /**
+     * ★ `null` 必须在 `validateExtRules()` **之前**放行：它是「删掉这个键」，
+     *   不是一个合法值。先验值的话 `null` 会被判非法（或为了放过它把校验绕过去）。
+     */
+    const toSet = Object.fromEntries(keys.filter((k) => src[k] !== null).map((k) => [k, src[k]]));
+    const checked = validateExtRules(toSet);
+    if (!checked.ok) return deny(400, 'EXT_BAD_RULE', { field: checked.field });
+
+    const patch: Record<string, unknown> = { ...checked.rules };
+    for (const k of keys) if (src[k] === null) patch[k] = null;
+    // ★ 原样 merge：`rules_json` 里非白名单的键一个都不动（`updateChat` 会洗掉它们）
+    const updated = patchChatRulesRaw(chat.id, patch);
+
+    logExtAdmin({
+      ts: Date.now(),
+      agentId: agent.id,
+      keyPrefix,
+      chatId: chat.id,
+      action: 'chat_rules',
+      payloadHash: payloadFingerprint({ rules: src }),
+      ok: true,
+      keys: keys.length,
+    });
+    broadcast({ t: 'chats_changed' });
+    // 回显只回白名单 7 键（不把内部键透传出去）
+    const eff = chatRules(updated ?? chat) as unknown as Record<string, unknown>;
+    const shown: Record<string, unknown> = {};
+    for (const k of EXT_RULE_KEYS) shown[k] = eff[k];
+    return { ok: true, rules: shown };
+  });
+
   app.get('/api/ext/chats', async (req, reply) => {
     const a = authenticate(req);
     if (!a.ok) return fail(reply, a.fail);
@@ -1139,6 +1332,9 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           kind: c.kind,
           title: c.title,
           archived: !!c.archived,
+          /** ★ v1.7：谁建的（NULL = 内部建的或存量）；agent 删了名字查不到，id 仍在 */
+          createdBy: c.created_by ?? null,
+          createdByName: c.created_by ? (getAgent(c.created_by)?.name ?? null) : null,
           latestSeq: latest,
           lastRead: cursor,
           unread: extUnread(c.id, agent.id, cursor),

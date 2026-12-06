@@ -14,7 +14,7 @@ export type DB = DatabaseSync;
 let db: DB | null = null;
 
 /** 本程序认识的 schema 版本。`meta.ts` 要靠它判「库比程序新」，所以导出。 */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 /**
  * 设计版本（跟 DESIGN.md 的标题对齐）。
@@ -428,6 +428,12 @@ export function migrate(instance: DB = getDb()): void {
    *   ★ 不记档位 id：整组替换会重生成 id，记了必悬空。
    */
   ensureColumn(instance, 'cost_ledger', 'tier_min_tokens', 'INTEGER');
+  /**
+   * ★ v14（v1.7）：这个群是谁建的。NULL = 不是外部建的（内部建的 / 存量）。
+   *   ★ 不回填：审计里能查到 `chat_create` 的 agentId，但 10MB 轮转后老记录会滚掉，
+   *     拿它去补一半、剩一半，比全 NULL 更难解释。
+   */
+  ensureColumn(instance, 'chats', 'created_by', 'TEXT');
 
   ensureColumn(instance, 'models', 'price_currency', 'TEXT');
   ensureColumn(instance, 'cost_ledger', 'entry_amount', 'REAL');

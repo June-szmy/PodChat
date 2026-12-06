@@ -315,6 +315,12 @@ export interface Chat {
    */
   pinned: boolean;
   muted: boolean;
+  /**
+   * ★ v1.7：谁建的群。`created_by` 是外部 agent 的 id（NULL = 内部建的/存量）；
+   *   `created_by_name` 是它的名字，agent 被删后是 null（界面显示「已删除的外部 agent」）。
+   */
+  created_by?: string | null;
+  created_by_name?: string | null;
 }
 
 export interface Provider {

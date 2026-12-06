@@ -132,7 +132,7 @@ async function chatCount() {
 
 try {
   const ready = await startServer();
-  ok('服务起来（schema 13）', ready?.schema?.version === 13, String(ready?.schema?.version));
+  ok('服务起来（schema 14）', ready?.schema?.version === 14, String(ready?.schema?.version));
 
   // ---------------------------------------------------------------- ① 两道开关
   console.log('\n--- ① 总开关 / 结构口开关（A1 / A2）---');
@@ -386,24 +386,16 @@ try {
     ok('落库 body.external.keyId 有值（能查到是哪把钥匙）', typeof body?.external?.keyId === 'string' && body.external.keyId.length > 0);
   }
 
-  // ---------------------------------------------------------------- ⑩ 没开的口（A13）
-  console.log('\n--- ⑩ 本版不开放的口（A13）---');
+  // ---------------------------------------------------------------- ⑩ 永久不开放的口（A13）
+  console.log('\n--- ⑩ 永久不开放的口（A13）---');
   {
-    const rules = await api(`/api/ext/chats/${g1.id}/rules`, {
-      method: 'PUT',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pool_size: 2 }),
-    });
-    const member = await api(`/api/ext/chats/${g1.id}/members`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agentId: hostedIds[0] }),
-    });
-    // ★ DELETE 不能带 Content-Type（没有 body 会被 Fastify 判成 FST_ERR_CTP_EMPTY_JSON_BODY 400），
-    //   否则验的就不是「路由存不存在」，而是「body 解析失败」。
+    // ★ v1.7：改规则 / 加成员两个口已经开了（由 `accept-ext-structure` 守），这里只剩删群
     const del = await api(`/api/ext/chats/${g1.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${key}` } });
-    ok('改规则口不存在（404）', rules.status === 404, String(rules.status));
-    ok('加成员口不存在（404）', member.status === 404, String(member.status));
+    /**
+     * ★ v1.7：改规则 / 加成员两个口**已经开了**（`accept-ext-structure` 那 31 项守它们），
+     *   这里原来断言「口不存在（404）」的写法已经过期 —— 现在只留「删群口不存在」这条真边界。
+     *   删群是永久不做（破坏性动作留给人），所以这条要一直守着。
+     */
     ok('删群口不存在（404）', del.status === 404, String(del.status));
   }
 
