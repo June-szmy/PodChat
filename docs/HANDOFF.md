@@ -152,7 +152,7 @@ v0.13.4 把八轮里的六条待办做完，v0.13.5 把覆盖度里明写的两�
 | 1 | **便携版二期** | 退出时 WAL checkpoint / 托盘图标 / 更新检查；代码签名**已做**（v0.21.9，SSH `release-sign.mjs`），Authenticode 仍要买证书 |
 | 2 | **供应商输出上限表** | v0.21.2 留的尾巴：现在还是「撞 400 再降档」，第一次请求白发；要做成表得有人维护每家上限 |
 
-其余具体待办（发布区二期 / 前端 Markdown XSS 断言 / 检索权重反馈 / 配置真源表）都在 `todo/TODO.md` 里。
+其余具体待办都在 `todo/TODO.md` 里（2026-12-06 清理过：只留没做的，历史块已进 `docs/changelogs/`）。
 
 
 | 版本 | 加了什么 |
@@ -329,7 +329,7 @@ v0.8 写 `accept-websearch` 时，假聊天端点回了普通 JSON 而不是 SSE
 | `docs/changelogs/CHANGELOG-v0.19.0.md` | ★ **v0.19.0 模型档位**：三层解析 / 省电档为什么存 settings / `no_tools` 为什么要查两张表 / 思考等级自定义 + alt_reasoning / 诚实边界 |
 | `docs/changelogs/CHANGELOG-v0.19.1.md` | ★ **v0.19.1 用途档 + 404 兜底**：窗口预检三种跳过、失败回退账本、熔断粒度、轮级闩锁为什么要「一个 token 没吐才回退」 |
 | `docs/design/20261123/DESIGN-v0.19-models-draft.md` | v0.19 设计稿 v5（四轮三人评审记录；§0.1–§0.4 改动对照） |
-| `todo/TODO.md` | ★ **下一轮先看这里**：便携二期 / 供应商输出上限表 / 工具卡片 chip… |
+| `todo/TODO.md` | ★ **下一轮先看这里**：只放没做的（外部结构口第二刀 / 主解工具 / 索引自动维护…） |
 | `docs/changelogs/CHANGELOG-v0.14.md` | ★ **文件能力**：沙盒 / 索引 / 8 个工具 / UNTRUSTED 围栏 / 长回复兜底 / 三态并集 + **两个静默型真 bug** |
 | `docs/design/20261121/DESIGN-v0.14-files-draft2.md` | 文件能力的**定稿（第 4 版）**：四轮评审的取舍 + §12 的验收清单 |
 | `docs/reviews/README.md` | 千问评审**原文存档**（v0.13 轮、v0.14 第 3/4 轮）+ 我的回执；别把「她说过」当「她对」 |
