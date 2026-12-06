@@ -66,13 +66,6 @@ const DEFAULTS: ExtSettings = {
   chatCreatePerDay: 5,
 };
 
-function when(ts: number | null): string {
-  if (!ts) return '—';
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 export function ExternalTab() {
   const [s, setS] = useState<ExtSettings>(DEFAULTS);
   const [keys, setKeys] = useState<KeyRow[]>([]);
