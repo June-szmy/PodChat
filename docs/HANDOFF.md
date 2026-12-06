@@ -1,7 +1,8 @@
 # podchat 新会话接手清单
 
-> 更新于 2026-12-06 17:15 · by 知理
-> ★★★ **最新交接 → [handoff/HANDOFF-20261206-v1.5.1.md](handoff/HANDOFF-20261206-v1.5.1.md)**（v1.5.1：外部钥匙 409 闸门 / 界面接住 / 列表默认过滤 / `me` 自报结构口 / 取钥匙脚本）。
+> 更新于 2026-12-06 17:45 · by 知理
+> ★★★ **最新交接 → [handoff/HANDOFF-20261206-v1.6.0.md](handoff/HANDOFF-20261206-v1.6.0.md)**（v1.6.0：分档计价 / schema v13 / 用档价整单记账 / 账本记命中档）。
+> 上一版：[handoff/HANDOFF-20261206-v1.5.1.md](handoff/HANDOFF-20261206-v1.5.1.md)（v1.5.1：外部钥匙 409 闸门 / 界面接住 / 列表默认过滤 / `me` 自报结构口 / 取钥匙脚本）。
 > 上一版：[handoff/HANDOFF-20261206-v1.5.0.md](handoff/HANDOFF-20261206-v1.5.0.md)（v1.5.0：外部 agent 自助建群 / 后台温度开关 / 锁定那轮钉成断言 / `MAX_AGE_MS` 进不变量）。
 > 上一版：[handoff/HANDOFF-20261205-v1.4.0.md](handoff/HANDOFF-20261205-v1.4.0.md)（v1.4.0：温度「不发送」/ 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 max_tokens 兜底）。
 > 再上一版：[handoff/HANDOFF-20261203-v1.2.1.md](handoff/HANDOFF-20261203-v1.2.1.md)（v1.2.1：修 list_stickers 看不见清单外 / 静态清单固定 30 张）。
@@ -12,15 +13,15 @@
 > `handoff/HANDOFF-20261129-v0.22.1.md`（表情三件）、`handoff/HANDOFF-20261129-v0.21.21.md`（小嘎全库审查 68 条）。
 > **`docs/handoff/` 是全部历史交接的文件夹**（含 `README.md` 索引）；根目录这一份是**当前现状总览**。
 > **v1.0.0**（外部 agent 通道 / schema v12 / 正式版）→ **v1.0.1**（外部通道补线 + DSH 插件）→ **v1.1.0**（会话段滚动条 / 思考过程 / 发言间隔 / 连聊 N 轮 / 外部辅助管理 / 六条工具缺陷）→ **v1.2.0**（间隔线工具名 / 表情全集可查 / memory_grep / rethink 上限）→ **v1.4.0**（温度不发送 / 索引膨胀修复 + 回收 / extra 大小写 / max_tokens 兜底）→ **v1.5.0**（外部自助建群 / 后台温度开关 / 锁定可见断言 / MAX_AGE_MS 进清单）→ **v1.5.1**（外部钥匙 409 闸门 / 界面接住 / 列表默认过滤 / me 自报结构口 / 取钥匙脚本）。
-> ★ **交接状态**：**123 套 / 4141 项全绿**，`/api/health` = `version 1.5.1 / schema 12`。
+> ★ **交接状态**：**124 套 / 4167 项全绿**，`/api/health` = `version 1.6.0 / schema 13`。
 
-## 0. 交接状态（2026-12-06 17:15）
+## 0. 交接状态（2026-12-06 17:45）
 
 > ★ 这一段以前是 **v0.21.9 / v0.21.21 的快照**，2026-11-29 按现状重写；
 >   2026-12-02 补 v0.25.0 / v1.0.0 / v1.0.1；**2026-12-03 按 v1.1.0 重写**。
-- **服务**：2333 跑 **v1.5.1**（dist 模式）。`/api/health` = `version 1.5.1 / design v1.5.1 / schema 12`。
+- **服务**：2333 跑 **v1.6.0**（dist 模式）。`/api/health` = `version 1.6.0 / design v1.6.0 / schema 13`。
   ★ 重启后 **vault 是锁的**（口令模式，KEK 只在内存），要在页面上输一次口令，agent 才能调模型。
-- **验收**：**123 套 / 4141 项全绿**，`node scripts/accept-count.mjs` 对账 0。v1.0.0 新增：
+- **验收**：**124 套 / 4167 项全绿**，`node scripts/accept-count.mjs` 对账 0。v1.0.0 新增：
   `accept-external`（49）/ `accept-roundreg`（16）；
   **v1.1.0 新增 6 套**：`accept-mobile-sheet`(10) / `accept-ext-audit`(23) /
   `accept-reason-seg`(22) / `accept-toolcopy`(25) / `accept-discussion`(23) / `accept-ext-admin`(27)。
@@ -30,10 +31,12 @@
   `accept-extra-case`(12) / `accept-fts-maintenance`(38)。
   **v1.5.0 新增 3 套**：`accept-ext-chats`(41) / `accept-bg-temp`(14) / `accept-locked`(7)。
   **v1.5.1 新增 1 套**：`accept-ext-keys`(28)；`accept-ext-chats` 41 → **45**（`me` 自报结构口）。
-- **最近这一轮**（v1.5.1）：外部 agent 的钥匙不再越堆越多 —— 同一 agent 已有活钥匙时再发回 **409 `EXT_KEY_EXISTS`**
-  （带 `force:true` 才发，旧的不自动撤销）／界面把已有钥匙摆出来并给「仍要新建」／钥匙列表**默认隐藏已撤销**（现库 9 把里 7 把是撤销的）／
-  `GET /api/ext/me` 自报 `structureActions` 与 `chatCreatePerDay`／新增 `scripts/podchat-ext-key.mjs` 取本机钥匙。
-  **不动 schema，不需要重启 DSH 宿主。细节 → [`handoff/HANDOFF-20261206-v1.5.1.md`](handoff/HANDOFF-20261206-v1.5.1.md)；CHANGELOG → `changelogs/CHANGELOG-v1.5.1.md`**。
+  **v1.6.0 新增 1 套**：`accept-price-tiers`(26)。
+- **最近这一轮**（v1.6.0）：**分档计价**（长上下文溢价）—— 价目表可配多档，输入达到阈值就按那一档**整单**算；
+  没配档的模型行为不变；账本记 `tier_min_tokens` 与档价快照，改价后历史仍解释得清；`recordCost` 顺手改成只查一次价。
+  **schema v12 → v13**（新表 `model_price_tiers` + `cost_ledger.tier_min_tokens`），老库自动迁移。
+  上一轮 v1.5.1 是外部钥匙 409 闸门 / 界面接住 / 列表默认过滤 / `me` 自报结构口 / 取钥匙脚本。
+  **不需要重启 DSH 宿主。细节 → [`handoff/HANDOFF-20261206-v1.6.0.md`](handoff/HANDOFF-20261206-v1.6.0.md)；CHANGELOG → `changelogs/CHANGELOG-v1.6.0.md`**。
 - **库体积**：活库整理后 **53.25 MB**（原 107.41 MB），WAL 归零。后续涨了就跑 `npm run compact-index`（默认 dry-run）。
 - 〔v1.3.0〕修 `list_stickers` 条目从来没到过模型（渲染层缺分支）／外部 agent 唤醒（插件加 `trigger`）／空回复可诊断（`body.raw_tail`）／列表瘦身 82%。**★ 要重启 DSH 宿主**。**细节 → [`handoff/HANDOFF-20261204-v1.3.0.md`](handoff/HANDOFF-20261204-v1.3.0.md)；CHANGELOG → `changelogs/CHANGELOG-v1.3.0.md`**。
 - 〔v1.2.1〕修 `list_stickers` 看不见清单外（它原来读 epoch 窗口 = 把静态清单抄一遍，小嘎实测搜「龙」0 命中所致）／静态清单固定 30 张、工具查全库／提示说清两层关系。验收 **115 套 3920 项**。**细节 → [`handoff/HANDOFF-20261203-v1.2.1.md`](handoff/HANDOFF-20261203-v1.2.1.md)；CHANGELOG → `changelogs/CHANGELOG-v1.2.1.md`**。
@@ -45,11 +48,11 @@
   逐版说明 → `changelogs/CHANGELOG-v1.0.0.md`；接口速查 → `reference/EXTERNAL-API.md`**。
 - **手测**：外部通道目前只有 API 级验收（`accept-external` 49 项），**没做「真人拿 DSH 接入对话」的手测**；
   交互层 39 条 2026-11-29 已过（`docs/reference/MANUAL-CHECK-20261126.md` §12）。
-- **发布**：**v1.5.1 没打包**（2026-12-06 六月定：等 v1.6 分档计价做完一起打）。`backups\release\` 最新仍是 `v1.4.0\`；
+- **发布**：**v1.5.1 与 v1.6.0 都没打包**（2026-12-06 六月定：v1.6 做完再看要不要打）。`backups\release\` 最新仍是 `v1.4.0\`；
   再往前 `v1.0.0\`（zip **75.3 MB** + `SHA256SUMS.txt` + `.sig` + `RELEASE-NOTES.txt` + `verify-release.cmd`），
   sha256 `9e35511a1991ba611445339cd44dacc07db8508d87217119ab613a75682a8ee0`；签名校验通过，便携包 3024 个文件 / 解压 169.3 MB / node v26.13.0。
-- **库**：schema **v12**（v0.21.10 以来的首次 DDL：`external_keys` + `chat_members.joined_seq` + `cost_ledger.trigger_source`）；
-  老库自动迁移，`joined_seq` 回填 0。
+- **库**：schema **v13**（v1.6.0 的 DDL：`model_price_tiers` + `cost_ledger.tier_min_tokens`）；
+  上一版 v12 是外部通道（`external_keys` + `chat_members.joined_seq` + `cost_ledger.trigger_source`），老库自动迁移、`joined_seq` 回填 0。
 - **现场**：live provider 6 个；回复超时 180000；vault 口令模式；外部通道默认关。
 - **文档**：`docs/CHANGELOG-SUMMARY.md` 是版本摘要；逐版更新说明在 `docs/changelogs/`；历史交接在 `docs/handoff/`；
   外部接口在 `docs/reference/EXTERNAL-API.md`。
@@ -59,7 +62,7 @@
 ```powershell
 cd D:\PodChat
 
-# ① 确认服务在跑（schema 应该是 12 / design v1.5.0）
+# ① 确认服务在跑（schema 应该是 13 / design v1.6.0）
 (Invoke-RestMethod http://127.0.0.1:2333/api/health).schema
 #   期望：version=12, design="v1.5.0"
 
@@ -82,7 +85,7 @@ Start-Process node -ArgumentList 'dist/server.js' -WorkingDirectory $PWD -Window
 node node_modules\tsx\dist\cli.mjs scripts/accept-revoke.mjs    # 51 项，约 1 分钟
 node node_modules\tsx\dist\cli.mjs scripts/accept-continue.mjs  # 30 项，约 40 秒（v0.21.5：长回复/断流/续写）
 
-# ⑤ 全套回归：**默认并行**，约 7 分钟（123 套 / 4141 项，跑完写账本、照常对账）
+# ⑤ 全套回归：**默认并行**，约 7 分钟（124 套 / 4167 项，跑完写账本、照常对账）
 node scripts/accept-parallel.mjs
 #   赶时间：--overlap（约 4 分钟，串行车道与池重叠，有争抢风险，跑完照常对账）
 #   改过 runner 本身 / 想证明它会红：accept-runner-selftest.mjs（37 项，含真跑一次 --inject-fail）
@@ -109,7 +112,7 @@ node scripts/check-promises.mjs        # 改过文档/版本表时顺手跑
 
 ## 2. 现状一句话
 
-**功能全做完了，123 套 / 4141 项全绿。** 设计 `docs/DESIGN.md` **v1.5.0**，schema **v12**。
+**功能全做完了，124 套 / 4167 项全绿。** 设计 `docs/DESIGN.md` **v1.5.0**，schema **v12**。
 ★ v0.17.x 把 agent 的文件能力补完（改一行不用重写全文 / 按行搜 / pdf 抽文本 / 审计列表）；
 v0.18.x 补的是**人看这些文件的路**（路径 chip / 工作区抽屉 / 跨 agent 交接）；
 v0.19.x 补的是**钱的档位**（房间切高档/省电 + 用途档）；
@@ -199,7 +202,7 @@ v0.13.4 把八轮里的六条待办做完，v0.13.5 把覆盖度里明写的两�
 | **v0.21.4** | **撤回真撤回 + 钥匙不对不再冒充「锁着」**（无 schema 变更；`docs\changelogs\CHANGELOG-v0.21.4.md`）：① `core/recall.ts` 判据纯函数 `canRecall()`：自己发的 **2 分钟**窗口（严格大于才拒）、agent 消息随时可撤、已撤回/不存在分码 ② 撤回后 **DTO 剥空正文但保留占位**（`visibleMessages({tombstones})` 只放 `text`/`sticker`），时间线上能画「（已撤回）」——以前列表按 `deleted=0` 过滤，那段是死代码 ③ WS 广播带 `deleted:1`；`store.recall()` 按回执改本地（以前**回执连看都没看**）④ `unlockAuto()` **先过哨兵**再 setKek：验不过就改回 `passphrase` 并说清原因（11-23 事故：`crypto.mode` 被探针写成 `auto`，key 却是口令包的 → keyring 说已解锁、每条 key 都解不开、路由一律回 423「锁定」）⑤ `autoUnlockCandidates()` 不再「没有 master.key 就新建」⑥ `providerConfig()` 分 `VaultLockedError`（423）/ `VaultKeyMismatchError`（**409 KEY_MISMATCH** + 人话修法）⑦ `POST /api/unlock` 成功后把模式写回 `passphrase`（模式是结果不是配置）⑧ `accept-revoke` **51 项**（含假端点录请求体证明「撤回的话不进 prompt」+ 错钥匙/对钥匙成对对照） |
 | **v0.21.5** | **长回复不再自残 + 断流看得见 + 能续写**（无 schema 变更；`docs\changelogs\CHANGELOG-v0.21.5.md`、§29.7 口径重写、§27.6 新增）：① **`body.text` 永远是全文** —— 以前兜底把正文换成「前 300 字 + （全文 N 字，已存为…）」，于是 L1 上下文 / 摘要 / FTS / 导出 / 未读预览**全吃到残句**，模型下一轮以为自己说到一半，而同一条消息的 `.md` 里是全文（两个矛盾版本）。现在 `body.trimmed = { filePath, chars, charsKept }` 只描述「气泡默认折到第几字」，折叠是渲染层的事 ② `visibleOutput` 把兜底也算上；兜底那张文件卡片**不进 `sentFiles`**（否则发送循环再发一张）③ **失败落库** `body.error = { code, message, detail?, chars, partial? }`（以前只 emit 到 WS，刷新就只剩一句「生成失败」）；★ `chars` 数是**模型真写出来的字**，零输出那句「（生成失败：…）」占位要剥（`realProducedText()`，前端同一条规则）④ 气泡三档：断在半路「上游在第 N 字后断开（STREAM）」/ 零输出 / 超时 ⑤ **手动续写** `POST /api/messages/:id/continue`：判据是「说到一半」、共用 3 次上限、被续写那条留 `body.continued_by` 且正文不改、prompt 追加【续写】段（别重复 + 贴结尾 1200 字）；**不做自动重试、不做 prefill**（理由见 `todo\流中断与自动重试.md`）⑥ 按钮标「续写 · 约 N tokens」，估费服务端/前端两份 + 防漂断言 ⑦ `scripts/fix-trimmed-replies.mjs` 修存量：live 库 **4 条 360 字残句 → 1865/2429/3469/3670 字全文**，FTS 同步重写 ⑧ `accept-continue` **30 项** |
 | **v0.21.6** | **三根少了的线**（无 schema 变更；`docs\changelogs\CHANGELOG-v0.21.6.md`、§30.9 + §10.7）：① **省电档模型能标「能看图」了** —— 设置页那个视觉能力下拉一直绑的是主档 `draft.model_id`，省电档只有「模型 + 思考等级」两个控件，于是省电那行 `models` 的 `supports_vision` **永远写不进去** → `resolveVisionMode` 拿到 `unknown` → 按「看不了」处理 → 静默退 vlm 描述。看着像「省电档不支持识图」，其实是没人告诉系统它能看。现在省电模型下面多一个同样的三态下拉，写同一张表的**另一行**（★ 两行互不串，验收两个方向都验）② **错误条会消失也能关**：以前 `error` 就是个字符串，全仓只有「出错写入」+「boot 置 null」→ 任何报错挂到重启页面为止（六月截到的就是撤回超 2 分钟那条）。抽 `components/ErrorBar.tsx`：4 秒淡出 / 悬停暂停 / × 关闭；store 加 `errorAt`（每次报错换值，同一句话连报两次也重新计时）；★ 定时器只在组件里不进 store ③ **草稿按会话存**：`Composer` 里原来明写着「切会话时清空输入」。抽 `lib/draft.ts`：文字 + 引用存 `localStorage['podchat.draft.<chatId>']`，**切走那一刻就写**、防抖 300ms、`beforeunload` 补一次、**发送成功才清**（失败保留 —— 写了一大段因为 413 丢光是最糟的）；附件不跨会话带 ④ `accept-ui-fixes` **42 项** |
-| **v0.21.7** | **验收并行 + 三个老 bug**（无 schema 变更；`docs\changelogs\CHANGELOG-v0.21.7.md`、§31）：① **12 分 38 秒 → 7 分 8 秒**（accept-parallel --jobs=3）/ **4 分 8 秒**（--overlap），覆盖率一条没丢（123 套 / 4141 项逐套对得上串行账本）② 划法：只钉死 3 套靠绝对毫秒断言的（queue 154s / turn-timeout 2 秒窗口 / grep 的 health<400ms）串行，其余 N=3 ③ **套件清单搬进 scripts/lib/suites.mjs**（唯一真源，两个 runner 都读它 —— 以前照抄一份，两个都绿但套数不一样）④ **三个一直存在的老 bug**：断言计数只认 [OK]（smoke-p0/accept-reconcile 用 ✅，假红）；「启动超时」被当成「断言红」（只重试「起不来 + 零断言」，真断言红绝不重试，且重试必须标出来）；★★ **端口「绑得上」≠「fetch 得了」**（undici 按 WHATWG 规范拒 1719/1720/1723/2049/3659/4045/4190/5060/6000/6665~…，`net.listen` 不管这张表 —— 串行也会中，只是概率低）⑤ accept-runner-selftest **37 项**（先证 runner 会红）⑥ 串行 runner 每次写 `tmp/suite-timings.json` —— 以前那文件谁跑谁扔，于是「慢一倍告警」永远跳过，**一条永远不执行的检查等于没有** |
+| **v0.21.7** | **验收并行 + 三个老 bug**（无 schema 变更；`docs\changelogs\CHANGELOG-v0.21.7.md`、§31）：① **12 分 38 秒 → 7 分 8 秒**（accept-parallel --jobs=3）/ **4 分 8 秒**（--overlap），覆盖率一条没丢（124 套 / 4167 项逐套对得上串行账本）② 划法：只钉死 3 套靠绝对毫秒断言的（queue 154s / turn-timeout 2 秒窗口 / grep 的 health<400ms）串行，其余 N=3 ③ **套件清单搬进 scripts/lib/suites.mjs**（唯一真源，两个 runner 都读它 —— 以前照抄一份，两个都绿但套数不一样）④ **三个一直存在的老 bug**：断言计数只认 [OK]（smoke-p0/accept-reconcile 用 ✅，假红）；「启动超时」被当成「断言红」（只重试「起不来 + 零断言」，真断言红绝不重试，且重试必须标出来）；★★ **端口「绑得上」≠「fetch 得了」**（undici 按 WHATWG 规范拒 1719/1720/1723/2049/3659/4045/4190/5060/6000/6665~…，`net.listen` 不管这张表 —— 串行也会中，只是概率低）⑤ accept-runner-selftest **37 项**（先证 runner 会红）⑥ 串行 runner 每次写 `tmp/suite-timings.json` —— 以前那文件谁跑谁扔，于是「慢一倍告警」永远跳过，**一条永远不执行的检查等于没有** |
 | **v0.21.8** | **界面布局九件事**（无 schema 变更；`docs\changelogs\CHANGELOG-v0.21.8.md`、§10.8 + §30.10）：① 设置面板 880×680 → **1120×820**，可最大化 + 右下角拖大小（双击复位、尺寸存 localStorage、夹在 [720×480, 视口-32]）② **Agent 页高档/省电两栏成对**（主档三项一栏、省电三项一栏，窄屏叠一列；以前主档视觉被省电三项隔开、思考等级掉最底下）③ 数据页「刷新/更早的」不再被压成两行（按钮补 nowrap+flex:none，select 固定宽）④ 审计表 grep pattern 截断 40 字（根因是 `<table>` 没 `table-layout: fixed`，浏览器把宽度给内容最长的列）⑤⑥ 抽 `lib/colresize.ts` + `components/DataTable.tsx`：每列可拖（只动相邻两列、总宽不变、弹性列不吃拖、双击复位、列变了整份回默认），审计表与**共享区列表**（10 行 + 滚动、表头 sticky）都换掉 ⑦ **「···」死按钮活了**（它以前没有 onClick）：会话菜单 = 改名字/头像/成员（复用 `ChatEditPanel`）+ 归档 ⑧ **归档文件夹装对了**：库里两套 archived —— `chats.archived`（整条会话，实测 1 条）vs `sessions.status`（会话段，实测 12 条），以前只拉前者，「真正归档的 12 段一条没进过」。现在两块分开列，段那块明写「消息还在时间线上」⑨ **工具轮数能填到 64**（`TOOL_ROUND_HARD_MAX` 早删了，但设置范围卡 2~8 → 填 10 报 2~8）：范围 8→64 + `TOOL_ROUND_CEILING=64` 兜总轮数，**「能填多少」与「真跑多少」是两个数** ⑩ `accept-ui-layout` **51 项**；顺手把 **11 个脚本的写死端口**改成 `freePort()`（并行下 EADDRINUSE/ECONNREFUSED 的真凶）|
 
 

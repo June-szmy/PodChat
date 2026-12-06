@@ -48,7 +48,9 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261206-v1.5.1.md`** | ★★ **最新一轮交接**（v1.5.1）：外部钥匙 409 闸门 / 界面接住 409 / 钥匙列表默认只显示活的 / `me` 自报结构口 / `scripts/podchat-ext-key.mjs` |
+| **`handoff/HANDOFF-20261206-v1.6.0.md`** | ★★ **最新一轮交接**（v1.6.0）：分档计价（schema v13，`model_price_tiers` + 账本 `tier_min_tokens` + 设置页分档块） |
+| `changelogs/CHANGELOG-v1.6.0.md` | v1.6.0 逐项说明（表 / `priceOf` 入参 / 快照 / 设置页 / 变异自查） |
+| `handoff/HANDOFF-20261206-v1.5.1.md` | 上一轮交接（v1.5.1）：外部钥匙 409 闸门 / 界面接住 409 / 钥匙列表默认只显示活的 / `me` 自报结构口 / `scripts/podchat-ext-key.mjs` |
 | `changelogs/CHANGELOG-v1.5.1.md` | v1.5.1 逐项说明（钥匙三件 + 取钥匙脚本 + 验收与变异自查） |
 | `plans/20261206/PLAN-20261206-v1.5.1-v1.6.md` | v1.5.1 + v1.6（分档计价）两批的稿子与逐条断言（4 轮评审后 v2.2） |
 | `reviews/20261206/REVIEW-20261206-v1.5.1-v1.6.md` | 上面那份稿子的四轮评审 + 采纳表（收 25 条、驳回 2 条） |

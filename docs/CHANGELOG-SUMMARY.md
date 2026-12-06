@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.5.1**，schema **v12**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.6.0**，schema **v13**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-06
+
+## v1.6.0 · 2026-12-06
+
+> 价目表能配分档价了（输入达到阈值就整单换档），长上下文请求不再按便宜档记账；账本记下每笔命中的是哪一档，改价后历史仍解释得清。**schema v13**（新表 `model_price_tiers` + `cost_ledger.tier_min_tokens`）。
 
 ## v1.5.1 · 2026-12-06
 
