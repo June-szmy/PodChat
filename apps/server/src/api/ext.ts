@@ -1279,6 +1279,17 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     const checked = validateExtRules(toSet);
     if (!checked.ok) return deny(400, 'EXT_BAD_RULE', { field: checked.field });
 
+    /**
+     * ★★ v1.7.1：群在「跟随全局」（`rules_mode: 'inherit'`）时，这 7 个键写进去也不生效 ——
+     *   `chatRules()` 会整份吃全局，本群 `rules_json` 里的值被盖住。v1.7.0 照样落库 + 回 200，
+     *   回显却是全局值，等于「假装成功」（2026-12-07 用真 key 调插件时抓到：写 pool_size=3，
+     *   回显 4，查库确实是 3 但行为不变）。
+     *   ★ 顺序：放在值域校验之后 —— 参数错的仍然回 `EXT_BAD_RULE`，只有「参数对但改不动」才回这个。
+     *   ★ `rules_mode` 本身不进 `EXT_RULE_KEYS`：否则外部 key 就能把群切成独立配置，
+     *     那是改群的行为模式，权限比「改几个数值」大一圈。
+     */
+    if (chatRules(chat).rules_mode === 'inherit') return deny(400, 'EXT_RULES_INHERITED', { chatId: chat.id });
+
     const patch: Record<string, unknown> = { ...checked.rules };
     for (const k of keys) if (src[k] === null) patch[k] = null;
     // ★ 原样 merge：`rules_json` 里非白名单的键一个都不动（`updateChat` 会洗掉它们）
@@ -1339,6 +1350,12 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           lastRead: cursor,
           unread: extUnread(c.id, agent.id, cursor),
           sessionId: session?.id ?? null,
+          /**
+           * ★ v1.7.1：策略字段跟不跟全局。`inherit` 时 `PUT /rules` 的 7 个键全部无效
+           *   （那个口会回 400 `EXT_RULES_INHERITED`）—— 外部 agent 不用试探一次才知道。
+           *   DM 没有「跟随全局」这回事，给 null。
+           */
+          rulesMode: c.kind === 'group' ? chatRules(c).rules_mode : null,
           readStart: wb.readStart,
           windowStart: wb.windowStart,
           window: wb.window,

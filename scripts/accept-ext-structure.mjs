@@ -4,6 +4,7 @@
 //   门禁（结构口关 / 非成员与不存在同码 / 归档）· 加成员（整包拒 / 幂等 / 两条并发 / 上限 8）
 //   退自己（只能退自己 / 最后一个 agent 拦 / 并发恰好一 200 一 400 / 退完 404）
 //   改规则（merge / null 删键 / 删键下一轮生效 / 非白名单键不被洗 / {} 400 / 未知键与值域 400 / pool_size 生效）
+//   **v1.7.1**：「跟随全局」的群改规则 → 400 EXT_RULES_INHERITED（拒写、不落库、参数错仍先报参数错）
 //   created_by（回读 / 带数据的 v13 库升级 + 幂等）
 //
 // ★ 每个场景用**自己的外部 agent**：外部写接口限流 20 次/分/agent，
@@ -323,6 +324,37 @@ try {
     '★ pool_size 改小后下一轮实际生效（只 1 个 agent 说话）',
     setPool.status === 200 && spoke.length === 1,
     JSON.stringify({ pool: setPool.body.rules?.pool_size, spoke: spoke.length }),
+  );
+
+  // ---------------------------------------------------------------- ④b 跟随全局（v1.7.1）
+  console.log('\n--- ④b 跟随全局的群不能改规则 ---');
+  const idInh = await mkExtIdentity('继承兵');
+  const gInh = await internalChat('group', [h[4]]); // ★ 不带 rules → insertChat 写 rules_mode:'inherit'
+  await internalAdd(gInh.id, idInh.id);
+  const inhSeen = await extChatOf(idInh.key, gInh.id);
+  ok('inherit 群在 GET /api/ext/chats 里 rulesMode = "inherit"', inhSeen?.rulesMode === 'inherit', String(inhSeen?.rulesMode));
+  ok('带规则建出来的群 rulesMode = "custom"', (await extChatOf(idRules.key, chat6))?.rulesMode === 'custom', '');
+
+  const inhPut = await ext(idInh.key, `/api/ext/chats/${gInh.id}/rules`, 'PUT', { rules: { pool_size: 3 } });
+  ok(
+    '★★ inherit 群改规则 → 400 EXT_RULES_INHERITED（不再假装成功）',
+    inhPut.status === 400 && inhPut.body?.error === 'EXT_RULES_INHERITED',
+    JSON.stringify(inhPut.body),
+  );
+
+  {
+    const db = new DatabaseSync(path.join(DATA, 'app.db'), { readOnly: true });
+    const row = db.prepare('SELECT rules_json FROM chats WHERE id=?').get(gInh.id);
+    db.close();
+    ok('★ 被拒之后库里没写进要改的值（默认仍是 2，不是 3）', JSON.parse(row.rules_json ?? '{}').pool_size !== 3, String(JSON.parse(row.rules_json ?? '{}').pool_size));
+  }
+
+  const inhEmpty = await ext(idInh.key, `/api/ext/chats/${gInh.id}/rules`, 'PUT', { rules: {} });
+  const inhBad = await ext(idInh.key, `/api/ext/chats/${gInh.id}/rules`, 'PUT', { rules: { pool_size: 0 } });
+  ok(
+    '★ 参数校验在继承闸之前：{} → EXT_BAD_REQUEST、值域非法 → EXT_BAD_RULE',
+    inhEmpty.body?.error === 'EXT_BAD_REQUEST' && inhBad.body?.error === 'EXT_BAD_RULE',
+    JSON.stringify([inhEmpty.body?.error, inhBad.body?.error]),
   );
 
   // ---------------------------------------------------------------- ⑤ created_by / 迁移
