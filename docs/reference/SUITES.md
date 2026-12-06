@@ -31,7 +31,8 @@
 | 工具调用折叠卡片（归属规则 / 游离不丢 / 失败标红 / 并行多工具） | 21 | `scripts/accept-toolcard.mjs` |
 | 手机端会话段抽屉（CSS 覆盖生效 / 只滚一处 / 桌面下拉没被误伤 / 死代码已删） | 10 | `scripts/accept-mobile-sheet.mjs` |
 | 外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致） | 23 | `scripts/accept-ext-audit.mjs` |
-| 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 41 | `scripts/accept-ext-chats.mjs` |
+| 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 45 | `scripts/accept-ext-chats.mjs` |
+| 外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本） | 28 | `scripts/accept-ext-keys.mjs` |
 | 后台调用温度开关（门控 0 / 摘要 0.3 / 反思 0.4 可整体不发；真端点录请求体） | 14 | `scripts/accept-bg-temp.mjs` |
 | vault 锁定可见（锁着那轮 status=error + 原因可见；解锁阴性对照） | 7 | `scripts/accept-locked.mjs` |
 | 思考保留 + 发言间隔（多跳累计 / 末跳并入 / 截断 / splitByBreaks 边界 / emoji 单位） | 22 | `scripts/accept-reason-seg.mjs` |
@@ -130,4 +131,4 @@
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
 
-**合计：122 套 / 4109 项**
+**合计：123 套 / 4141 项**

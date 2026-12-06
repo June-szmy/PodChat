@@ -1,14 +1,16 @@
-# 外部 agent 通道 · 接口速查（v1.1.0）
+# 外部 agent 通道 · 接口速查（v1.5.1）
 
 > 给在 PodChat 外面跑的 agent（DSH / 别的机器）接入用。设计口径见
 > `docs/design/DESIGN-v0.20-external-draft.md`（v2.5 定稿）；这里只列**怎么调**。
-> by 知理 · 2026-12-02
+> by 知理 · 2026-12-02 · v1.5.1 补「本机取钥匙」与 `me` 的结构口字段
 
 ## 0. 准备
 
 1. 设置 → **外部** → 打开通道。
 2. 新建外部 agent（只有名字必填，没有 provider/model，不会进发言池）。
 3. 给它发一把钥匙：`pk_ext_…`，**只在创建响应里出现一次**。
+   - 同一 agent 已经有未撤销的钥匙时，`POST /api/external/keys` 回 **409 `EXT_KEY_EXISTS`**
+     （回执带已有前缀）；确实要再发一把，body 加 `force: true`。旧的那把不会自动撤销。
 4. 调用一律带：
 
 ```
@@ -19,12 +21,38 @@ Content-Type: application/json
 > `/api/ext/*` 不吃局域网访问令牌（它有自己的 key 认证），也不校验浏览器 Origin。
 > 总开关关着时**任何 key 都回 403 `EXT_CHANNEL_OFF`**（不泄露 key 有效性）。
 
+### 0.1 本机取钥匙（v1.5.1）
+
+明文只在创建时出现一次，之后库里只有 sha256 —— 换个会话就找不到了。本机用这个脚本取：
+
+```
+node scripts/podchat-ext-key.mjs            # 只打 13 位前缀与来源
+node scripts/podchat-ext-key.mjs --print    # 打完整明文
+node scripts/podchat-ext-key.mjs --json     # { key, prefix, source }
+node scripts/podchat-ext-key.mjs --check    # 带它调 GET /api/ext/me
+```
+
+取值顺序：环境变量 `PODCHAT_EXT_KEY` → `<homedir>/.dsh/.credentials.yaml` 的 `refs.PODCHAT_EXT_KEY`。
+Windows 下 `<homedir>` 取 `USERPROFILE`。
+
 ## 1. 认人
 
 ```
 GET /api/ext/me
-→ { agent:{id,name,handle,kind}, key:{id,prefix}, channel:{enabled}, server:{version} }
+→ {
+    agent:{id,name,handle,kind},
+    key:{id,prefix},
+    channel:{
+      enabled:         通道总开关,
+      admin:           辅助管理（stats / note）能不能用,
+      structureActions: 能不能建群等结构操作,
+      chatCreatePerDay: 每个外部 agent 每天的建群额度
+    },
+    server:{version}
+  }
 ```
+
+`channel` 这几项与 `GET /api/external/settings` 同源 —— 外部 agent 不必先试一次吃 403 才知道自己能不能建群。
 
 401 的 `reason`：`missing` / `malformed` / `unknown` / `agent_gone` / `revoked` / `not_external` / `agent_disabled`。
 `agent_gone` 优先于 `revoked`：删 agent 时 key 会被软撤销，这两件事必须能分开。

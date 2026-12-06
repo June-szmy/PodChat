@@ -6,6 +6,7 @@
 
 | 文件 | 版本 | 做了什么 |
 |---|---|---|
+| [HANDOFF-20261206-v1.5.1.md](./HANDOFF-20261206-v1.5.1.md) | **v1.5.1** | 外部钥匙 409 闸门（同一 agent 已有活钥匙再发要 `force`，旧的不自动撤销）/ 界面接住 409（已有前缀 + 仍要新建）/ 钥匙列表默认只显示活的 / `me` 自报 `structureActions` 与 `chatCreatePerDay` / `scripts/podchat-ext-key.mjs` 取本机钥匙。**含四课：三条断言写成「本机必红」、新闸门打红老套件、esbuild 多入口要写 `outbase`、`revokedAt` 不能 falsy 判断** |
 | [HANDOFF-20261206-v1.5.0.md](./HANDOFF-20261206-v1.5.0.md) | **v1.5.0** | 外部 agent 自助建群（`POST /api/ext/chats`，只收 group，默认关，幂等落审计 + 配额只计成功 + `chat_create` 审计）/ 后台三个调用的 temperature 可整体不发 / 锁定那轮的原因钉成断言（顺带查清「静默」是陈的）/ `MAX_AGE_MS` 进不变量清单。**含三课：设计稿两处「想当然」、并发断言第一次是假绿、DELETE 带 Content-Type 把 404 变 400** |
 | [HANDOFF-20261205-v1.4.0.md](./HANDOFF-20261205-v1.4.0.md) | **v1.4.0** | 温度「不发送」选项（用「键不存在」表达，不设 null/1）/ 文件索引膨胀**两层**根因（churn + 写路径 mtime 与扫描判据不同源，实测 80% 不等）+ 回收 54 MB / 额外只读区大小写误判（junction 防洞检查逐字比大小写）/ 前端 `max_tokens` 兜底。**含「覆盖了别人的套件文件」与「兜底只防新建、救不了存量」两课** |
 | [HANDOFF-20261204-v1.3.0.md](./HANDOFF-20261204-v1.3.0.md) | **v1.3.0** | `list_stickers` 条目终于到模型（渲染层缺分支，87 张里只有 30 张能用）/ `podchat_say` 加 `trigger`：外部 agent 能叫醒内部 agent / 空回复带流式快照进 `body.raw_tail` / 列表瘦身 82%；含「正则替换多行结构 = 灾难，一晚踩两次」 |
