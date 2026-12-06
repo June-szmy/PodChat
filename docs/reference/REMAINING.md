@@ -14,7 +14,7 @@
 ## 一句话
 
 **能用真 API 聊了，群聊有刹车，记忆能自动注入，钱能算清楚了，图能拖进来了，会话能真分叉了，手机也能连上了。**
-P0 / P1 / P2a / P2b + P3 成本面板 + v0.10 局域网 + v0.11 便利性第 1 轮全绿（**125 套脚本 / 4196 项断言**）。
+P0 / P1 / P2a / P2b + P3 成本面板 + v0.10 局域网 + v0.11 便利性第 1 轮全绿（**125 套脚本 / 4201 项断言**）。
 v0.6.2 修掉了 KNOWN-ISSUES 第 5 条那一族「说记账其实没记账」（见 `docs/changelogs/CHANGELOG-v0.6.2.md`）。
 v0.10 补上了局域网访问（见 `docs/changelogs/CHANGELOG-v0.10.md`）；v0.10.1 补上了千问第五轮打出来的 8 个窟窿（见 `docs/changelogs/CHANGELOG-v0.10.1.md`）；v0.11 做了便利性第 1 轮（见 `docs/changelogs/CHANGELOG-v0.11.md`）。
 剩下的都是「按设计不做」或「触发条件没到」，不是坏的。
@@ -36,7 +36,7 @@ node scripts/build-dist.mjs
 Get-NetTCPConnection -State Listen -LocalPort 2333 | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
 Start-Process node -ArgumentList 'dist/server.js' -WorkingDirectory $PWD -NoNewWindow
 
-# 3) 全套回归（125 套 / 4196 项，约 12 分钟；跑完会自动写 tmp/accept-count.json）
+# 3) 全套回归（125 套 / 4201 项，约 12 分钟；跑完会自动写 tmp/accept-count.json）
 node scripts/accept-all.mjs
 ```
 
@@ -257,7 +257,7 @@ vault 是口令模式（重启后锁着，要在页面输一次）。数据在 `
 ## 八、怎么验
 
 ```powershell
-node scripts/accept-parallel.mjs   # 125 套 / 4196 项，约 12 分钟；跑完写 tmp/accept-count.json
+node scripts/accept-parallel.mjs   # 125 套 / 4201 项，约 12 分钟；跑完写 tmp/accept-count.json
 node scripts/accept-count.mjs     # 对账文档里的「N 套 / M 项」，--write 自动改
 ```
 

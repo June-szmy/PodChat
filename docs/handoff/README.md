@@ -6,6 +6,7 @@
 
 | 文件 | 版本 | 做了什么 |
 |---|---|---|
+| [HANDOFF-20261207-v1.7.1.md](./HANDOFF-20261207-v1.7.1.md) | **v1.7.1** | 外部改规则不再「假装成功」：`inherit` 群上 `PUT /rules` → 400 `EXT_RULES_INHERITED`，`GET /api/ext/chats` 透出 `rulesMode`；闸放在值域校验之后。schema 不变。配套插件 1.1.2。**含四课：回显对得上≠改生效了、只有真调才暴露回执形状、闸的顺序本身就是断言、变异在副本上做** |
 | [HANDOFF-20261206-v1.7.0.md](./HANDOFF-20261206-v1.7.0.md) | **v1.7.0** | 外部结构口第二刀：加成员 / 退自己 / 改规则 + `chats.created_by`（**schema v14**）；门禁把「不存在」与「非成员」合并成同一个 404。**含五课：升 schema 前 grep 所有版本断言（第二次踩）、npm lock 全局替换又改错依赖、「口不存在」旧断言会过期、外部写限流 20 次/分/agent、变异必红两条** |
 | [HANDOFF-20261206-v1.6.0.md](./HANDOFF-20261206-v1.6.0.md) | **v1.6.0** | 分档计价（schema **v13**）：`model_price_tiers` 子表 + `priceOf` 加 `tokensIn`（必传，含缓存的总输入）+ 账本 `tier_min_tokens`（只记阈值）+ 设置页分档块 + `tiers` 三态（不传不动 / `[]` 清空 / 数组替换）。**含四课：升 schema 会打红一批版本断言、便携套件读的是组装目录、并行下 model-tier 偶发、一次就绿也要先证能红** |
 | [HANDOFF-20261206-v1.5.1.md](./HANDOFF-20261206-v1.5.1.md) | **v1.5.1** | 外部钥匙 409 闸门（同一 agent 已有活钥匙再发要 `force`，旧的不自动撤销）/ 界面接住 409（已有前缀 + 仍要新建）/ 钥匙列表默认只显示活的 / `me` 自报 `structureActions` 与 `chatCreatePerDay` / `scripts/podchat-ext-key.mjs` 取本机钥匙。**含四课：三条断言写成「本机必红」、新闸门打红老套件、esbuild 多入口要写 `outbase`、`revokedAt` 不能 falsy 判断** |

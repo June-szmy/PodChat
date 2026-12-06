@@ -34,7 +34,7 @@
 | 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 43 | `scripts/accept-ext-chats.mjs` |
 | 外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本） | 28 | `scripts/accept-ext-keys.mjs` |
 | v1.6 分档计价（恰等阈值 / 多档取最大 / 档内 NULL 回落 / 缓存按总输入 / 快照与老账 / tiers 三态 / 值域 / 级联删 / 迁移） | 26 | `scripts/accept-price-tiers.mjs` |
-| 外部结构口第二刀（加成员 / 退自己 / 改规则 / created_by；门禁同码、两条并发、带数据迁移） | 31 | `scripts/accept-ext-structure.mjs` |
+| 外部结构口第二刀（加成员 / 退自己 / 改规则 / created_by；门禁同码、两条并发、带数据迁移） | 36 | `scripts/accept-ext-structure.mjs` |
 | 后台调用温度开关（门控 0 / 摘要 0.3 / 反思 0.4 可整体不发；真端点录请求体） | 14 | `scripts/accept-bg-temp.mjs` |
 | vault 锁定可见（锁着那轮 status=error + 原因可见；解锁阴性对照） | 7 | `scripts/accept-locked.mjs` |
 | 思考保留 + 发言间隔（多跳累计 / 末跳并入 / 截断 / splitByBreaks 边界 / emoji 单位） | 22 | `scripts/accept-reason-seg.mjs` |
@@ -133,4 +133,4 @@
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
 
-**合计：125 套 / 4196 项**
+**合计：125 套 / 4201 项**
