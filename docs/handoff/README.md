@@ -6,6 +6,7 @@
 
 | 文件 | 版本 | 做了什么 |
 |---|---|---|
+| [HANDOFF-20261206-v1.7.0.md](./HANDOFF-20261206-v1.7.0.md) | **v1.7.0** | 外部结构口第二刀：加成员 / 退自己 / 改规则 + `chats.created_by`（**schema v14**）；门禁把「不存在」与「非成员」合并成同一个 404。**含五课：升 schema 前 grep 所有版本断言（第二次踩）、npm lock 全局替换又改错依赖、「口不存在」旧断言会过期、外部写限流 20 次/分/agent、变异必红两条** |
 | [HANDOFF-20261206-v1.6.0.md](./HANDOFF-20261206-v1.6.0.md) | **v1.6.0** | 分档计价（schema **v13**）：`model_price_tiers` 子表 + `priceOf` 加 `tokensIn`（必传，含缓存的总输入）+ 账本 `tier_min_tokens`（只记阈值）+ 设置页分档块 + `tiers` 三态（不传不动 / `[]` 清空 / 数组替换）。**含四课：升 schema 会打红一批版本断言、便携套件读的是组装目录、并行下 model-tier 偶发、一次就绿也要先证能红** |
 | [HANDOFF-20261206-v1.5.1.md](./HANDOFF-20261206-v1.5.1.md) | **v1.5.1** | 外部钥匙 409 闸门（同一 agent 已有活钥匙再发要 `force`，旧的不自动撤销）/ 界面接住 409（已有前缀 + 仍要新建）/ 钥匙列表默认只显示活的 / `me` 自报 `structureActions` 与 `chatCreatePerDay` / `scripts/podchat-ext-key.mjs` 取本机钥匙。**含四课：三条断言写成「本机必红」、新闸门打红老套件、esbuild 多入口要写 `outbase`、`revokedAt` 不能 falsy 判断** |
 | [HANDOFF-20261206-v1.5.0.md](./HANDOFF-20261206-v1.5.0.md) | **v1.5.0** | 外部 agent 自助建群（`POST /api/ext/chats`，只收 group，默认关，幂等落审计 + 配额只计成功 + `chat_create` 审计）/ 后台三个调用的 temperature 可整体不发 / 锁定那轮的原因钉成断言（顺带查清「静默」是陈的）/ `MAX_AGE_MS` 进不变量清单。**含三课：设计稿两处「想当然」、并发断言第一次是假绿、DELETE 带 Content-Type 把 404 变 400** |

@@ -1,4 +1,4 @@
-# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.6.0
+# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.7.0
 
 > **状态：方向冻结，规格继续增补。**
 >
@@ -98,6 +98,7 @@
 | **v1.5.0** | **外部 agent 自助建评审群**（schema 仍是 12）：① 新口 `POST /api/ext/chats`，**只收 group**；成员与群规则随建群带；`structure_actions` 总开关**默认关**（关着 403 `EXT_STRUCTURE_OFF`，也是回滚路径）② 规则白名单 7 键，混进别的键整个请求 400（不静默丢）；值域校验是新写的显式表（内部 `PUT /api/chats/:id` 并没有那套）③ 幂等落审计（`chat_create` + `ok:true`，24h），配额只计成功、`0 = 禁建`，检查与自增同段 + 按 agentId 串行 ④ 后台三处 temperature（门控 0 / 摘要 0.3 / 反思 0.4）改由一个设置项统一控制 ⑤ 锁定那轮的原因钉成 `accept-locked`（**查清「静默」是陈的**：v0.16 起气泡就有原因）⑥ `MAX_AGE_MS` 与外部读窗口下限进 `TERMS.md` 不变量。**122 套 / 4109 项**。细节 → `docs/changelogs/CHANGELOG-v1.5.0.md`；设计 → `docs/design/20261206/DESIGN-20261206-external-selfservice-draft.md`；评审 → `docs/reviews/20261206/REVIEW-20261206-external-selfservice.md` |
 | **v1.5.1** | **外部钥匙不再越堆越多**（schema 仍是 12）：① `POST /api/external/keys` 加 **409 闸门** —— 同一 agent 已有未撤销钥匙时，不带 `force:true` 回 `EXT_KEY_EXISTS`（回执字段：id / prefix / name / createdAt / lastUsedAt），旧的不自动撤销；判重与插入同一同步段（并发恰好一 200 一 409）② 界面接住 409（`KeyConflictPanel`：已有前缀 + 「仍要新建」）；列表默认只显示活的，`RevokedToggle` 勾上才看全（现库 9 把里 7 把已撤销）③ `GET /api/ext/me` 的 `channel` 自报 `structureActions` / `chatCreatePerDay`，与 `/api/external/settings` 同源 ④ `scripts/podchat-ext-key.mjs` 取本机钥匙（`--print` / `--json` / `--check`）。**123 套 / 4141 项**。细节 → `docs/changelogs/CHANGELOG-v1.5.1.md`；评审 → `docs/reviews/20261206/REVIEW-20261206-v1.5.1-v1.6.md` |
 | **v1.6.0** | **分档计价（长上下文溢价）**，**schema v13**：① 新表 `model_price_tiers`（`model_pk` 指 `models(id)`，`UNIQUE(model_pk, min_tokens_in)`，`CHECK (min_tokens_in > 0)`，`ON DELETE CASCADE`）—— **没有档行 = 完全按 `models` 的价**，存量行为不变 ② `priceOf(provider, model, tokensIn)` **必传**，取 `min_tokens_in <= tokensIn` 的最大一档（含等号），档内 NULL 回落基础价；`tokensIn` 口径 = 与 `costOf` 同一个数（含缓存命中部分）③ `cost_ledger.tier_min_tokens` 只记阈值不记 id；NULL 的两义用 `price_stamped` 分；`recordCost` 抽 `costFromPrice` **只查一次价** ④ 设置页分档块；`PUT /api/prices` 的 `tiers`：不传=不动 / `[]`=清空 / 数组=整组替换；值域非法 400 `TIERS_INVALID`（`price_in=0` 放行）。**124 套 / 4167 项**。细节 → `docs/changelogs/CHANGELOG-v1.6.0.md` |
+| **v1.7.0** | **外部结构口第二刀**，**schema v14**：① 三个新口 `POST /api/ext/chats/:id/members`（加成员，hosted ≤ 8，混非法 id 整包拒）、`DELETE …/members/:memberId`（只能退自己；退完一个 agent 都不剩 → 400 `EXT_LAST_AGENT`）、`PUT …/rules`（白名单 7 键、merge、`null` 删键、`{}` 400、`rules_json` 里非白名单键原样保留）② 门禁把「群不存在」与「非成员」合并成 **404 `EXT_NO_CHAT`**（分开写会泄露存在性）③ `chats.created_by`（塞进 `insertChat` 参数，与成员行同一次落库），界面标「由 XX 建」，内部/存量 NULL 不回填 ④ 审计新增 `chat_member_add` / `chat_member_remove` / `chat_rules`。**125 套 / 4196 项**。细节 → `docs/changelogs/CHANGELOG-v1.7.0.md` |
 > **本版是定稿。** 之后只有实现过程中发现事实性错误才改，不再因评审意见调整方向。千问三轮意见的采纳对照见 §21。
 > **v0.7 是本会话里六月直接拍的新增能力（§22 识图）**，不是评审推动的方向调整。
 >
