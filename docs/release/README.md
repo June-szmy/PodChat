@@ -73,6 +73,7 @@ node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v
 
 ## 变更记录
 
+- **2026-12-06**：**v1.6.0**（分档计价 / **schema v13 首次发版**：`model_price_tiers` + `cost_ledger.tier_min_tokens`，老库自动迁移 / 外部钥匙 409 闸门与列表过滤 / `me` 自报结构口 / `podchat-ext-key.mjs`）。发布目录 `backups\release\v1.6.0\`，zip **79,043,906 B（75.4 MB）/ 3029 文件**，sha256 `9bb44ea8b2649a066f4cf20947fda32ca4140a4cb914eafa2e1c2d0a6dae4b20`，签名 + 哈希校验通过。**只留本地，未传 GitHub**（2026-12-06 六月定）
 - **2026-12-05**：**v1.4.0**（温度「不发送」/ 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 max_tokens 兜底）。发布目录 backups\release\v1.4.0\，zip 79,021,979 B（75.4 MB）/ 3028 文件，签名 + 哈希校验通过，便携包验收 33/33
 - **2026-12-04**：**v1.3.0**（list_stickers 条目终于到模型 / 外部唤醒 trigger / 空回复可诊断 raw_tail / 列表瘦身 82%；schema 仍 v12，无迁移。zip **75.4 MB** / 3028 文件，签名 + 哈希校验通过，便携包验收 33/33）
 - **2026-12-03**：**v1.2.0**（间隔线工具名 / 表情全集可查 + 删 `LIST_LIMIT` / `memory_grep` 字面检索 / rethink 上限进描述；schema 仍 v12，无迁移。zip **75.4 MB** / 3028 文件，签名 + 哈希校验通过）
