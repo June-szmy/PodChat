@@ -73,7 +73,7 @@ node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v
 
 ## 变更记录
 
-- **2026-12-07**：**v1.7.1**（外部改规则不再「假装成功」：`inherit` 群上 `PUT /rules` → 400 `EXT_RULES_INHERITED`，`GET /api/ext/chats` 透出 `rulesMode`；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.7.1\`，zip **79,050,923 B（75.4 MB）/ 3029 文件**，sha256 `ddc02d673a633d228aa1c677c6ce8126e2b262a8d71863fc79edcf211ac3c75b`，签名 + 哈希校验通过，便携包验收 33/33。**只留本地，未传 GitHub**（2026-12-06 六月定）
+- **2026-12-07**：**v1.7.1**（外部改规则不再「假装成功」：`inherit` 群上 `PUT /rules` → 400 `EXT_RULES_INHERITED`，`GET /api/ext/chats` 透出 `rulesMode`；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.7.1\`，zip **79,050,923 B（75.4 MB）/ 3029 文件**，sha256 `ddc02d673a633d228aa1c677c6ce8126e2b262a8d71863fc79edcf211ac3c75b`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.7.1`（按 12-07 规矩只传 zip 这一件，签名与哈希留本地）**
 - **2026-12-06**：**v1.6.0**（分档计价 / **schema v13 首次发版**：`model_price_tiers` + `cost_ledger.tier_min_tokens`，老库自动迁移 / 外部钥匙 409 闸门与列表过滤 / `me` 自报结构口 / `podchat-ext-key.mjs`）。发布目录 `backups\release\v1.6.0\`，zip **79,043,906 B（75.4 MB）/ 3029 文件**，sha256 `9bb44ea8b2649a066f4cf20947fda32ca4140a4cb914eafa2e1c2d0a6dae4b20`，签名 + 哈希校验通过。**只留本地，未传 GitHub**（2026-12-06 六月定）
 - **2026-12-05**：**v1.4.0**（温度「不发送」/ 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 max_tokens 兜底）。发布目录 backups\release\v1.4.0\，zip 79,021,979 B（75.4 MB）/ 3028 文件，签名 + 哈希校验通过，便携包验收 33/33
 - **2026-12-04**：**v1.3.0**（list_stickers 条目终于到模型 / 外部唤醒 trigger / 空回复可诊断 raw_tail / 列表瘦身 82%；schema 仍 v12，无迁移。zip **75.4 MB** / 3028 文件，签名 + 哈希校验通过，便携包验收 33/33）
