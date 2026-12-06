@@ -43,7 +43,7 @@ getDb();
 const results = [];
 const ok = (name, cond, detail = '') => {
   results.push({ name, ok: !!cond, detail });
-  console.log(`  ${cond ? 'Δ OK' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
+  console.log(`  ${cond ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`);
 };
 
 // 起一个隔离服务（挂载/读都要走真路由）
