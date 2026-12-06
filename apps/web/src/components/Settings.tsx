@@ -3028,6 +3028,24 @@ function CostTab() {
   const [draft, setDraft] = useState({ provider_id: '', model_id: '', price_in: '', price_out: '', price_cached: '', price_cache_write: '' });
 
   /**
+   * ★ v1.6：分档价草稿。`tiersModel` 记「这几档属于哪个 model」——
+   *   用户把模型名删了改填另一个，旧档不能跟着带过去（那会写错模型）。
+   *   保存时只有 `tiersModel === 当前 model_id` 才发 `tiers`；否则不发（= 不动）。
+   */
+  type TierDraft = { min: string; priceIn: string; priceOut: string; priceCached: string; priceCacheWrite: string };
+  const [tiers, setTiers] = useState<TierDraft[]>([]);
+  const [tiersModel, setTiersModel] = useState('');
+
+  const toTierDrafts = (row?: { tiers?: { minTokensIn: number; priceIn: number; priceOut: number | null; priceCached: number | null; priceCacheWrite: number | null }[] }): TierDraft[] =>
+    (row?.tiers ?? []).map((t) => ({
+      min: String(t.minTokensIn),
+      priceIn: String(t.priceIn),
+      priceOut: t.priceOut == null ? '' : String(t.priceOut),
+      priceCached: t.priceCached == null ? '' : String(t.priceCached),
+      priceCacheWrite: t.priceCacheWrite == null ? '' : String(t.priceCacheWrite),
+    }));
+
+  /**
    * ★★ 2026-11-26：**模型名做成下拉**（以前是裸 input，得手打 `gpt-6-luna` 这种串，
    *   打错一个字就静默存了一条永远匹配不上的价目 —— 面板一直提示「未配价」，
    *   但你在价目表里明明看得见它）。
@@ -3090,9 +3108,12 @@ function CostTab() {
       price_cached: row?.priceCached == null ? '' : String(row.priceCached),
       price_cache_write: row?.priceCacheWrite == null ? '' : String(row.priceCacheWrite),
     });
+    // ★ v1.6：档位跟着模型走
+    setTiers(toTierDrafts(row));
+    setTiersModel(modelId);
     setMsg(
       row
-        ? `已载入 ${modelId} 的现价（元/百万 token ${row.priceCurrency === 'USD' ? '· 按美元录入' : ''}），改完点保存`
+        ? `已载入 ${modelId} 的现价（元/百万 token ${row.priceCurrency === 'USD' ? '· 按美元录入' : ''}，${toTierDrafts(row).length} 档），改完点保存`
         : `已填入 ${modelId}（这个模型还没有价目，填数字后保存）`,
     );
   }
@@ -3102,18 +3123,37 @@ function CostTab() {
       setMsg('供应商和模型名必填');
       return;
     }
+    const modelId = draft.model_id.trim();
+    /**
+     * ★ v1.6：档位只在「这几档确实属于这个 model」时才发。
+     *   传数组 = 整组替换；传 `[]` = 清空；**不传 = 不动**。
+     *   这里刻意把「留空的列」写成 null（= 回落基础价），不是 0。
+     */
+    const tierPayload =
+      tiersModel === modelId
+        ? tiers.map((t) => ({
+            minTokensIn: Number(t.min),
+            priceIn: t.priceIn === '' ? NaN : Number(t.priceIn),
+            priceOut: t.priceOut === '' ? null : Number(t.priceOut),
+            priceCached: t.priceCached === '' ? null : Number(t.priceCached),
+            priceCacheWrite: t.priceCacheWrite === '' ? null : Number(t.priceCacheWrite),
+          }))
+        : undefined;
     try {
       await api.setPrice({
         provider_id: draft.provider_id,
-        model_id: draft.model_id.trim(),
+        model_id: modelId,
         price_in: draft.price_in === '' ? null : Number(draft.price_in),
         price_out: draft.price_out === '' ? null : Number(draft.price_out),
         // 留空 = 该模型没有单独的缓存价（按普通输入价算），不是「清空成 0」
         price_cached: draft.price_cached === '' ? null : Number(draft.price_cached),
         price_cache_write: draft.price_cache_write === '' ? null : Number(draft.price_cache_write),
+        ...(tierPayload === undefined ? {} : { tiers: tierPayload }),
       });
-      setMsg(`已保存：${draft.model_id}（之后的新调用才按新价算，历史账本不改）`);
+      setMsg(`已保存：${modelId}（之后的新调用才按新价算，历史账本不改）`);
       setDraft({ ...draft, model_id: '', price_in: '', price_out: '', price_cached: '', price_cache_write: '' });
+      setTiers([]);
+      setTiersModel('');
       load(days);
     } catch (e) {
       setMsg(`保存失败：${(e as Error).message}`);
@@ -3521,6 +3561,61 @@ function CostTab() {
               />
             </label>
           </div>
+          {/* ★ v1.6：分档价（长上下文溢价） */}
+          <div style={{ marginTop: 8 }}>
+            <div className={styles.hint}>
+              分档：输入达到阈值就按这一档的价<b>整单</b>算（不是只算超出部分）。留空的列回落上面的基础价。
+              {tiersModel && tiersModel !== draft.model_id.trim() ? ' · 模型名改过了，这些档属于另一个模型，保存时不会带上' : ''}
+            </div>
+            {tiers.map((t, i) => (
+              <div key={i} className={styles.row2} style={{ gap: 6, marginTop: 4 }}>
+                {(
+                  [
+                    ['输入 ≥', 'min', '32000', 'numeric'],
+                    ['档输入价', 'priceIn', '10', 'decimal'],
+                    ['档输出价', 'priceOut', '留空=基础价', 'decimal'],
+                    ['档缓存价', 'priceCached', '留空=基础价', 'decimal'],
+                    ['档写缓存', 'priceCacheWrite', '留空=基础价', 'decimal'],
+                  ] as const
+                ).map(([label, key, ph, mode]) => (
+                  <label key={key} className={styles.field}>
+                    <span className={styles.label}>{label}</span>
+                    <input
+                      className={styles.input}
+                      value={t[key]}
+                      placeholder={ph}
+                      inputMode={mode}
+                      onChange={(e) => {
+                        const next = [...tiers];
+                        next[i] = { ...t, [key]: e.target.value };
+                        setTiers(next);
+                        setTiersModel(draft.model_id.trim());
+                      }}
+                    />
+                  </label>
+                ))}
+                <button
+                  className={styles.tiny}
+                  title="删掉这一档"
+                  onClick={() => {
+                    setTiers(tiers.filter((_, j) => j !== i));
+                    setTiersModel(draft.model_id.trim());
+                  }}
+                >
+                  删这档
+                </button>
+              </div>
+            ))}
+            <button
+              className={styles.tiny}
+              onClick={() => {
+                setTiers([...tiers, { min: '', priceIn: '', priceOut: '', priceCached: '', priceCacheWrite: '' }]);
+                setTiersModel(draft.model_id.trim());
+              }}
+            >
+              + 加一档
+            </button>
+          </div>
           <div className={styles.row2}>
             <button className={styles.primaryButton} onClick={() => void savePrice()}>
               保存价目
@@ -3549,6 +3644,9 @@ function CostTab() {
                       price_cached: p.priceCached == null ? '' : String(p.priceCached),
                       price_cache_write: p.priceCacheWrite == null ? '' : String(p.priceCacheWrite),
                     });
+                    // ★ v1.6：档位一起载入（改价不必重配档）
+                    setTiers(toTierDrafts(p));
+                    setTiersModel(p.modelId);
                     setMsg(`已载入 ${p.modelId} 的现价，改完点保存`);
                   }}
                 >
@@ -3556,6 +3654,8 @@ function CostTab() {
                   <span>
                     in {p.priceIn ?? '—'} / out {p.priceOut ?? '—'}
                     {p.priceCached != null || p.priceCacheWrite != null ? ` / 缓存 ${p.priceCached ?? '—'}·${p.priceCacheWrite ?? '—'}` : ''} 元/百万
+                    {/* ★ v1.6：有分档就标出来 —— 不然「现价」显示基础价会让人以为一直是这个价 */}
+                    {p.tiers && p.tiers.length > 0 ? <span className={styles.hint}> · {p.tiers.length} 档</span> : null}
                     {p.priceIn == null && p.priceOut == null ? '（未配）' : ''}
                     {/*
                       ★ v0.21.9：只写「按美元录入」说明**这个人民币价当时是怎么来的**。

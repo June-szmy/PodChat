@@ -624,6 +624,8 @@ export const api = {
         priceCacheWrite: number | null;
         /** ★ v0.21.9：录入币种（NULL = 老数据，按元） */
         priceCurrency: string | null;
+        /** ★ v1.6：分档价（空 = 只有一个基础价） */
+        tiers?: { minTokensIn: number; priceIn: number; priceOut: number | null; priceCached: number | null; priceCacheWrite: number | null }[];
       }[];
     }>(`/api/cost?days=${days}`),
   prices: () =>
@@ -656,6 +658,11 @@ export const api = {
     supports_vision?: boolean | null;
     /** ★ v0.21.9：这个单价录入时用的币种（不传 = 不动） */
     price_currency?: string | null;
+    /**
+     * ★ v1.6：分档价。不传 = 不动；`[]` = 清空；数组 = 整组替换。
+     *   值域由服务端校验（重复阈值 / 负价 → 400 TIERS_INVALID）。
+     */
+    tiers?: { minTokensIn: number; priceIn: number; priceOut?: number | null; priceCached?: number | null; priceCacheWrite?: number | null }[];
   }) => req<{ ok: boolean }>('/api/prices', { method: 'PUT', body: JSON.stringify(body) }),
   deletePrice: (providerId: string, modelId: string) =>
     req<{ ok: boolean }>(`/api/prices/${providerId}/${encodeURIComponent(modelId)}`, { method: 'DELETE' }),

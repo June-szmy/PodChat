@@ -132,7 +132,7 @@ async function chatCount() {
 
 try {
   const ready = await startServer();
-  ok('服务起来（schema 12）', ready?.schema?.version === 12, String(ready?.schema?.version));
+  ok('服务起来（schema 13）', ready?.schema?.version === 13, String(ready?.schema?.version));
 
   // ---------------------------------------------------------------- ① 两道开关
   console.log('\n--- ① 总开关 / 结构口开关（A1 / A2）---');

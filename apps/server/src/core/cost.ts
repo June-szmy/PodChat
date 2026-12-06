@@ -110,6 +110,8 @@ export interface PriceRow {
    *   ★ 它只解释「这个人民币单价当时是怎么来的」，不是「可以按当前汇率重算一遍」。
    */
   price_currency?: string | null;
+  /** ★ v1.6：分档价（按输入长度整单换档）。空数组 = 只有一个基础价 */
+  tiers?: PriceTier[];
 }
 
 export interface LedgerEntry {
@@ -155,7 +157,132 @@ export interface LedgerEntry {
 // ---------------------------------------------------------------- 价目表（models 表）
 
 /**
+ * 分档价（v1.6）：输入 tokens 达到 `minTokensIn`（含）时，整单改按这一档的价算。
+ *
+ * ★ 档内某列为 `null` → 回落 `models` 表那一列（不假装免费）。
+ * ★ 没有档 = 只有一个基础价，行为与 v1.5.1 完全一致。
+ */
+export interface PriceTier {
+  minTokensIn: number;
+  priceIn: number;
+  priceOut: number | null;
+  priceCached: number | null;
+  priceCacheWrite: number | null;
+}
+
+export interface PriceTierInput {
+  minTokensIn: number;
+  priceIn: number;
+  priceOut?: number | null;
+  priceCached?: number | null;
+  priceCacheWrite?: number | null;
+}
+
+export interface TierValidationError {
+  index: number;
+  field: 'minTokensIn' | 'priceIn' | 'priceOut' | 'priceCached' | 'priceCacheWrite';
+  message: string;
+}
+
+/**
+ * 分档值域校验（v1.6）。返回空数组 = 可以落库。
+ *
+ * 规则（PLAN 批次 B §B4）：
+ *   · `minTokensIn` 必须是正整数（0 档等于基础价，该放 models 里）；同一模型内不重复
+ *   · `priceIn` 必填、`>= 0`（**0 是合法的免费档**，不能拦）
+ *   · 其余三列给了就 `>= 0`
+ *   · **不做「只能越贵」的单调性拦截**：公式只看阈值不看价，任意方向都能算；
+ *     挡了会拦掉批量折扣这类真实配置。UI 只提示。
+ */
+export function validateTiers(tiers: PriceTierInput[]): TierValidationError[] {
+  const errs: TierValidationError[] = [];
+  const seen = new Set<number>();
+  tiers.forEach((t, index) => {
+    const min = Number(t.minTokensIn);
+    if (!Number.isInteger(min) || min <= 0) {
+      errs.push({ index, field: 'minTokensIn', message: '必须是正整数（0 档请直接写基础价）' });
+    } else if (seen.has(min)) {
+      errs.push({ index, field: 'minTokensIn', message: `档位 ${min} 重复` });
+    } else {
+      seen.add(min);
+    }
+    const pin = Number(t.priceIn);
+    if (!Number.isFinite(pin) || pin < 0) errs.push({ index, field: 'priceIn', message: '必填且不能是负数' });
+    const check = (v: number | null | undefined, field: 'priceOut' | 'priceCached' | 'priceCacheWrite') => {
+      if (v === undefined || v === null) return;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0) errs.push({ index, field, message: '不能是负数' });
+    };
+    check(t.priceOut, 'priceOut');
+    check(t.priceCached, 'priceCached');
+    check(t.priceCacheWrite, 'priceCacheWrite');
+  });
+  return errs;
+}
+
+/** 某模型（按 `models.id`）的全部档，按阈值升序。 */
+export function listTiers(modelPk: string): PriceTier[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT min_tokens_in, price_in, price_out, price_cached, price_cache_write
+       FROM model_price_tiers WHERE model_pk = ? ORDER BY min_tokens_in ASC`,
+    )
+    .all(modelPk) as unknown as {
+    min_tokens_in: number;
+    price_in: number;
+    price_out: number | null;
+    price_cached: number | null;
+    price_cache_write: number | null;
+  }[];
+  return rows.map((r) => ({
+    minTokensIn: r.min_tokens_in,
+    priceIn: r.price_in,
+    priceOut: r.price_out,
+    priceCached: r.price_cached,
+    priceCacheWrite: r.price_cache_write,
+  }));
+}
+
+/**
+ * 整组替换某模型的分档（v1.6）。
+ *
+ * ★ 语义与 `PUT /api/prices` 的 `tiers` 一致：调用方传数组 = 整组替换；传 `[]` = 清空。
+ * ★ 一个事务里先删后插：中途失败不会留下半套档位。
+ * ★ 校验在 `validateTiers()`，这里只做落库（调用方负责先校验）。
+ */
+export function replaceTiers(modelPk: string, tiers: PriceTierInput[]): void {
+  const db = getDb();
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM model_price_tiers WHERE model_pk = ?').run(modelPk);
+    const ins = db.prepare(
+      'INSERT INTO model_price_tiers (id, model_pk, min_tokens_in, price_in, price_out, price_cached, price_cache_write) VALUES (?,?,?,?,?,?,?)',
+    );
+    for (const t of tiers) {
+      ins.run(
+        `tier_${Math.random().toString(36).slice(2, 10)}`,
+        modelPk,
+        Math.trunc(Number(t.minTokensIn)),
+        Number(t.priceIn),
+        t.priceOut === undefined ? null : t.priceOut,
+        t.priceCached === undefined ? null : t.priceCached,
+        t.priceCacheWrite === undefined ? null : t.priceCacheWrite,
+      );
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+/**
  * 取某个 provider 下某个 model 的价目（元/百万 token）。
+ *
+ * ★ v1.6：多了 `tokensIn`（必传 `number | null`）。
+ *   · 给了数且这模型有分档 → 取 `min_tokens_in <= tokensIn` 里**最大**的一档（含等号）；
+ *   · `null` = 显式按基础价（「现价」展示、设置页回显都是这个用法）。
+ *   ★ 参数做成必传而不是可选：可选参数漏传不会报错，账会静默按便宜档记 —— 宁可编译期就红。
  *
  * ★ 缓存价（v0.6.1）：`price_cached` 和 `price_cache_write` 可以为 NULL——
  *   NULL 的含义是「这个模型没有单独的缓存价」，此时缓存 token 按 `price_in` 算
@@ -164,27 +291,77 @@ export interface LedgerEntry {
 export function priceOf(
   providerId: string | null | undefined,
   modelId: string | null | undefined,
-): { in: number; out: number; cached: number | null; cacheWrite: number | null } | null {
+  tokensIn: number | null,
+): { in: number; out: number; cached: number | null; cacheWrite: number | null; tierMinTokens: number | null } | null {
   if (!modelId) return null;
   const db = getDb();
   const row = (
     providerId
-      ? db.prepare('SELECT price_in, price_out, price_cached, price_cache_write FROM models WHERE provider_id = ? AND model_id = ?').get(providerId, modelId)
-      : db
-          .prepare('SELECT price_in, price_out, price_cached, price_cache_write FROM models WHERE model_id = ? ORDER BY (price_in IS NULL) LIMIT 1')
-          .get(modelId)
-  ) as { price_in: number | null; price_out: number | null; price_cached?: number | null; price_cache_write?: number | null } | undefined;
+      ? db
+          .prepare('SELECT id, price_in, price_out, price_cached, price_cache_write FROM models WHERE provider_id = ? AND model_id = ?')
+          .get(providerId, modelId)
+      : db.prepare('SELECT id, price_in, price_out, price_cached, price_cache_write FROM models WHERE model_id = ? ORDER BY (price_in IS NULL) LIMIT 1').get(modelId)
+  ) as
+    | { id: string; price_in: number | null; price_out: number | null; price_cached?: number | null; price_cache_write?: number | null }
+    | undefined;
   if (!row) return null;
   if (row.price_in == null && row.price_out == null) return null;
-  return { in: row.price_in ?? 0, out: row.price_out ?? 0, cached: row.price_cached ?? null, cacheWrite: row.price_cache_write ?? null };
+
+  const base = {
+    in: row.price_in ?? 0,
+    out: row.price_out ?? 0,
+    cached: row.price_cached ?? null,
+    cacheWrite: row.price_cache_write ?? null,
+  };
+  if (tokensIn == null) return { ...base, tierMinTokens: null };
+
+  const tier = db
+    .prepare(
+      `SELECT min_tokens_in, price_in, price_out, price_cached, price_cache_write
+       FROM model_price_tiers WHERE model_pk = ? AND min_tokens_in <= ?
+       ORDER BY min_tokens_in DESC LIMIT 1`,
+    )
+    .get(row.id, Math.trunc(tokensIn)) as
+    | { min_tokens_in: number; price_in: number; price_out: number | null; price_cached: number | null; price_cache_write: number | null }
+    | undefined;
+  if (!tier) return { ...base, tierMinTokens: null };
+
+  // 档内某列为 NULL → 回落 models 那一列（不假装免费）
+  return {
+    in: tier.price_in,
+    out: tier.price_out ?? base.out,
+    cached: tier.price_cached ?? base.cached,
+    cacheWrite: tier.price_cache_write ?? base.cacheWrite,
+    tierMinTokens: tier.min_tokens_in,
+  };
+}
+
+/**
+ * 按「已取到的价目」算钱（元）。拆出来是为了让 `costOf` 与 `recordCost` **只查一次价**：
+ * 后者以前先 `priceOf` 取快照、再 `costOf` 内部又查一次，两次之间改了价目就会漂。
+ */
+export function costFromPrice(
+  p: { in: number; out: number; cached: number | null; cacheWrite: number | null },
+  tokensIn: number,
+  tokensOut: number,
+  cache?: { cached?: number; cacheWrite?: number },
+): number {
+  const cached = Math.max(0, cache?.cached ?? 0);
+  const cacheWrite = Math.max(0, cache?.cacheWrite ?? 0);
+  const cachedPrice = p.cached ?? p.in; // 没配缓存价就按普通价，不假装便宜
+  const cacheWritePrice = p.cacheWrite ?? p.in;
+  // 全价部分 = 总输入 - 缓存命中（缓存写通常**不计入** prompt_tokens 之外，按 Anthropic 口径单算）
+  const fullPriceIn = Math.max(0, tokensIn - cached);
+  return (fullPriceIn * p.in + cached * cachedPrice + cacheWrite * cacheWritePrice + tokensOut * p.out) / 1_000_000;
 }
 
 /**
  * 按价目表算钱（元）。没配价返回 null —— 调用方要能区分「0 元」和「不知道」。
  *
  * ★ 缓存口径（v0.6.1）：provider 报的 `tokens_in` 通常**已经包含**缓存命中的部分
- *   （OpenAI 的 `prompt_tokens` 就包含 `cached_tokens`），所以这里把缓存那部分
+ *   （OpenAI 的 `prompt_tokens` 就包含 `cached_tokens`），所以这里把缓存的那部分
  *   从全价里**减掉**、再加回缓存价。不减的话就对缓存那部分收了两遍钱。
+ * ★ v1.6：分档命中用同一个 `tokensIn`（**含缓存的总输入**，与各家的门槛口径一致）。
  */
 export function costOf(
   providerId: string | null | undefined,
@@ -193,15 +370,9 @@ export function costOf(
   tokensOut: number,
   cache?: { cached?: number; cacheWrite?: number },
 ): number | null {
-  const p = priceOf(providerId, modelId);
+  const p = priceOf(providerId, modelId, tokensIn);
   if (!p) return null;
-  const cached = Math.max(0, cache?.cached ?? 0);
-  const cacheWrite = Math.max(0, cache?.cacheWrite ?? 0);
-  const cachedPrice = p.cached ?? p.in; // 没配缓存价就按普通价，不假装便宜
-  const cacheWritePrice = p.cacheWrite ?? p.in;
-  // 全价部分 = 总输入 - 缓存命中（缓存写通常**不计入** prompt_tokens 之外，按 Anthropic 口径单算）
-  const fullPriceIn = Math.max(0, tokensIn - cached);
-  return (fullPriceIn * p.in + cached * cachedPrice + cacheWrite * cacheWritePrice + tokensOut * p.out) / 1_000_000;
+  return costFromPrice(p, tokensIn, tokensOut, cache);
 }
 
 /** 给 agent 算一次调用的钱（agent 自带 provider_id/model_id） */
@@ -240,10 +411,12 @@ export function listPrices(filter: { providerId?: string; modelId?: string } = {
     where.push('model_id = ?');
     args.push(filter.modelId);
   }
-  const sql = `SELECT provider_id, model_id, display_name, context_window, max_output, supports_tools, supports_vision,
+  const sql = `SELECT id, provider_id, model_id, display_name, context_window, max_output, supports_tools, supports_vision,
                       price_in, price_out, price_cached, price_cache_write, price_currency
                FROM models ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY provider_id, model_id`;
-  return getDb().prepare(sql).all(...(args as never[])) as unknown as PriceRow[];
+  const rows = getDb().prepare(sql).all(...(args as never[])) as unknown as (PriceRow & { id: string })[];
+  // ★ v1.6：把分档一起带出去（设置页的折叠区要显示它们；没档就是空数组）
+  return rows.map((r) => ({ ...r, tiers: listTiers(r.id) }));
 }
 
 /**
@@ -269,6 +442,11 @@ export function upsertPrice(input: {
   price_cache_write?: number | null;
   /** ★ v0.21.9：这个单价录入时用的币种；undefined = 不动，null = 显式清 */
   price_currency?: string | null;
+  /**
+   * ★ v1.6：分档价。语义与 `PUT /api/prices` 的 `tiers` 一致：
+   *   `undefined` = **不动**（老前端只改基础价时不能把档清掉）；`[]` = 清空；数组 = 整组替换。
+   */
+  tiers?: PriceTierInput[];
 }): PriceRow {
   const db = getDb();
   const existing = db.prepare('SELECT id FROM models WHERE provider_id = ? AND model_id = ?').get(input.provider_id, input.model_id) as
@@ -331,6 +509,8 @@ export function upsertPrice(input: {
       input.price_currency ?? null,
     );
   }
+  // ★ v1.6：分档与基础价在同一个调用里落（undefined = 不动；[] = 清空）
+  if (input.tiers !== undefined) replaceTiers(id, input.tiers);
   return listPrices({ providerId: input.provider_id, modelId: input.model_id })[0]!;
 }
 
@@ -359,23 +539,29 @@ export function recordCost(e: LedgerEntry): { cost: number; priced: boolean } {
   let cost: number;
   let priced: boolean;
   // ★ 单价快照：只在「按价目算」的那条路上有；调用方直接给 cost 的（识图/搜索这种按次计费的）没有单价
-  let snap: { in: number; out: number; cached: number | null; cacheWrite: number | null } | null = null;
+  let snap: { in: number; out: number; cached: number | null; cacheWrite: number | null; tierMinTokens: number | null } | null = null;
   if (typeof e.cost === 'number') {
     cost = e.cost;
     priced = true;
   } else {
-    snap = priceOf(e.providerId, e.modelId);
-    const c = costOf(e.providerId, e.modelId, tin, tout, { cached, cacheWrite });
-    cost = c ?? 0;
-    priced = c !== null;
+    /**
+     * ★ v1.6：**只查一次价**。
+     *   以前这里是 `snap = priceOf(...)` 然后 `costOf(...)` 内部又查一次 —— 两次之间改了价目，
+     *   快照和金额就对不上（评审点名）。现在取出价目后直接用 `costFromPrice()` 算。
+     * ★ `tokensIn` 传的是**含缓存的总输入**，与分档门槛的口径一致。
+     */
+    snap = priceOf(e.providerId, e.modelId, tin);
+    cost = snap ? costFromPrice(snap, tin, tout, { cached, cacheWrite }) : 0;
+    priced = snap !== null;
   }
   if (tin === 0 && tout === 0 && cost === 0) return { cost: 0, priced }; // 空记账不写噪音
   const detail = priced ? (e.detail ?? null) : [e.detail, 'unpriced'].filter(Boolean).join(' ');
   getDb()
     .prepare(
       `INSERT INTO cost_ledger (at,kind,chat_id,session_id,provider_id,model_id,tokens_in,tokens_out,cost,detail,tokens_cached,tokens_cache_write,
-        price_in_snapshot,price_out_snapshot,price_cached_snapshot,price_cache_write_snapshot,price_stamped,entry_amount,entry_currency,trigger_source)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        price_in_snapshot,price_out_snapshot,price_cached_snapshot,price_cache_write_snapshot,price_stamped,entry_amount,entry_currency,trigger_source,
+        tier_min_tokens)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       Date.now(),
@@ -398,6 +584,7 @@ export function recordCost(e: LedgerEntry): { cost: number; priced: boolean } {
       e.entryAmount ?? null,
       e.entryCurrency ?? null,
       e.triggerSource ?? null,
+      snap ? snap.tierMinTokens : null,
     );
   return { cost, priced };
 }
@@ -715,7 +902,21 @@ export function costSummary(opts: { days?: number; chatId?: string } = {}): Cost
       priced: v.unpriced === 0,
       unpricedCalls: v.unpriced,
       stampedCalls: v.stamped,
-      currentPrice: priceOf(v.providerId, v.modelId),
+      /**
+       * ★ v1.6：这里是「现价」展示，**不对应某一次调用**，所以 `tokensIn` 传 `null`
+       *   （按基础价显示）。有分档的模型由 `hasTiers` 标出来，面板写「基础价 · 有 N 档」。
+       *   拿档价当「现价」会让人以为所有调用都是那个价。
+       */
+      currentPrice: priceOf(v.providerId, v.modelId, null),
+      hasTiers: (() => {
+        const row = getDb()
+          .prepare(
+            `SELECT 1 FROM model_price_tiers t JOIN models m ON m.id = t.model_pk
+             WHERE m.provider_id = ? AND m.model_id = ? LIMIT 1`,
+          )
+          .get(v.providerId, v.modelId) as unknown;
+        return !!row;
+      })(),
     }))
     .sort((a, b) => b.cost - a.cost);
   out.byChat = [...chatMap.entries()].map(([chatId, v]) => ({ chatId: chatId || null, ...v })).sort((a, b) => b.cost - a.cost);

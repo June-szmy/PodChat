@@ -90,7 +90,7 @@ const listKeys = async () => (await api('/api/external/keys')).body.keys;
 let ready = null;
 try {
   ready = await startServer();
-  ok('服务起来（schema 12）', ready?.schema?.version === 12, JSON.stringify(ready?.schema?.version));
+  ok('服务起来（schema 13）', ready?.schema?.version === 13, JSON.stringify(ready?.schema?.version));
 
   // ---------------------------------------------------------------- ① 409 闸门
   console.log('\n--- ① 409 闸门 ---');

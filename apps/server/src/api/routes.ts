@@ -2021,6 +2021,11 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       max_output?: number | null;
       /** ★ v0.21.9：这个单价录入时用的币种（`CNY`/`USD`）；不传 = 不改 */
       price_currency?: string | null;
+      /**
+       * ★ v1.6：分档价。`undefined` = 不动（老客户端只改基础价时不能把档清掉）；
+       *   `[]` = 清空；数组 = 整组替换。值域校验见 `validateTiers()`，不合法整单 400。
+       */
+      tiers?: { minTokensIn: number; priceIn: number; priceOut?: number | null; priceCached?: number | null; priceCacheWrite?: number | null }[];
     };
   }>('/api/prices', async (req, reply) => {
     const b = req.body ?? {};
@@ -2028,7 +2033,22 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       reply.code(400);
       return { error: 'provider_id 与 model_id 必填' };
     }
-    const { upsertPrice } = await import('../core/cost.js');
+    const { upsertPrice, validateTiers } = await import('../core/cost.js');
+    /**
+     * ★ v1.6：先校验后写。不合法就整单 400 并指出第几档哪个字段 ——
+     *   不静默纠正：把「3.0 填成 0.3」悄悄改回去，用户永远不知道自己配错了。
+     */
+    if (b.tiers !== undefined) {
+      if (!Array.isArray(b.tiers)) {
+        reply.code(400);
+        return { error: 'tiers 必须是数组（[] = 清空）' };
+      }
+      const errs = validateTiers(b.tiers);
+      if (errs.length > 0) {
+        reply.code(400);
+        return { error: 'TIERS_INVALID', message: '分档配置不合法', details: errs };
+      }
+    }
     // ★ 缓存价用 undefined 区分「没传」和「显式清空」：
     //   老前端只传 price_in/price_out 时，不能把已填的缓存价悄悄清掉
     const num = (v: number | null | undefined): number | null | undefined => (v === undefined ? undefined : v === null ? null : Number(v));
@@ -2052,6 +2072,8 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
        *   ★ 用 undefined 区分「没传」和「显式清空」——只改价的调用不能把来源抹掉。
        */
       ...(b.price_currency === undefined ? {} : { price_currency: b.price_currency === null ? null : String(b.price_currency).toUpperCase() }),
+      // ★ v1.6：undefined = 不动；[] = 清空；数组 = 整组替换（校验已在上方做过）
+      ...(b.tiers === undefined ? {} : { tiers: b.tiers }),
     });
     return { ok: true, price: row };
   });

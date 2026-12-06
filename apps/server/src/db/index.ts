@@ -14,7 +14,7 @@ export type DB = DatabaseSync;
 let db: DB | null = null;
 
 /** 本程序认识的 schema 版本。`meta.ts` 要靠它判「库比程序新」，所以导出。 */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /**
  * 设计版本（跟 DESIGN.md 的标题对齐）。
@@ -141,6 +141,19 @@ function schemaV12Sql(): string {
   }
 }
 
+/**
+ * v13（v1.6.0）：分档计价 —— 只加一张 `model_price_tiers` 表。
+ * ★ `cost_ledger.tier_min_tokens` 走下面的 ensureColumn，不写在 SQL 里。
+ */
+function schemaV13Sql(): string {
+  try {
+    return readSql('schema_v13.sql');
+  } catch (e) {
+    console.warn(`[db] schema_v13.sql 没找到（分档计价表建不出来，长上下文仍按基础价记）：${(e as Error).message}`);
+    return '';
+  }
+}
+
 function schemaV8Sql(): string {
   try {
     return readSql('schema_v8.sql');
@@ -222,6 +235,13 @@ export function migrate(instance: DB = getDb()): void {
    */
   const v12 = schemaV12Sql();
   if (v12) instance.exec(v12);
+  /**
+   * ★ v13（v1.6.0）：分档计价。一张新表（`model_price_tiers`），IF NOT EXISTS，老库直接补。
+   *   `cost_ledger.tier_min_tokens` 在下面 ensureColumn。
+   *   ★ 没有档行 = 完全按 models 的价，存量行为不变。
+   */
+  const v13 = schemaV13Sql();
+  if (v13) instance.exec(v13);
   /**
    * v4 的加列（幂等）。
    *
@@ -402,6 +422,12 @@ export function migrate(instance: DB = getDb()): void {
    */
   ensureColumn(instance, 'chat_members', 'joined_seq', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(instance, 'cost_ledger', 'trigger_source', 'TEXT');
+  /**
+   * ★ v13（v1.6）：这一笔命中的是哪一档（`min_tokens_in` 阈值）。NULL 有两种含义，
+   *   靠 `price_stamped` 分开：`price_stamped=1` 且 NULL = 命中基础价；`price_stamped=0` = 升级前的早期账。
+   *   ★ 不记档位 id：整组替换会重生成 id，记了必悬空。
+   */
+  ensureColumn(instance, 'cost_ledger', 'tier_min_tokens', 'INTEGER');
 
   ensureColumn(instance, 'models', 'price_currency', 'TEXT');
   ensureColumn(instance, 'cost_ledger', 'entry_amount', 'REAL');

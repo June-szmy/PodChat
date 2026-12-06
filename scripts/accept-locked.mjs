@@ -92,7 +92,7 @@ try {
     await sleep(200);
   }
   if (!ready) throw new Error('server 没起来：' + boot.slice(-300));
-  ok('服务起来', ready?.schema?.version === 12, String(ready?.schema?.version));
+  ok('服务起来', ready?.schema?.version === 13, String(ready?.schema?.version));
 
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
   // 假 provider（不联网也能过 providerConfig；锁着时连 key 都解不开，压根走不到请求）
