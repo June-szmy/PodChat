@@ -396,6 +396,11 @@ async function main() {
   );
   const groupStatic = String(views[0]?.find((m) => m.role === 'system')?.content ?? '');
   ok('★★ 静态段里有一句解释：`【某人】` 是另一个 agent 的说法，不是事实', groupStatic.includes('另一个 agent') && groupStatic.includes('不是事实'), '');
+  ok(
+    '★★ 静态段带会话标题（agent 知道自己在哪个群 —— 12-07 小嘎实测「看不到会话标题」）',
+    groupStatic.includes('这是群聊「provenance」'),
+    groupStatic.match(/这是群聊[^\n]*/)?.[0]?.slice(0, 40) ?? '（没找到群聊那行）',
+  );
   ok('（对照）私聊的静态段不塞这句（少花不必要的字）', !String((p3.messages ?? []).find((m) => m.role === 'system')?.content ?? '').includes('另一个 agent'), '');
 
   // ================================================================ ⑥ 外部 agent 的话（v1.7.2）

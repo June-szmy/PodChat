@@ -155,6 +155,27 @@ console.log('--- ① 静态段必须教「怎么用记忆」（以前只有文�
   if (headAt >= 0) {
     const section = staticText.slice(headAt, rulesAt > headAt ? rulesAt : headAt + 600);
     ok('三条规矩都在这一段里', /memory_insert/.test(section) && /memory_rethink/.test(section) && /流水账/.test(section), '');
+    /**
+     * ★★ 2026-12-07（吐槽区 4 人一致）：原来那句「只记以后还用得上的判断」把闲聊和梗全误伤了，
+     *   而 `memory_insert` 的工具说明又写「闲聊、梗都可以记」—— 两边打架，模型只会缩爪子。
+     *   改成白名单 + 黑名单：只拦干活流水账，不拦活人日常；梗要带主语（不然三个月后检索出来等于没记）。
+     */
+    ok(
+      '★★ 记忆规矩是「该记 / 别记」两张清单（不再靠自我审查）',
+      /该记/.test(section) && /别记/.test(section),
+      section.slice(0, 60),
+    );
+    ok('★★ 梗要求带主语（「谁 + 什么事」）', /谁 \+ 什么事/.test(section), '');
+    /**
+     * ★★ 2026-12-07（六月）：这份提示词是**要发给别人用的**，里面不能出现项目作者的主子/昵称。
+     *   第一版把「六月信奉关我屁事哲学」当例子写了进去，被当场拦下。
+     */
+    ok(
+      '★★ 系统提示里没有「六月 / 老大 / 大肥鱼」这类私有称呼',
+      !/六月|老大|大肥鱼/.test(staticText),
+      staticText.match(/六月|老大|大肥鱼/)?.[0] ?? '',
+    );
+    ok('（阴性）旧口径「只记以后还用得上的判断」已经删掉', !/只记以后还用得上/.test(section), '');
     ok('（阴性）这一段里没有混进文件规矩', !/自.己的工作区|write_file/.test(section), section.slice(0, 40));
   }
 }

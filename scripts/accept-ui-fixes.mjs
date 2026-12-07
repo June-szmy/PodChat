@@ -148,6 +148,25 @@ const appSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/App.tsx'), 'utf8');
 ok('★★ App 里不再有「error && <div>」那种永远挂着的写法', !/\{error && <div/.test(appSrc) && !/styles\.errorBar/.test(appSrc), '');
 ok('★ App 挂的是 <ErrorBar />', /<ErrorBar \/>/.test(appSrc), '');
 
+/**
+ * ★★ v1.7.3（六月 2026-12-07）：外部 agent 的档案卡与记忆抽屉都要说明「人设/记忆在外面管」。
+ *   以前档案卡只显示「人设（空）」、抽屉打开一片空白，用户会以为记忆坏了。
+ */
+{
+  const rightSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/RightPanel.tsx'), 'utf8');
+  const memSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/MemoryBody.tsx'), 'utf8');
+  ok(
+    '★★ 外部 agent 的档案卡不再显示空的「人设」，改成说明（人设/记忆/模型在外部管）',
+    /agent\.kind === 'external' \?/.test(rightSrc) && /人设、长期记忆、模型都由外部程序管理/.test(rightSrc),
+    '',
+  );
+  ok(
+    '★★ 记忆抽屉对外部 agent 有横幅说明（空白是正常的，不是丢了）',
+    /isExternal &&/.test(memSrc) && /由外部程序自己管/.test(memSrc) && /不是记忆丢了/.test(memSrc),
+    '',
+  );
+}
+
 // ================================================================ ③ 草稿
 console.log('\n--- ③ 草稿：切会话不丢、发送成功才清 ---');
 
