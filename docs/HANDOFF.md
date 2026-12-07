@@ -42,6 +42,7 @@
   12-07 猫猫就是把知理发的「67」当成六月）。**不动 `members`**（它决定发言池与 @ 匹配），
   只给原文窗加 `lookupSender()` 回查。顺手：`localIPv4()` 过滤掉 198.18/15 与 169.254/16，
   设置页不再把连不通的代理地址发给手机。**schema 不变**。
+  配套插件 `dsh-podchat-ext` 1.1.2（认 `EXT_RULES_INHERITED`）**已于 12-07 16:10 重启 DSH 后生效并实测**。
   **细节 → [`handoff/HANDOFF-20261207-v1.7.2.md`](handoff/HANDOFF-20261207-v1.7.2.md)；CHANGELOG → `changelogs/CHANGELOG-v1.7.2.md`**。
 - 〔v1.7.1〕外部改规则不再「假装成功」：`inherit` 群上 `PUT /rules` → 400 `EXT_RULES_INHERITED`，
   `GET /api/ext/chats` 透出 `rulesMode`；闸放在值域校验之后；`rules_mode` 不进白名单。
