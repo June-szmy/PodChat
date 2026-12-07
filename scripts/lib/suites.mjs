@@ -134,6 +134,8 @@ export const SUITES = [
   { name: 'v1.2 表情清单可见性（删 LIST_LIMIT 闸 / list_stickers 查全集 / query 过滤 / 提示数字运行时算）', file: 'scripts/accept-stickers-visible.mjs', tsx: true },
   { name: 'v1.2 memory_grep（字面不融合 / 按 owner 隔离双向对照 / % 与 _ 转义 / memory_search 不变）', file: 'scripts/accept-memory-grep.mjs', tsx: true },
   { name: 'v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写）', file: 'scripts/accept-memory-rules.mjs', tsx: true },
+  { name: 'v1.7.4 工具调用残渣（纯函数 15 / 前缀与句末标点 / 围栏豁免 / 不重试 / 空正文三态 / 记账照记）', file: 'scripts/accept-tool-residue.mjs', tsx: true },
+  { name: 'v1.7.4 门控说话人（用户名字 / 别人的话 / 自己标我 / 外部带·外部 / 无 ULID / local 不调模型）', file: 'scripts/accept-gate-speaker.mjs', tsx: true },
   { name: 'v0.17.0 文件编辑（stat / append_file / if_match / **并发只有一个成功** / 审计留痕）', file: 'scripts/accept-file-edit.mjs', tsx: true },
   { name: 'v0.17.0 文件审计（尾部窗口 / since 越窗必须说不全 / 坏行跳过 / 界面接线）', file: 'scripts/accept-audit.mjs', tsx: true },
   { name: 'v0.17.1 grep_file（行号 / glob 两义 / 500 截断 / 噪声跳过 / ReDoS 三层 / 卡住时服务仍活）', file: 'scripts/accept-grep.mjs', tsx: true },

@@ -149,8 +149,8 @@ console.log('\n=== ② 思考保留（静态断言源码规则）===');
   ok('超长截断有尾注（让人知道不完整）', turn.includes('思考过长，已截断'));
 
   ok(
-    '★ spoken_breaks 只在多段时写（单段是噪音）',
-    /spoken_breaks: spokenBreaks\.length >= 2 \? spokenBreaks : undefined/.test(turn),
+    '★ spoken_breaks 只在多段时写（单段是噪音；v1.7.4 起还要求没命中残渣）',
+    /spoken_breaks: !residue\.cut && spokenBreaks\.length >= 2 \? spokenBreaks : undefined/.test(turn),
   );
 
   const openai = fs.readFileSync('apps/server/src/providers/openai.ts', 'utf8');

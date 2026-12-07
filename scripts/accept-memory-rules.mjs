@@ -128,9 +128,9 @@ console.log('--- ① 静态段必须教「怎么用记忆」（以前只有文�
    */
   const skel = dbg.body?.lastContext?.skeletonChars;
   ok(
-    '★★ 骨架段（memory + rules）没超顶（< 900 字）',
-    typeof skel === 'number' && skel < 900 && skel > 0,
-    `骨架段 ${skel} 字 / 硬顶 900 / 整段 staticText ${staticText.length} 字`,
+    '★★ 骨架段（memory + rules）没超顶（< 1280 字）',
+    typeof skel === 'number' && skel < 1280 && skel > 0,
+    `骨架段 ${skel} 字 / 硬顶 1280 / 整段 staticText ${staticText.length} 字`,
   );
   ok(
     '★ 而且没被截断（skeletonDropped = 0）',
@@ -306,6 +306,54 @@ console.log('\n--- ⑥ agent_can_pass=false：模型硬回 [pass] 的处理 ---'
   db.close();
   ok('硬回 [pass] 仍按 pass 折叠（字面量不露给用户）', passBody?.turn_outcome === 'pass', JSON.stringify(passBody ?? {}).slice(0, 140));
   ok('★ 而且留了 pass_forced 痕（能解释为什么还是没说话）', passBody?.pass_forced === true, String(passBody?.pass_forced));
+}
+
+// ================================================================ ⑦ 群聊机制两句（v1.7.4）
+console.log('\n--- ⑦ 群聊机制两句：只进群聊、而且没顶穿 ---');
+{
+  /**
+   * ★★ v1.7.4：猫猫 / 小嘎在「吐槽区」各提 3 条，合并成两句塞进 `## 说话约束` ——
+   *   治的是「按机制误推断别人」（没抽中当掉线 / 按到达顺序猜谁装死 / 把话拆到下一轮）。
+   *   两句合计 98 字 + 2 个换行；硬顶从 900 抬到 1280（实测 1024 会当场截掉这两句）。
+   *   ★ 只在群聊出现：私聊没有抽签、没有续轮，这两句在私聊里是噪音。
+   */
+  const dmDbg = await api(`/api/chats/${chatId}/debug`);
+  const dmText = String(dmDbg.body?.lastContext?.staticText ?? '');
+  ok('★ 私聊里不出现这两句（阴性）', !dmText.includes('别人没出声') && !dmText.includes('聊完收口'), '');
+
+  const gchat = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'group',
+      title: '记忆规矩群聊探针',
+      members: [agentId],
+      rules: { gate_mode: 'off', agent_can_pass: false, auto_continue: false, cooldown_seconds: 0 },
+    }),
+  });
+  const gid = gchat.body.id;
+  await enqueue([{ text: '收到。' }]);
+  await api(`/api/chats/${gid}/messages`, { method: 'POST', body: JSON.stringify({ text: '你好' }) });
+  const gt0 = Date.now();
+  while (Date.now() - gt0 < 15000) {
+    const list = await msgs(gid);
+    if (!list.some((m) => m.status === 'queued' || m.status === 'streaming')) break;
+    await sleep(150);
+  }
+  const gdbg = await api(`/api/chats/${gid}/debug`);
+  const gText = String(gdbg.body?.lastContext?.staticText ?? '');
+  const gSkel = gdbg.body?.lastContext?.skeletonChars;
+  ok(
+    '★★ 群聊里两句都在（掉线 / 收口）',
+    gText.includes('别人没出声不代表掉线') && gText.includes('一轮把话说完'),
+    `len=${gText.length}`,
+  );
+  ok(
+    '★★ 群聊骨架段落在 900~1280 之间（真加了、没顶穿）',
+    typeof gSkel === 'number' && gSkel > 900 && gSkel < 1280,
+    `群聊骨架段 ${gSkel} 字 / 硬顶 1280`,
+  );
+  ok('★ 群聊骨架段没被截断（skeletonDropped = 0）', gdbg.body?.lastContext?.skeletonDropped === 0, String(gdbg.body?.lastContext?.skeletonDropped));
+  await api(`/api/chats/${gid}`, { method: 'DELETE' });
 }
 
 // ================================================================ 收尾

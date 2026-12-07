@@ -1,6 +1,6 @@
 // v1.5 外部 agent 自助建群（DESIGN-20261206 v2.1 · A1~A14）
 //
-// 覆盖：结构口开关 / 建群 / 成员与规则校验 / 幂等（含重启后）/ 配额（含只计成功、0=禁建）/
+// 覆盖：结构口开关 / 建群 / 成员与规则校验 / 幂等（含重启后）/ 配额（含只计成功、0=不限）/
 //       审计指纹可复算 / 读窗口可配 / 身份不借号 / 未开的口确实 404 / 并发（同 id 与配额边界）。
 //
 // 变异自查（去掉对应实现必须红，已手验）：
@@ -318,11 +318,30 @@ try {
     const sixth = await ext(key2, '/api/ext/chats', 'POST', { kind: 'group', members: [hostedIds[0]] });
     ok('第 6 个 → 429 EXT_CHAT_QUOTA', sixth.status === 429 && sixth.body?.error === 'EXT_CHAT_QUOTA', JSON.stringify(sixth.body));
 
+    /**
+     * ★★ v1.7.4（六月 12-08 定）：`0` 从「禁建」改成「**不限**」。
+     *   理由：已经有 `external.enabled` 总开关，0 再当第二个「关」只会让人读错
+     *   （实测：设置页开关开着、额度填 0，外部身份建群直接 429，界面上看着却是「开着」）。
+     *   ★ 但「不限」不是「不设防」：仍然计数，另有一个单日硬顶（`EXT_CHAT_DAILY_CAP`，防失控）。
+     */
     await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 0 }) });
-    const ag3 = await api('/api/agents', { method: 'POST', ...json({ name: '禁用员', handle: uniqueHandle('ez'), kind: 'external' }) });
+    const ag3 = await api('/api/agents', { method: 'POST', ...json({ name: '不限员', handle: uniqueHandle('ez'), kind: 'external' }) });
     const k3 = await api('/api/external/keys', { method: 'POST', ...json({ agentId: ag3.body.id, name: 'k3' }) });
-    const zero = await ext(k3.body.secret, '/api/ext/chats', 'POST', { kind: 'group', members: [hostedIds[0]] });
-    ok('★★ 配额 0 = 禁建（不是「不限」）', zero.status === 429 && zero.body?.error === 'EXT_CHAT_QUOTA', JSON.stringify(zero.body));
+    const zero = await ext(k3.body.secret, '/api/ext/chats', 'POST', { kind: 'group', title: '不限A', members: [hostedIds[0]] });
+    ok('★★ 配额 0 = 不限（能建，不再 429）', zero.status === 200, JSON.stringify(zero.body).slice(0, 120));
+    const zero2 = await ext(k3.body.secret, '/api/ext/chats', 'POST', { kind: 'group', title: '不限B', members: [hostedIds[0]] });
+    const zero3 = await ext(k3.body.secret, '/api/ext/chats', 'POST', { kind: 'group', title: '不限C', members: [hostedIds[0]] });
+    ok('★★ 0 时连建 3 个都不拦（不是「一次放行」）', zero2.status === 200 && zero3.status === 200, `${zero2.status}/${zero3.status}`);
+
+    // 对照：调回正配额，前 3 个仍算在 used 里 → 立刻 429（证明 0 档也在计数，不是漏算）
+    await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 1 }) });
+    const limited = await ext(k3.body.secret, '/api/ext/chats', 'POST', { kind: 'group', title: '额度1', members: [hostedIds[0]] });
+    ok('★★ 调回正配额立刻 429（0 档也在计数，没漏算）', limited.status === 429 && limited.body?.error === 'EXT_CHAT_QUOTA', JSON.stringify(limited.body));
+    ok('★ 429 带 retryAfterSec（到本地零点）', typeof limited.body?.retryAfterSec === 'number' && limited.body.retryAfterSec > 0, String(limited.body?.retryAfterSec));
+
+    // 硬顶：源码里必须存在，而且错误码与「额度用完」分开
+    const extSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/ext.ts'), 'utf8');
+    ok('★★ 0 = 不限 仍有单日硬顶，且错误码与 EXT_CHAT_QUOTA 分开', /EXT_CHAT_DAILY_CAP/.test(extSrc) && /extCreateHardCap/.test(extSrc), '');
     await api('/api/external/settings', { method: 'PUT', ...json({ chatCreatePerDay: 5 }) });
   }
 
