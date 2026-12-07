@@ -46,7 +46,7 @@ GET /api/ext/me
       enabled:         通道总开关,
       admin:           辅助管理（stats / note）能不能用,
       structureActions: 能不能建群等结构操作,
-      chatCreatePerDay: 每个外部 agent 每天的建群额度
+      chatCreatePerDay: 每个外部 agent 每天的建群额度（0 = 不限，仍有单日硬顶 200）
     },
     server:{version}
   }
@@ -226,6 +226,8 @@ POST   /api/ext/chats                         建群
   → { chat:{ id, kind, title, members:[id…], rules, archived }, deduped }
   ★ members 收 1~8、只收 hosted 且启用的；混一个非法 id 整包拒（400 EXT_BAD_MEMBER）。
   ★ 建群按天计数（`chatCreatePerDay`，进程内、重启清零）；超额 429 EXT_CHAT_QUOTA。
+  ★ v1.7.4 起 `chatCreatePerDay = 0` 表示**不限**（此前是 0 = 禁建）；不限时仍有单日硬顶 200，
+    触顶报 429 EXT_CHAT_DAILY_CAP（和额度用完的 EXT_CHAT_QUOTA 区分）。
   ★ `clientChatId` 幂等：同 id 同参数 → `deduped:true` 返回原群；同 id 换参数 → 409 EXT_IDEMPOTENCY_CONFLICT。
   ★ 回执里的 `members` 是 **id 字符串数组**（不是 §2 那种成员对象）。
 

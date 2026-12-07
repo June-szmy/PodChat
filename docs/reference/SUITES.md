@@ -31,7 +31,7 @@
 | 工具调用折叠卡片（归属规则 / 游离不丢 / 失败标红 / 并行多工具） | 21 | `scripts/accept-toolcard.mjs` |
 | 手机端会话段抽屉（CSS 覆盖生效 / 只滚一处 / 桌面下拉没被误伤 / 死代码已删） | 10 | `scripts/accept-mobile-sheet.mjs` |
 | 外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致） | 23 | `scripts/accept-ext-audit.mjs` |
-| 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 43 | `scripts/accept-ext-chats.mjs` |
+| 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 47 | `scripts/accept-ext-chats.mjs` |
 | 外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本） | 28 | `scripts/accept-ext-keys.mjs` |
 | v1.6 分档计价（恰等阈值 / 多档取最大 / 档内 NULL 回落 / 缓存按总输入 / 快照与老账 / tiers 三态 / 值域 / 级联删 / 迁移） | 26 | `scripts/accept-price-tiers.mjs` |
 | 外部结构口第二刀（加成员 / 退自己 / 改规则 / created_by；门禁同码、两条并发、带数据迁移） | 36 | `scripts/accept-ext-structure.mjs` |
@@ -61,7 +61,7 @@
 | v0.13.4 占位三态（pass / noop_with_trace / empty_completion / L1 留痕 / 重试三边界 / 存量迁移） | 53 | `scripts/accept-turn-outcome.mjs` |
 | v0.13.4 epoch（依赖面 / 假时钟 / 链内逐字节一致 / why 快照 / 重启不变） | 52 | `scripts/accept-epoch.mjs` |
 | v0.13.4 附件级判据（四条读路径 / 两处实现不漂 / 混合附件） | 32 | `scripts/accept-attachments.mjs` |
-| v0.13.5 幻觉传染（UNTRUSTED 围栏 / 来源标记 / 别人的话带说话人 / 视角不同角色不同） | 40 | `scripts/accept-provenance.mjs` |
+| v0.13.5 幻觉传染（UNTRUSTED 围栏 / 来源标记 / 别人的话带说话人 / 视角不同角色不同） | 41 | `scripts/accept-provenance.mjs` |
 | v0.14 文件能力（路径沙盒 / 配额回收站 / 编码 / 索引 / 围栏 / 长回复兜底 / 存量回填） | 70 | `scripts/accept-files.mjs` |
 | v0.14.5 共享区（用户侧：发布 / 直传 / 浏览 / 软删 / 索引当场生效 / agent 仍只读） | 49 | `scripts/accept-shared.mjs` |
 | v0.14.6 额外只读区（挂载校验 / agent 只读 / 符号链接跳出 / 撤掉摘索引 / 重启保留） | 46 | `scripts/accept-extra.mjs` |
@@ -78,7 +78,9 @@
 | v1.2 rethink 字数上限（描述有 2500/1500 / 超限报错不截断 / 原文不动 / 三段各自生效） | 24 | `scripts/accept-memory-rethink.mjs` |
 | v1.2 表情清单可见性（删 LIST_LIMIT 闸 / list_stickers 查全集 / query 过滤 / 提示数字运行时算） | 41 | `scripts/accept-stickers-visible.mjs` |
 | v1.2 memory_grep（字面不融合 / 按 owner 隔离双向对照 / % 与 _ 转义 / memory_search 不变） | 34 | `scripts/accept-memory-grep.mjs` |
-| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 40 | `scripts/accept-memory-rules.mjs` |
+| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 48 | `scripts/accept-memory-rules.mjs` |
+| v1.7.4 工具调用残渣（纯函数 15 / 前缀与句末标点 / 围栏豁免 / 不重试 / 空正文三态 / 记账照记） | 23 | `scripts/accept-tool-residue.mjs` |
+| v1.7.4 门控说话人（用户名字 / 别人的话 / 自己标我 / 外部带·外部 / 无 ULID / local 不调模型） | 13 | `scripts/accept-gate-speaker.mjs` |
 | v0.17.0 文件编辑（stat / append_file / if_match / **并发只有一个成功** / 审计留痕） | 41 | `scripts/accept-file-edit.mjs` |
 | v0.17.0 文件审计（尾部窗口 / since 越窗必须说不全 / 坏行跳过 / 界面接线） | 28 | `scripts/accept-audit.mjs` |
 | v0.17.1 grep_file（行号 / glob 两义 / 500 截断 / 噪声跳过 / ReDoS 三层 / 卡住时服务仍活） | 40 | `scripts/accept-grep.mjs`（串行） |
@@ -93,7 +95,7 @@
 | v0.21.2 max_tokens 超限自动降档（供应商 400 带合法区间 → 降到上限重试一次 / 只降一次） | 10 | `scripts/accept-max-tokens.mjs` |
 | v0.21.4 撤回 + 钥匙不匹配（占位/正文剥离/2 分钟窗口/prompt 里读不到 / auto 不冒充解锁） | 51 | `scripts/accept-revoke.mjs` |
 | v0.21.5 长回复折叠 + 断流可见 + 手册续写（正文是全文 / 断在第 N 字落库 / 续写只对半截开放 / 估费两处不漂） | 30 | `scripts/accept-continue.mjs` |
-| v0.21.6 三个「少一根线」（省电档视觉可标 / 错误条会消失可关 / 草稿按会话存） | 42 | `scripts/accept-ui-fixes.mjs` |
+| v0.21.6 三个「少一根线」（省电档视觉可标 / 错误条会消失可关 / 草稿按会话存） | 44 | `scripts/accept-ui-fixes.mjs` |
 | turn 级 usage 累加 + send_file 去重（多轮工具记全账 / 流内重复帧不double / 文件只发一次） | 15 | `scripts/accept-turn-usage.mjs` |
 | 点名池边界（plus+@all 不静默 / truncatedMentions 不混装 / 预算按可发言人数 / reason 不误报） | 29 | `scripts/accept-strategy-edges.mjs` |
 | 原生 tool role 回灌（role:tool / id 对得上 / 不认的走文本 / extra 能逐家关掉） | 13 | `scripts/accept-native-tool-role.mjs` |
@@ -133,4 +135,4 @@
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
 
-**合计：125 套 / 4208 项**
+**合计：127 套 / 4259 项**

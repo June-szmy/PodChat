@@ -185,7 +185,7 @@ POST /api/ext/chats
 
 ### 2.4 配额
 
-- `settings.external.chat_create_per_day`，默认 **5**，范围 0..50，**0 = 禁建**。
+- `settings.external.chat_create_per_day`，默认 **5**，范围 0..50，**0 = 禁建**<br>　**v1.7.4 修正：这条被推翻** —— 0 改为**不限**（六月 12-08：已有 `external.enabled` 总开关，不需要 0 再当第二个「关」）；另加单日硬顶 200（`EXT_CHAT_DAILY_CAP`）。实现见 `api/ext.ts`，验收见 `accept-ext-chats` 47 项。
   ★ 这条和 `quotaPer5min=0`（不限）口径反着，是有意的：这个设置项唯一用途就是限制外部建群，
   设 0 的意图只能是禁。设置页那行写明「0 = 不允许外部 agent 建群」。
 - 进程内计数（与冷却同一套 `Map`），**只对成功建群计**；重启清零。
