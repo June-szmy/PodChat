@@ -91,11 +91,14 @@
   外部 agent 可设头像、DSH 插件 `dsh-podchat-ext`（3 工具）。
   **细节 → [`handoff/HANDOFF-20261202-v1.0.0.md`](handoff/HANDOFF-20261202-v1.0.0.md)（v1.0.0 那轮）；
   逐版说明 → `changelogs/CHANGELOG-v1.0.0.md`；接口速查 → `reference/EXTERNAL-API.md`**。
-- **手测**：外部通道目前只有 API 级验收（`accept-external` 49 项），**没做「真人拿 DSH 接入对话」的手测**；
+- **手测**：**2026-12-08 v1.7.4 做了真人链路手测** —— 起 dist，拉小嘎（`glm-5.3-flash`，走 `open-design` 中转，
+  就是 12-07 出残渣那条链路）进临时群，让它 `memory_search` 再回答：一轮 315 token、`body.text` 330 字无 marker、
+  `tool_residue` 为空；同一群静态段 `skeletonChars = 1095`、`skeletonDropped = 0`、「群聊机制」两句都在、会话标题也在。
+  临时群已删。**外部通道仍只有 API 级验收**（`accept-external` 49 项），没做「真人拿 DSH 接入对话」的手测；
   交互层 39 条 2026-11-29 已过（`docs/reference/MANUAL-CHECK-20261126.md` §12）。
-- **发布**：**v1.6.0 已打包，只留本地**（`backups\release\v1.6.0\`：zip **75.4 MB / 3029 文件**，
-  sha256 `9bb44ea8b2649a066f4cf20947fda32ca4140a4cb914eafa2e1c2d0a6dae4b20`，签名与哈希校验通过；
-  **没传 GitHub**，2026-12-06 六月定）。v1.5.1 没单独打包（内容已含在 v1.6.0 里）。
+- **发布**：**v1.7.4 已打包签名，只留本地**（`backups\release\v1.7.4\`：zip **79,064,936 B / 75.4 MB / 3033 文件**，
+  sha256 `6036e430c8893ee7e94e1fb69639167b2b4093293185ac9e59b3975499430417`，签名与哈希校验通过，便携包验收 33/33；
+  **GitHub release 传不传等六月定**）。v1.7.3 没单独打包（内容已并进 v1.7.4）。
   再往前 `v1.0.0\`（zip **75.3 MB** + `SHA256SUMS.txt` + `.sig` + `RELEASE-NOTES.txt` + `verify-release.cmd`），
   sha256 `9e35511a1991ba611445339cd44dacc07db8508d87217119ab613a75682a8ee0`；签名校验通过，便携包 3024 个文件 / 解压 169.3 MB / node v26.13.0。
 - **库**：schema **v14**（v1.7.0 的 DDL：`chats.created_by`）；上一版 v13 是分档计价（`model_price_tiers` + `cost_ledger.tier_min_tokens`），
