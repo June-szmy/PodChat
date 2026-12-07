@@ -398,6 +398,70 @@ async function main() {
   ok('★★ 静态段里有一句解释：`【某人】` 是另一个 agent 的说法，不是事实', groupStatic.includes('另一个 agent') && groupStatic.includes('不是事实'), '');
   ok('（对照）私聊的静态段不塞这句（少花不必要的字）', !String((p3.messages ?? []).find((m) => m.role === 'system')?.content ?? '').includes('另一个 agent'), '');
 
+  // ================================================================ ⑥ 外部 agent 的话（v1.7.2）
+  console.log('\n--- ⑥ ★★ 外部 agent 的话：前缀是名字·外部，不是裸 id ---');
+  /**
+   * ★★ 2026-12-07 猫猫实测：群里外部 agent（知理·external）说了「67」，内部 agent 收到的
+   *   前缀是 【01M8V7DT8WZQ2C203KHPRR86ND】 —— 认不出说话人，还把 猫猫 误当成用户确认。
+   *   根因：`turn.ts` 建 `members` 时滤掉了 non-hosted，而 context 的原文窗拿 members 找名字。
+   */
+  const extAgent = await api('/api/agents', {
+    method: 'POST',
+    body: JSON.stringify({ name: '外部来源', handle: uniqueHandle('xsrc'), kind: 'external' }),
+  });
+  const extId = extAgent.body?.id;
+  const extKey = await api('/api/external/keys', { method: 'POST', body: JSON.stringify({ agentId: extId }) });
+  const extSecret = extKey.body?.secret;
+  await api('/api/external/channel', { method: 'PUT', body: JSON.stringify({ enabled: true }) });
+  const joined = await api(`/api/chats/${groupId}/members`, { method: 'POST', body: JSON.stringify({ memberId: extId }) });
+  ok('（前置）把外部 agent 拉进群', !!extId && !!extSecret && joined.status === 200, JSON.stringify(joined.body).slice(0, 80));
+
+  const EXT_NEEDLE = '外部探针：今晚潮汐表在我这儿';
+  const said = await api(`/api/ext/chats/${groupId}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${extSecret}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: EXT_NEEDLE, clientMsgId: 'prov-ext-1' }),
+  });
+  ok('（前置）外部 agent 能在群里说话', said.status === 200, JSON.stringify(said.body).slice(0, 100));
+
+  acts.length = 0;
+  acts.push({ type: 'text', text: '嗯' }, { type: 'text', text: '嗯' });
+  prompts.length = 0;
+  await api(`/api/chats/${groupId}/messages`, { method: 'POST', body: JSON.stringify({ text: '刚才那句是谁说的' }) });
+  await idle(groupId);
+  const flat = prompts.flatMap((p) => (p.messages ?? []).map((m) => String(m.content ?? '')));
+  ok(
+    '★★ 外部 agent 的话在别人的 prompt 里是 【名字·外部】',
+    flat.some((c) => c.includes('【外部来源·外部】') && c.includes(EXT_NEEDLE)),
+    `${prompts.length} 条 prompt 里命中 ${flat.filter((c) => c.includes('【外部来源·外部】')).length} 条`,
+  );
+  ok(
+    '★★ 而且不会把外部 agent 的原始 id 当名字印出来',
+    !flat.some((c) => c.includes(`【${extId}】`)),
+    flat.find((c) => c.includes(EXT_NEEDLE))?.slice(0, 60) ?? '（没找到这条）',
+  );
+
+  // ★★ 由外部 agent 触发的那一轮：「## 现在」块里那条也要带前缀（v1.7.2）
+  acts.length = 0;
+  acts.push({ type: 'text', text: '嗯' }, { type: 'text', text: '嗯' });
+  prompts.length = 0;
+  const EXT_TRIGGER = '外部触发：现在这句是谁说的';
+  const trig = await api(`/api/ext/chats/${groupId}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${extSecret}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: EXT_TRIGGER, clientMsgId: 'prov-ext-2', trigger: 'round' }),
+  });
+  ok('（前置）外部 agent 用 trigger:"round" 开了一轮', trig.status === 200 && trig.body?.trigger?.started === true, JSON.stringify(trig.body?.trigger ?? {}).slice(0, 80));
+  await idle(groupId);
+  const nowBlocks = prompts
+    .flatMap((p) => (p.messages ?? []).map((m) => String(m.content ?? '')))
+    .filter((c) => c.includes('## 现在') && c.includes(EXT_TRIGGER));
+  ok(
+    '★★ 「## 现在」块里外部 agent 的话也带【名字·外部】（不然会被当成用户说的）',
+    nowBlocks.length > 0 && nowBlocks.every((c) => /## 现在[^\n]*\n【外部来源·外部】/.test(c)),
+    nowBlocks[0]?.split('\n').slice(-2).join(' | ') ?? '（没找到现在块）',
+  );
+
   srv.child.kill('SIGTERM');
   await sleep(300);
   finish();

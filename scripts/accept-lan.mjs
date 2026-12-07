@@ -44,7 +44,21 @@ function lanIPv4() {
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
   }
-  return out;
+  /**
+   * ★ 2026-12-07 假红：这台机器装了带 TUN 网卡的代理（`CordC` = 198.18.0.1/30），
+   *   `os.networkInterfaces()` 把它排在第一个 —— 于是「从私网 IP 打过来」打到了代理上，
+   *   两条断言拿到 403（代理回的），看起来像鉴权坏了，实际本机根本没这条 LAN 路。
+   *   只取**真正的私网段**：10/8、172.16/12、192.168/16；排除 169.254（APIPA）、
+   *   198.18/15（基准测试段，TUN 常占）、100.64/10（运营商级 NAT）。
+   */
+  const isPrivateLan = (ip) => {
+    const p = ip.split('.').map(Number);
+    if (p[0] === 10) return true;
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
+    if (p[0] === 192 && p[1] === 168) return true;
+    return false;
+  };
+  return out.filter(isPrivateLan);
 }
 
 async function waitFor(fn, timeout = 40000, interval = 150) {
@@ -202,6 +216,11 @@ async function main() {
   ok(
     '★ 可抄地址里没有虚拟网卡（VMware/VirtualBox 那种抄了也不通）',
     (lanInfo.body?.urls ?? []).every((u) => !/192\.168\.(63|91)\.1/.test(u)),
+    JSON.stringify(lanInfo.body?.addresses ?? []),
+  );
+  ok(
+    '★ 也没混进 TUN / APIPA 段（198.18/15、169.254/16：本机代理网卡 198.18.0.1 实测连不通）',
+    (lanInfo.body?.addresses ?? []).every((a) => !/^(198\.1[89]|169\.254)\./.test(String(a))),
     JSON.stringify(lanInfo.body?.addresses ?? []),
   );
   ok('地址用的是 # 片段而不是 ? 查询串（片段不会进服务端日志）', (lanInfo.body?.urls ?? []).every((u) => u.includes('/#token=')), '');
