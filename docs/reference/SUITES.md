@@ -61,7 +61,7 @@
 | v0.13.4 占位三态（pass / noop_with_trace / empty_completion / L1 留痕 / 重试三边界 / 存量迁移） | 53 | `scripts/accept-turn-outcome.mjs` |
 | v0.13.4 epoch（依赖面 / 假时钟 / 链内逐字节一致 / why 快照 / 重启不变） | 52 | `scripts/accept-epoch.mjs` |
 | v0.13.4 附件级判据（四条读路径 / 两处实现不漂 / 混合附件） | 32 | `scripts/accept-attachments.mjs` |
-| v0.13.5 幻觉传染（UNTRUSTED 围栏 / 来源标记 / 别人的话带说话人 / 视角不同角色不同） | 34 | `scripts/accept-provenance.mjs` |
+| v0.13.5 幻觉传染（UNTRUSTED 围栏 / 来源标记 / 别人的话带说话人 / 视角不同角色不同） | 40 | `scripts/accept-provenance.mjs` |
 | v0.14 文件能力（路径沙盒 / 配额回收站 / 编码 / 索引 / 围栏 / 长回复兜底 / 存量回填） | 70 | `scripts/accept-files.mjs` |
 | v0.14.5 共享区（用户侧：发布 / 直传 / 浏览 / 软删 / 索引当场生效 / agent 仍只读） | 49 | `scripts/accept-shared.mjs` |
 | v0.14.6 额外只读区（挂载校验 / agent 只读 / 符号链接跳出 / 撤掉摘索引 / 重启保留） | 46 | `scripts/accept-extra.mjs` |
@@ -99,7 +99,7 @@
 | 原生 tool role 回灌（role:tool / id 对得上 / 不认的走文本 / extra 能逐家关掉） | 13 | `scripts/accept-native-tool-role.mjs` |
 | 每人每轮最多说几句（cap 回归 / 第二条真的落库 / merge 同受约束 / 点名豁免 / pass 不吃配额 / 冷却不自我锁） | 21 | `scripts/accept-max-speaks.mjs` |
 | v0.16.0 便携整包（中文空格括号路径 / 包内 node.exe / 数据跟包走 / 单实例 / 搬家闭环 / 包里没库没key） | 33 | `scripts/accept-portable.mjs` |
-| 局域网访问模式（令牌 / 限流 / DNS rebinding / mock 口关闭 / WS 握手） | 27 | `scripts/accept-lan.mjs` |
+| 局域网访问模式（令牌 / 限流 / DNS rebinding / mock 口关闭 / WS 握手） | 28 | `scripts/accept-lan.mjs` |
 | agent handle 唯一性 + 冲突契约（偶发红的根因） | 24 | `scripts/accept-agents-handle.mjs` |
 | 识图（VLM describe：缓存 / 失败不入缓存 / 不进记忆 / 每轮上限） | 41 | `scripts/accept-vision.mjs` |
 | 联网搜索（web_search：多调用回灌 / 降级 / 上限 / 不进记忆） | 32 | `scripts/accept-websearch.mjs` |
@@ -133,4 +133,4 @@
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
 
-**合计：125 套 / 4201 项**
+**合计：125 套 / 4208 项**

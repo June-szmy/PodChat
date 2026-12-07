@@ -1,6 +1,6 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 2026-12-07（**v1.7.1**：新增 changelog v1.7.1 / 交接 20261207；最新交接指针；`reference/EXTERNAL-API.md` 补建群与结构面）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 2026-12-07（**v1.7.2**：新增 changelog v1.7.2 / 交接 20261207 第二份；「谁在说话」两处前缀 + 可抄地址过滤）
 > 文档按用途分文件夹。**接手第一分钟先读 [`HANDOFF.md`](HANDOFF.md)**（当前现状），再按需点 `handoff/` 里最新那一份；这里只是地图。
 
 ```
@@ -48,7 +48,9 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261207-v1.7.1.md`** | ★★ **最新一轮交接**（v1.7.1）：外部改规则不再「假装成功」——`inherit` 群上 `PUT /rules` → 400 `EXT_RULES_INHERITED`，`GET /api/ext/chats` 透出 `rulesMode`；schema 不变，配套插件 1.1.2 |
+| **`handoff/HANDOFF-20261207-v1.7.2.md`** | ★★ **最新一轮交接**（v1.7.2）：外部 agent 的发言在内部 agent 上下文里换成 `【名字·外部】`、「## 现在」块也带前缀；可抄地址过滤 TUN/APIPA 段。schema 不变 |
+| `changelogs/CHANGELOG-v1.7.2.md` | v1.7.2 逐项说明（三条病灶 / 两处前缀 / 40 项与 28 项验收 / 变异三条 / 猫猫复述验证） |
+| `handoff/HANDOFF-20261207-v1.7.1.md` | 上一轮交接（v1.7.1）：外部改规则不再「假装成功」——`inherit` 群上 `PUT /rules` → 400 `EXT_RULES_INHERITED`，`GET /api/ext/chats` 透出 `rulesMode`；配套插件 1.1.2 |
 | `changelogs/CHANGELOG-v1.7.1.md` | v1.7.1 逐项说明（病灶 / 闸的位置与顺序 / 36 项验收 / 变异两条） |
 | `handoff/HANDOFF-20261206-v1.7.0.md` | 上一轮交接（v1.7.0）：外部结构口第二刀（加成员 / 退自己 / 改规则 + `chats.created_by`，schema v14） |
 | `changelogs/CHANGELOG-v1.7.0.md` | v1.7.0 逐项说明（三个新口 + 门禁合并 404 + 归属字段 + 变异自查） |
