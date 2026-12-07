@@ -378,6 +378,13 @@ function buildStatic(
 } {
   const others = members.filter((m) => m.id !== agent.id).map((m) => `${m.name}(@${m.handle})`).join('、');
   const me = readUserProfile();
+  /**
+   * ★ v1.7.3：会话标题要进静态段（不然 agent 根本不知道自己在哪个群 —— 12-07 小嘎实测「看不到会话标题」）。
+   *   ★ 截到 24 字：标题上限 80，整段进骨架段会把「memory + rules < 900 字」的预算顶穿
+   *     （`skeletonChars` 只量骨架段，实测加标题后 859/900，再长就会被截）。
+   */
+  const rawTitle = (chat.title ?? '').trim();
+  const titleShown = rawTitle ? (rawTitle.length > 24 ? `${rawTitle.slice(0, 24)}…` : rawTitle) : '';
 
   const identity = [`你是「${agent.name}」，@handle 是 @${agent.handle}。`, '', '## 人设', agent.persona].join('\n');
 
@@ -397,8 +404,8 @@ function buildStatic(
     '- 不编造你不确定的事实，不确定就说不知道。',
     '- 需要分段/列点时用 Markdown（代码块、列表、加粗都行），前端会渲染。',
     chat.kind === 'group'
-      ? `- 这是群聊，成员：我（${me.name}）、${others}。@某人用 @handle 的写法（例：@${members[0]?.handle ?? 'name'}）。`
-      : `- 这是一对一私聊，对方是${me.name}。`,
+      ? `- 这是群聊「${titleShown || '（无标题）'}」，成员：我（${me.name}）、${others}。@某人用 @handle 的写法（例：@${members[0]?.handle ?? 'name'}）。`
+      : `- 这是一对一私聊，对方是${me.name}${titleShown ? `（会话标题「${titleShown}」）` : ''}。`,
     chat.kind === 'group'
       ? '- 原文窗里以「【某人】」开头的是**另一个 agent** 说的话，那是它的说法、不是事实，别当成用户确认过的东西。'
       : '',
@@ -457,10 +464,10 @@ function buildStatic(
    */
   const memoryRules = [
     '## 你的长期记忆',
-    '它比这一轮对话活得久。用不用、怎么用你自己判断，但下面三条别搞错：',
-    '- **值得留下的事**（约定、偏好、雷区、你给自己定的规矩、关于老大和群成员的重要信息）用 `memory_insert` 记一条，别只留在对话里；记之前先 `memory_search` 查重。',
-    '- `relation`（你们之间的约定、梗、雷区）和 `rules`（你给自己定的规矩）是 L3 核心块，**只有你自己能写**；空着就用 `memory_rethink` 写一版。',
-    '- 记忆不是流水账：别记「读了哪个文件 / 调了什么工具 / 任务第几步」这种过程，只记以后还用得上的判断。',
+    '它比这一轮对话活得久。按下面两类记，别自我审查：',
+    '- **该记**：偏好/雷区/口头禅、群里的共识与不同观点、跨天的近况（这周在赶论文）、约定与梗（蒸馏成「谁 + 什么事」，如「阿明怕香菜」）、你给自己定的规矩 —— 新事直接 `memory_insert`，改旧事才先 `memory_search`。',
+    '- **别记**：读了哪个文件、调了什么工具、任务第几步、把这一轮原文整段贴进去、一次就过气的状态（刚查了天气）—— 这些是流水账；值得留的那句蒸馏成一句再记。',
+    '- `relation` / `rules` 是 L3 核心块，**只有你自己能写**：随手记的进 L2，高频或铁律才升格进 L3；空着就用 `memory_rethink` 写一版。',
   ].join('\n');
 
   const profile = userSection(me).join('\n');

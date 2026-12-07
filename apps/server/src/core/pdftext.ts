@@ -193,7 +193,7 @@ const ERROR_TEXT: Record<string, string> = {
   pdf_broken: '这个 PDF 结构坏了，解析器读不下去。让用户重新导出一份。',
   pdf_too_large: `PDF 超过 ${PDF_MAX_BYTES / 1024 / 1024}MB，太大了，先让用户拆成几份。`,
   pdf_timeout: 'PDF 解析超时（多半是文件太大或结构太绕）。让用户拆小一点，或者只把要用的那几页发你。',
-  pdf_unavailable: '这台机器上缺 pdfjs-dist（少装了依赖），pdf 解析用不了。让老大重新装一次依赖。',
+  pdf_unavailable: '这台机器上缺 pdfjs-dist（少装了依赖），pdf 解析用不了。让用户重新装一次依赖。',
 };
 
 function mapError(r: RawExtract): PdfTextErr {

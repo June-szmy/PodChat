@@ -38,6 +38,7 @@ import {
   touchExternalKey,
 } from '../core/repo.js';
 import { toMessageDtoForWire } from '../core/dto.js';
+import { userName } from '../core/user.js';
 import { noteSystem, startRoundFromMessage } from '../core/orchestrator.js';
 import { matchMentions } from '../core/strategy.js';
 import { sweepStaleRounds, tryClaimExternalRound, unregisterRound } from '../core/roundreg.js';
@@ -145,7 +146,7 @@ function senderOf(m: Message, agents: Map<string, Agent>): Record<string, unknow
   return {
     kind: m.sender_kind === 'user' ? 'user' : 'agent',
     id: m.sender_id,
-    name: m.sender_kind === 'user' ? '六月' : (a?.name ?? '未知'),
+    name: m.sender_kind === 'user' ? userName() : (a?.name ?? '未知'),
     handle: a?.handle ?? null,
     external: a?.kind === 'external',
   };
@@ -1126,7 +1127,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       const ag = getAgent(id);
       return {
         id,
-        name: ag?.name ?? (id === USER_ID ? '六月' : id),
+        name: ag?.name ?? (id === USER_ID ? userName() : id),
         handle: ag?.handle ?? null,
         kind: id.startsWith('user:') ? 'user' : ag?.kind === 'external' ? 'external' : 'hosted',
         external: ag?.kind === 'external',
@@ -1331,7 +1332,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           const ag = getAgent(id);
           return {
             id,
-            name: ag?.name ?? (id === 'user:june' ? '六月' : id),
+            name: ag?.name ?? (id === USER_ID ? userName() : id),
             handle: ag?.handle ?? null,
             kind: id.startsWith('user:') ? 'user' : ag?.kind === 'external' ? 'external' : 'hosted',
             external: ag?.kind === 'external',

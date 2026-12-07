@@ -57,6 +57,8 @@ const BLOCK_LABEL: Record<string, string> = {
 };
 
 export function MemoryBody({ agentId }: { agentId: string }) {
+  /** ★ v1.7.3：外部 agent 的记忆由它自己在外面管，抽屉里要说明，别让人以为是丢了 */
+  const isExternal = useStore((s) => s.agents.find((a) => a.id === agentId)?.kind === 'external');
   const [tab, setTab] = useState<'core' | 'l2' | 'test'>('core');
   const [blocks, setBlocks] = useState<CoreBlock[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -153,6 +155,17 @@ export function MemoryBody({ agentId }: { agentId: string }) {
 
   return (
     <>
+      {/*
+        ★ v1.7.3：外部 agent 的记忆是**它自己在外面（DSH 侧）管的** —— PodChat 这边只有身份和钥匙，
+          它没有 memory_* 工具，L2 不会由它写入、L3 也不由它维护。不写清这件事，
+          用户打开抽屉看到一片空白会以为「记忆坏了」。
+      */}
+      {isExternal && (
+        <p className={styles.note}>
+          这是<strong>外部 agent</strong>：它跑在 PodChat 外面（DSH 侧），人设与长期记忆都由外部程序自己管。
+          这里的 L2 / L3 不会由它写入 —— 空白是正常的，不是记忆丢了。
+        </p>
+      )}
       <div className={styles.tabs}>
         <button className={`${styles.tab} ${tab === 'core' ? styles.active : ''}`} onClick={() => setTab('core')}>
           L3 core

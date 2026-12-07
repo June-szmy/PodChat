@@ -124,7 +124,7 @@ type: 'boolean', description: 'true = 不自动补换行' },
   {
     name: 'list_dir',
     description:
-      '列目录（不递归）。不带 path 就列自己的根目录；`list_dir("extra")` 会列出老大挂的额外只读区。可以用 name_filter 过滤文件名（只支持 * 和 ?）。',
+      '列目录（不递归）。不带 path 就列自己的根目录；`list_dir("extra")` 会列出用户挂的额外只读区。可以用 name_filter 过滤文件名（只支持 * 和 ?）。',
     parameters: {
 
 type: 'object',

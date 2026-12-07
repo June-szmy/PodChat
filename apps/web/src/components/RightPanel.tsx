@@ -165,10 +165,19 @@ function AgentCardFloat({ agent, onClose, onOpenDrawer }: { agent: Agent; onClos
             </button>
           </div>
 
-        <div className={styles.field}>
-          <span className={styles.label}>人设</span>
-          <p className={styles.persona}>{agent.persona || '（空）'}</p>
-        </div>
+        {/* ★ v1.7.3：外部 agent 的人设/记忆/模型都在外面（DSH 侧），这里只有身份和钥匙 ——
+            以前这里显示「人设（空）」，用户会以为能在这里补人设。 */}
+        {agent.kind === 'external' ? (
+          <p className={styles.note}>
+            这是<strong>外部 agent</strong>：它跑在 PodChat 外面（DSH 侧），人设、长期记忆、模型都由外部程序管理。
+            这边只有它的身份和钥匙，改人设得去外部那边改。
+          </p>
+        ) : (
+          <div className={styles.field}>
+            <span className={styles.label}>人设</span>
+            <p className={styles.persona}>{agent.persona || '（空）'}</p>
+          </div>
+        )}
 
         <div className={styles.metaRow}>
           <div className={styles.field}>

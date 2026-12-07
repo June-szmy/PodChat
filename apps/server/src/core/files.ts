@@ -383,7 +383,7 @@ function resolvePublishWrite(agentId: string, segments: string[]): { rel: string
   }
   const owner = publishDirOf(agentId);
   if (!owner) {
-    return fileError('shared_readonly', '你还没有发布目录（`files.publish_dirs` 里没有你的映射）。让老大看一眼设置 → 共享区');
+    return fileError('shared_readonly', '你还没有发布目录（`files.publish_dirs` 里没有你的映射）。让用户看一眼设置 → 共享区');
   }
   const asked = segments[1]!;
   if (asked.toLowerCase() !== owner.toLowerCase()) {
@@ -1599,7 +1599,7 @@ function deleteSync(agentId: string, r: ResolvedPath, opts: { chatId?: string; t
    */
   if (r.root === 'shared') {
     if (!publishOwnedBy(agentId, r.display)) {
-      return fileError('publish_not_owned', `${r.display} 不是你自己写的（可能是老大放进来的），删不了。要删去 设置 → 共享区`);
+      return fileError('publish_not_owned', `${r.display} 不是你自己写的（可能是用户放进来的），删不了。要删去 设置 → 共享区`);
     }
     const size = fs.statSync(r.abs).size;
     fs.unlinkSync(r.abs);
