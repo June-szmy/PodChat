@@ -40,7 +40,7 @@ interface ExtSettings {
   structureActions: boolean;
   /** ★ v1.5：外部读窗口（条），50..500 */
   readWindow: number;
-  /** ★ v1.5：每个外部 agent 每天最多建几个群；0 = 禁建 */
+  /** ★ v1.5：每个外部 agent 每天最多建几个群；v1.7.4 起 0 = 不限（此前 0 = 禁建） */
   chatCreatePerDay: number;
 }
 
@@ -299,7 +299,7 @@ export function ExternalTab() {
             onChange={(e) => setS({ ...s, chatCreatePerDay: Number(e.target.value) })}
             onBlur={() => void save({ chatCreatePerDay: s.chatCreatePerDay })}
           />
-          <span className={styles.hint}>0 = 不允许建（不是不限）；计数在进程内，重启清零</span>
+          <span className={styles.hint}>0 = 不限（单日仍有 200 个的硬顶）；计数在进程内，重启清零</span>
         </label>
       </div>
 

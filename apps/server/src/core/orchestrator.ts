@@ -21,6 +21,7 @@ import {
 } from './brakes.js';
 import { enqueue } from './writer.js';
 import { safeModePolicy } from './safe.js';
+import { gateSpeaker } from './speaker.js';
 import { bumpStickerUse, findStickerRefsInText, getSticker, listStickers, readStickerOrder } from './stickers.js';
 import { ensureWindow } from './stickerwindow.js';
 import { userName } from './user.js';
@@ -1190,7 +1191,7 @@ async function runGate(
   const gateModel = gateChoice.modelId;
   if (!agent.provider_id || !gateModel) return { speak: true, reason: 'no provider', tokens_in: 0, tokens_out: 0, latency_ms: 0 };
   const recent = lastN(ctx.chat.id, 3, { excludePass: true })
-    .map((m) => (m.sender_kind === 'user' ? `${userName()}：` : m.sender_id === agent.id ? '我：' : `${m.sender_id}：`) + m.body.text.slice(0, 120))
+    .map((m) => `${gateSpeaker(m, agent.id)}：${m.body.text.slice(0, 120)}`)
     .join('\n');
   const prompt = [
     `你是「${agent.name}」。人设摘要：${agent.persona.slice(0, 200)}`,

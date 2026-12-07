@@ -302,6 +302,19 @@ const recentCreates = new Map<string, { chatId: string; hash: string; ts: number
 /** 按 agentId 串行化「幂等查询 → 配额预留 → 落库」。 */
 const createChains = new Map<string, Promise<unknown>>();
 
+/**
+ * ★★ v1.7.4：外部建群的**单日硬顶**。
+ *
+ *   它**不是**额度，是防失控的兜底（外部 agent 死循环建群 → 库和磁盘都会被撑爆）。
+ *   所以：0 = 不限 之后仍然有它；触顶报 `EXT_CHAT_DAILY_CAP`，和用户设的额度 `EXT_CHAT_QUOTA` 分开。
+ *   默认 200/天；`PODCHAT_EXT_CREATE_HARD_CAP` 可覆盖（验收脚本靠它把边界压到 2 来测）。
+ */
+const EXT_CREATE_HARD_CAP_DEFAULT = 200;
+function extCreateHardCap(): number {
+  const n = Number(process.env.PODCHAT_EXT_CREATE_HARD_CAP ?? EXT_CREATE_HARD_CAP_DEFAULT);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : EXT_CREATE_HARD_CAP_DEFAULT;
+}
+
 function startOfToday(now = Date.now()): number {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
@@ -1018,6 +1031,8 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       | { kind: 'deduped'; chat: Chat }
       | { kind: 'conflict' }
       | { kind: 'quota'; limit: number }
+      /** ★ v1.7.4：0 = 不限 之后的单日硬顶（防失控，不是用户额度） */
+      | { kind: 'hardcap'; limit: number }
       | { kind: 'limit'; max: number };
 
     const outcome: CreateOutcome = await withCreateLock(agent.id, async (): Promise<CreateOutcome> => {
@@ -1054,7 +1069,22 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
       const limit = settings.chatCreatePerDay;
       const used = usedToday(agent.id);
-      if (limit === 0 || used >= limit) return { kind: 'quota', limit };
+      /**
+       * ★★ v1.7.4（六月 12-08 定）：`chatCreatePerDay = 0` 从「禁建」改成「**不限**」。
+       *
+       *   理由：已经有 `external.enabled` 这个总开关，不需要再用 0 当第二个「关」。
+       *   实测踩过：设置页开关是开的，额度那格填 0，外部身份建群直接 429，
+       *   而界面上看起来「建群是开的」—— 两个开关表达同一件事，必然有一种读法被误解。
+       *
+       *   ★ 但「不限」不是「不设防」：仍然 reserve、仍然计数（`used` 要能被 /me 看到，
+       *     以后把额度调回正数时不会从 0 漏算），另有一个**单日硬顶**兜死循环。
+       *     硬顶默认 200/天，可用 `PODCHAT_EXT_CREATE_HARD_CAP` 覆盖（验收脚本用它测边界）。
+       *     触顶给的是 `EXT_CHAT_DAILY_CAP`，和「额度用完」的 `EXT_CHAT_QUOTA` 分开 ——
+       *     前者是防失控的保护，后者是用户设的额度，外部 agent 看到的文案不一样。
+       */
+      if (limit > 0 && used >= limit) return { kind: 'quota', limit };
+      const hardCap = extCreateHardCap();
+      if (hardCap > 0 && used >= hardCap) return { kind: 'hardcap', limit: hardCap };
 
       /** ★ 第二处注入点：过了配额检查、还没预留（证明「检查与自增同一同步段」这条不变量）。 */
       const inject2 = Number(process.env.PODCHAT_EXT_CREATE_DELAY_MS ?? 0);
@@ -1102,6 +1132,14 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     if (outcome.kind === 'quota') {
       logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: '', action: 'chat_create', ok: false, reason: 'chat_quota' });
       return extError(reply, 429, 'EXT_CHAT_QUOTA', {
+        limit: outcome.limit,
+        retryAfterSec: Math.max(1, Math.ceil((startOfToday() + 24 * 3600_000 - Date.now()) / 1000)),
+      });
+    }
+    if (outcome.kind === 'hardcap') {
+      // ★ v1.7.4：0 = 不限 之后的单日硬顶（防失控，不是用户额度）
+      logExtAdmin({ ts: Date.now(), agentId: agent.id, keyPrefix, chatId: '', action: 'chat_create', ok: false, reason: 'chat_hard_cap' });
+      return extError(reply, 429, 'EXT_CHAT_DAILY_CAP', {
         limit: outcome.limit,
         retryAfterSec: Math.max(1, Math.ceil((startOfToday() + 24 * 3600_000 - Date.now()) / 1000)),
       });

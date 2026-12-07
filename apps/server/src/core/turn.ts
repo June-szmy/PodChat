@@ -28,6 +28,7 @@ export type TurnOutcome = NonNullable<MessageBody['turn_outcome']>;
 import { ulid } from './ulid.js';
 import { readTurnTimeoutMs } from './limits.js';
 import { realProducedText, CONTINUE_TAIL_CHARS } from './continuepoint.js';
+import { stripToolResidue } from './residue.js';
 import { readToolBudget, roundsWithBonus } from './budgets.js';
 import { MAX_INLINE_TOTAL_BYTES, readVisionConfig, visionReady } from './vision.js';
 import { resolveBlob } from '../media/blobs.js';
@@ -723,7 +724,15 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
           if (controller.signal.aborted) break;
           if (chunk.delta) {
             text += chunk.delta;
-            emit({ t: 'stream', chatId: chat.id, msgId, delta: chunk.delta, channel: 'text' });
+            /**
+             * ★★ v1.7.4：残渣命中后**不再往前端推**后续 delta。
+             *
+             *   判据是「按已经攒到的正文跑一遍 residue 判定」——无状态、不用在四个 `text = ''` 处重置。
+             *   已经推出去的那一小段（最多到 marker）会在 `message` 事件里被落库正文整条覆盖
+             *   （`apps/web/src/lib/store.ts` 的 `case 'message'` 是整条替换）。
+             *   ★ 不改 `text` 累积：定稿处统一切（`~:1400`），流这一层只管「别再吐」。
+             */
+            if (!stripToolResidue(text).cut) emit({ t: 'stream', chatId: chat.id, msgId, delta: chunk.delta, channel: 'text' });
           }
           if (chunk.reasoning) {
             reasoning += chunk.reasoning;
@@ -1394,6 +1403,27 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const dropLastJump = passLast && !opts.disablePass;
   text = [...spoken, dropLastJump ? '' : lastJump.trim()].filter(Boolean).join('\n\n');
 
+  /**
+   * ★★ v1.7.4：**工具调用残渣在这里切掉，一处管所有下游**。
+   *
+   *   为什么要拦（2026-12-07 现场）：走 open-design 中转的 `glm-5.3-flash`，网关没把原生调用
+   *   解析成 `tool_calls`，把 GLM 模板当正文吐回来，PodChat 只认 `tool_calls` → 整段当成正话发进群
+   *   （吐槽区 seq 25，`usage.tokens_out = 35`）。那 35 token 同时进了 `body.text` / L1 / 摘要 / FTS / 导出。
+   *
+   *   为什么放在这个位置：这里已经是「整轮正文」的唯一定稿点，而且必须在下面四件事**之前** ——
+   *     · 长回复兜底（`estimateTokens(text) > 900`）：不该因为残渣多出一截就去写文件
+   *     · `textTrim` / `noText` / 三态判据：残渣切空之后要能被判成 `empty_completion`
+   *     · FTS / 导出 / L1：它们都读 `body.text`
+   *     · `body.error.chars`（`:1570` 那处）：要数真写出来的字
+   *
+   *   ★ 判据与边界全在 `core/residue.ts`；这里只做接线（流那一层还有一处「命中就别再吐」，
+   *     `:724` 附近的 emit）。
+   *   ★ 命中时 `spoken_breaks` / `tools_after_segment` 一律不写：那两个偏移是切之前算的，
+   *     留着会让前端按越界下标切段（详见下面 `turnMetaBody` 的注释）。
+   */
+  const residue = stripToolResidue(text);
+  if (residue.cut) text = residue.text;
+
   // ★ 落库：即使 error/aborted 也保留已产出的部分
   const isPass = !opts.disablePass && spoken.length === 0 && passLast;
   /**
@@ -1543,8 +1573,10 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
      * ★★ v1.1：每一跳结束时的**拼接后字符偏移**（UTF-16 code unit）。
      *   前端用它把正文切段，画「发言 → 工具 → 再发言」之间的间隔线。
      *   ★ 只在**真的多段**（≥ 2 处发言）时写 —— 单段不需要切，写了也是噪音。
+     * ★★ v1.7.4：残渣命中时**一律不写** —— 偏移是切之前算的，正文被切短之后这些下标越界，
+     *   前端按 `slice` 切段会得到空段 / 错位。宁可这一条不画间隔线，也不画错。
      */
-    spoken_breaks: spokenBreaks.length >= 2 ? spokenBreaks : undefined,
+    spoken_breaks: !residue.cut && spokenBreaks.length >= 2 ? spokenBreaks : undefined,
     /**
      * ★★ v1.2（DESIGN-20261203-v1.2 §3.1）：**每一刀之后调了哪些工具**（含重复，按调用顺序）。
      *
@@ -1552,7 +1584,19 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
      *     也就不需要工具标注。两字段同进同出，长度恒等（`tools_after_segment.length === spoken_breaks.length`）。
      *   ★ 整轮只有一段（或零段）时一起是 `undefined` —— 前端按 `undefined` 走老文案。
      */
-    tools_after_segment: spokenBreaks.length >= 2 ? toolsAfterSegment : undefined,
+    tools_after_segment: !residue.cut && spokenBreaks.length >= 2 ? toolsAfterSegment : undefined,
+    /**
+     * ★★ v1.7.4：**残渣留痕**（只在命中时出现）。
+     *
+     *   给排查看：命中哪个 marker、丢了多少字、切点附近 120 字。
+     *   ★ 不进渲染、不进 L1、不进摘要；`dto.ts` 的列表档 `compactBody` 会把它丢掉（只留详情档），
+     *     所以消息列表接口的体积不涨。
+     *   ★ 这种轮次正文可能是空串 —— 那是**真的**什么都没说，不是静默失败：
+     *     `turn_outcome` 会落到 `empty_completion`（有工具成功则 `noop_with_trace`），界面有重试入口。
+     */
+    tool_residue: residue.cut
+      ? { marker: residue.cut.marker, dropped: residue.cut.dropped, preview: residue.cut.preview }
+      : undefined,
   };
   /**
    * ★★ v0.21.5：失败也要落进 `body`，而且要带「已经说到哪儿了」。

@@ -73,7 +73,7 @@ export interface ExternalSettings {
   structureActions: boolean;
   /** 读取窗口（条），默认 50，范围 50..500；只影响外部读，不影响站内。 */
   readWindow: number;
-  /** 每个外部 agent 每天最多建几个群，默认 5；**0 = 禁建**（不是不限）。 */
+  /** 每个外部 agent 每天最多建几个群，默认 5；**0 = 不限**（v1.7.4 起；此前 0 = 禁建）。 */
   chatCreatePerDay: number;
 }
 
@@ -96,7 +96,7 @@ export function getExternalSettings(): ExternalSettings {
     /** ★ v1.5：结构口（外部建群），默认**关** */
     structureActions: (getSetting('external.structure_actions')?.plain ?? '0') === '1',
     readWindow: extReadWindow(),
-    /** ★ 0 = 禁建；缺省 5 */
+    /** ★ v1.7.4：**0 = 不限**（v1.7.4 前是 0 = 禁建）；缺省 5、上限 50。不限时仍有单日硬顶，见 api/ext.ts */
     chatCreatePerDay: num('external.chat_create_per_day', 5, 0, 50),
   };
 }
