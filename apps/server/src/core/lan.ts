@@ -192,12 +192,26 @@ export function isAllowedHost(host: string, lan: boolean): boolean {
  */
 const VIRTUAL_IFACE = /^(VMware|VirtualBox|vEthernet|Loopback|TAP|Tailscale|ZeroTier|Hyper-V|docker|br-)/i;
 
+/**
+ * ★ 2026-12-07：光按网卡名过滤不够 —— 带 TUN 网卡的代理会把名字起成任意的
+ *   （本机这台叫 `CordC`，地址 198.18.0.1/30），它既不在名字白名单里、又连不通，
+ *   于是被当成「可抄地址」发给用户。这里按**地址段**兜一层：
+ *   · 198.18.0.0/15 —— IANA 基准测试段，TUN 常占，永远不是真局域网；
+ *   · 169.254.0.0/16 —— APIPA（拿不到 DHCP 时的自配地址），同网段设备互相打不通。
+ */
+function unusableLanAddr(ip: string): boolean {
+  const p = ip.split('.').map(Number);
+  if (p[0] === 198 && (p[1] === 18 || p[1] === 19)) return true;
+  if (p[0] === 169 && p[1] === 254) return true;
+  return false;
+}
+
 export function localIPv4(): string[] {
   const out: string[] = [];
   for (const [name, list] of Object.entries(os.networkInterfaces())) {
     if (VIRTUAL_IFACE.test(name)) continue;
     for (const a of list ?? []) {
-      if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+      if (a.family === 'IPv4' && !a.internal && !unusableLanAddr(a.address)) out.push(a.address);
     }
   }
   return out;

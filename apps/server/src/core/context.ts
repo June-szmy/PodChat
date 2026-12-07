@@ -4,7 +4,7 @@
 // Created by Zhili
 // Executive Produced by June
 import type { Agent, Chat, ChatRules, InjectedMemory, Message, ProviderRow, WhyInjected } from './types.js';
-import { chatRules, getSession, lastN, searchMessages, activeSession, L1_QUERY_EXCLUDED_KINDS } from './repo.js';
+import { chatRules, getSession, lastN, searchMessages, activeSession, L1_QUERY_EXCLUDED_KINDS, getAgent } from './repo.js';
 import { readCoreBlocks, retrieve } from './memory.js';
 import { readUserProfile } from './user.js';
 import { stickerCatalogForAgent, listStickers } from './stickers.js';
@@ -842,6 +842,13 @@ export function assemble(args: {
   caps: Capabilities;
   currentText: string;
   /**
+   * ★★ v1.7.2：谁触发的那一轮（`'user'` / `'external:<agentId>'` / `'system:<用途>'`）。
+   *   只用于给「## 现在」块标说话人 —— 外部 agent 的话在这个位置**必须**带前缀，
+   *   否则内部 agent 会把「群外进程说的一句话」当成用户本人说的
+   *   （2026-12-07 猫猫实测：把知理·外部发的「67」当成六月）。
+   */
+  triggerSource?: string;
+  /**
    * 这一轮属于哪个 session。
    * ★ v0.6.1 新增：以前 assemble 内部自己 `activeSession(chat.id)` 取——
    *   在「重试一条历史消息」「分叉后回溯」这类场景下会取到**别的** session，
@@ -873,7 +880,7 @@ export function assemble(args: {
    */
   outOfContext?: { msgId: string; imageIndex: number; name?: string }[];
 }): AssembledContext {
-  const { agent, chat, members, caps, currentText } = args;
+  const { agent, chat, members, caps, currentText, triggerSource } = args;
   const rules = chatRules(chat);
   const total = Math.floor(caps.contextWindow * 0.75);
 
@@ -1044,6 +1051,23 @@ export function assemble(args: {
   }
 
   // 原文段作为对话
+  /**
+   * ★★ v1.7.2（2026-12-07 猫猫实测）：`members` 是**可发言的托管 agent**（`turn.ts:254` 建它时
+   *   滤掉了 `kind !== 'hosted'`），但外部 agent 的话同样会进 L1。以前按 members 找不到就退到
+   *   `m.sender_id` —— 内部 agent 看到的是 【01M8V7DT8WZQ2C203KHPRR86ND】，既不认识这个人，
+   *   `·外部` 标记也一起丢了（那个也只从 members 里取 kind）。
+   *   补一次 `getAgent()`：外部成员的**名字与 kind 都用真身**，只用于渲染前缀，不动 members 本身
+   *   （members 还要决定谁能进发言池 / 谁能被 @，混进 external 会改行为）。
+   */
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const lookupSender = (id: string | null): Agent | null => {
+    if (!id) return null;
+    const hit = memberById.get(id);
+    if (hit) return hit;
+    const a = getAgent(id);
+    if (a) memberById.set(id, a);
+    return a;
+  };
   for (const m of picked) {
     const body = renderMessageText(m, args.visionStatus?.get(m.id));
     if (m.sender_kind === 'user') messages.push({ role: 'user', content: body });
@@ -1054,7 +1078,7 @@ export function assemble(args: {
        *   外部没有工具，但它的话会进 L1 / 摘要，标清楚「这是群外的进程说的」，
        *   托管 agent 才不会把它当成「同级的另一个托管 agent 确认过的事」。
        */
-      const sender = members.find((x) => x.id === m.sender_id);
+      const sender = lookupSender(m.sender_id);
       const name = m.sender_id === agent.id ? '我' : (sender?.name ?? m.sender_id ?? '某人');
       const suffix = sender?.kind === 'external' ? '·外部' : '';
       messages.push({ role: 'user', content: `【${name}${suffix}】${body}` });
@@ -1081,7 +1105,18 @@ export function assemble(args: {
    */
   const tail: string[] = [];
   if (searchText) tail.push(searchText);
-  tail.push(`## 现在（${nowStamp()}）\n${currentText}`);
+  /**
+   * ★★ v1.7.2：「## 现在」块也要标说话人。
+   *   外部 agent 发的消息既是触发本轮的那条、又会以「现在」的形式出现 —— 以前这里只有裸正文，
+   *   内部 agent 分不清「这是用户说的」还是「群外进程说的」（12-07 猫猫就是这么把「67」当六月的）。
+   *   只在 `external:` 前缀时加，用户自己说话保持原样（不加任何前缀，别让模型以为用户在自称）。
+   */
+  let currentLabel = '';
+  if (triggerSource?.startsWith('external:')) {
+    const extSender = lookupSender(triggerSource.slice('external:'.length));
+    if (extSender) currentLabel = `【${extSender.name}·外部】`;
+  }
+  tail.push(`## 现在（${nowStamp()}）\n${currentLabel}${currentText}`);
   messages.push({ role: 'user', content: tail.join('\n\n') });
 
   const currentTokens = estimateTokens(tail.join('\n\n'));

@@ -348,6 +348,8 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
       members,
       caps,
       currentText: opts.triggerText,
+      /** ★ v1.7.2：把触发者传下去 —— 「## 现在」块要据此标【名字·外部】 */
+      triggerSource: opts.triggerSource,
       // ★ v0.6.1：显式把本轮 session 传进去，别让 assemble 自己猜 activeSession
       sessionId,
       reserveTokens,
