@@ -8,6 +8,7 @@
 
 - 端口：**2333**（被占会自动顺延，启动时控制台大字打出实际 URL）
 - 技术栈：Node ≥ 24（内置 `node:sqlite`，**零原生编译**）+ Fastify + ws + React 19
+- DSH 侧配套插件在 [dsh-podchat-ext](https://github.com/June-szmy/dsh-podchat-ext)
 
 > 设计文档 / 交接 / 更新日志 / 已知问题 → 文末 [文档与现状](#文档与现状)；本项目参考了哪些设计、各借了什么 → [参考与致谢](#参考与致谢)。
 
