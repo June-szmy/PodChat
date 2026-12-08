@@ -1,4 +1,4 @@
-# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.7.5
+# PodChat —— 多 Agent 聊天 WebUI 设计方案 v1.8.0
 
 > **状态：方向冻结，规格继续增补。**
 >
@@ -103,6 +103,7 @@
 | **v1.7.2** | **「谁在说话」**（schema 不变）：① 原文窗前缀不再显示发送人 id —— `context.ts` 加 `lookupSender()`（先查 `members`，查不到用 `getAgent()` 补，带缓存），外部 agent 一律 `【名字·外部】` ② `assemble()` 收 `triggerSource`，`external:<id>` 触发时「## 现在」块也带前缀（以前是裸正文，内部 agent 会当成用户说的）③ `localIPv4()` 过滤 198.18/15（基准测试段，TUN 常占）与 169.254/16（APIPA），设置页不再发连不通的可抄地址。**不动 `members`**（它决定发言池与 @ 匹配）。`accept-provenance` 34 → **40**、`accept-lan` 27 → **28**，**125 套 / 4208 项**。细节 → `docs/changelogs/CHANGELOG-v1.7.2.md` |
 | **v1.7.4** | **残渣 / 门控说话人 / 群聊机制两句 / 建群 0 = 不限**（schema 不变 v14）：① 新增 `core/residue.ts` 的 `stripToolResidue()`，在正文定稿处切掉网关吐回来的工具调用模板（6 个标记、取最早、**围栏与行内代码豁免**、剥尾部裸工具名、前缀须以句末标点收尾否则整条丢、`body.tool_residue` 留痕、不自动重试、流式命中后停止推送）② 新增 `core/speaker.ts` 的 `gateSpeaker()`：门控 prompt 里用户→名字、自己→「我」、别人→名字、外部→`【名字·外部】`、查不到→「某人」（此前是裸 ULID）③ 「群聊机制」两句进 `## 说话约束`（只进群聊），骨架段硬顶 `SKELETON_MAX_CHARS` **900 → 1280**（实测私聊 870 / 群聊 1080，1024 会截掉刚加的两句）④ 外部建群 `chatCreatePerDay = 0` 从「禁建」改成「**不限**」（仍计数），另加单日硬顶 200 与 `EXT_CHAT_DAILY_CAP`；**并入未发版的 v1.7.3** |
 | **v1.7.5** | **外部 agent 能改名 / 改 handle / 删除**（schema 不变 v14）：① 「设置 → 外部」的 agent 行补「改名」（昵称 + @handle，**留空 = 不改**）与「删除」（确认框写清：钥匙全部撤销、退出所有群、记录保留但名字显示「某人」）② 服务端零改动 —— `PUT/DELETE /api/agents/:id` 与 `deleteAgent()`（撤销钥匙 `revoked_reason=agent_deleted`、删游标、删成员行、记忆打 `__agent_deleted__`）本来就在，缺的是入口 |
+| **v1.8.0** | **外部身份当自动化用**（schema 不变 v14；设计稿 `docs/design/20261208/DESIGN-20261208-ext-automation-draft.md` v5）：① **读路径分出「已定稿 / 还在写」**：DTO 非 `done` 才带 `status`，`readCap()` 是唯一计算点（`cap = max(floor, 最早未定稿-1)`），`/read`·`/messages` 默认推进·`extUnread`·`floorOf`·`/wait` 五处共用；`chatStats` 也不再把占位算命 ② **`GET /wait`**：`untilQuiet=1` 时只走 quiet/round_gone/interrupted/timeout（**不看 count**），`roundreg` 加单调 `roundEpoch()` 抓极快轮，`interrupted` 只认入口之后新增 ③ **`GET /agents`**（hosted 目录，受 `structure_actions` 门控）④ **`me.files`** + 新设置 `expose_paths`（回环 ∧ 未开 LAN ∧ 用户开）⑤ `podchat_read` 的 `maxChars`；插件 1.2.0（11 工具） |
 > **本版是定稿。** 之后只有实现过程中发现事实性错误才改，不再因评审意见调整方向。千问三轮意见的采纳对照见 §21。
 > **v0.7 是本会话里六月直接拍的新增能力（§22 识图）**，不是评审推动的方向调整。
 >

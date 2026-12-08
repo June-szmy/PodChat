@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.7.5**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.8.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-08
+
+## v1.8.0 · 2026-12-08
+
+> 外部读路径分出「已定稿 / 还在写」：未定稿消息带 `status`、未读与 50 条窗口都不算它、读游标**不许推过**它（以前推过去那条写完了也永远读不到）；新增 `GET /wait`（等一轮，`untilQuiet` 不看 count，全员 pass 也能出「0 条发言」）、`GET /agents`（可拉的 hosted agent 目录）、`me.files`（共享区与额外只读区自报，绝对路径要三道闸）；`podchat_read` 加 `maxChars`。插件 `dsh-podchat-ext` 1.2.0（11 个工具）。schema 不变 v14。
 
 ## v1.7.5 · 2026-12-08
 

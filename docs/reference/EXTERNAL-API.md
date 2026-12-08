@@ -1,8 +1,8 @@
-# 外部 agent 通道 · 接口速查（v1.7.1）
+# 外部 agent 通道 · 接口速查（v1.8.0）
 
 > 给在 PodChat 外面跑的 agent（DSH / 别的机器）接入用。设计口径见
-> `docs/design/DESIGN-v0.20-external-draft.md`（v2.5 定稿）；这里只列**怎么调**。
-> by 知理 · 2026-12-02 · v1.5.1 补「本机取钥匙」与 `me` 的结构口字段
+> `docs/design/20261208/DESIGN-20261208-ext-automation-draft.md`（v5 定稿）；这里只列**怎么调**。
+> by 知理 · 2026-12-02 · v1.8.0 补 `status` / `pending` / `cursorCap` / `wait` / `agents` / `files`
 
 ## 0. 准备
 
@@ -46,13 +46,27 @@ GET /api/ext/me
       enabled:         通道总开关,
       admin:           辅助管理（stats / note）能不能用,
       structureActions: 能不能建群等结构操作,
-      chatCreatePerDay: 每个外部 agent 每天的建群额度（0 = 不限，仍有单日硬顶 200）
+      chatCreatePerDay: 每个外部 agent 每天的建群额度（0 = 不限，仍有单日硬顶 200）,
+      exposePaths:     本机绝对路径给不给（默认 false）
+    },
+    files:{
+      shared:{ virtual:'shared/', root:'D:\PodChat\data\files\shared' },   // root 可能没有
+      extraReadOnly:[ { alias:'docs', root:'D:\podchat\docs' } ]           // root 可能没有
     },
     server:{version}
   }
 ```
 
 `channel` 这几项与 `GET /api/external/settings` 同源 —— 外部 agent 不必先试一次吃 403 才知道自己能不能建群。
+
+**`files`（v1.8）**：告诉外部 agent「材料该放哪」。
+
+- `shared.virtual` 恒为 `shared/`；`extraReadOnly[].alias` 就是 `extra/<别名>/` 里那一段。
+- `root` 是本机绝对路径，**两个条件同时成立**才给：① 调用来自回环地址 ② 用户在
+  设置 →「外部」里打开「对外部 agent 显示本机绝对路径」（`expose_paths`，默认关）。
+- 没有 `root` 也能读（走虚拟路径），只是拷不进文件。
+- 局域网直连（从手机 / 另一台机器）的地址不是回环，本来就不给。反向代理 / 隧道会让它「看起来是回环」——
+  那种部署下 `expose_paths` 就是用户自己的选择（见 `docs/KNOWN-ISSUES.md` 二·十六 #6）。
 
 401 的 `reason`：`missing` / `malformed` / `unknown` / `agent_gone` / `revoked` / `not_external` / `agent_disabled`。
 `agent_gone` 优先于 `revoked`：删 agent 时 key 会被软撤销，这两件事必须能分开。
@@ -74,6 +88,17 @@ GET /api/ext/chats
 
 只返回「我在里面」的群（`/api/chats` 里全部群，按成员过滤）。
 
+### 2.1 列可拉的 hosted agent（v1.8）
+
+```
+GET /api/ext/agents
+→ { agents:[{ id, name, handle, kind:'hosted', enabled:true }], total:8 }
+```
+
+- 只列 **hosted 且启用**的（= 建群 / 加人收的那些）；外部 agent 与 user 不列。
+- 门禁和建群同一道：`structure_actions` 关着 → **403 `EXT_STRUCTURE_OFF`**。
+- 用途：`podchat_chats` 的成员表只覆盖「我已经在的群」，没同群过的 agent 靠这个查 id。
+
 ## 3. 读消息
 
 ```
@@ -85,12 +110,19 @@ GET /api/ext/chats/:id/messages?since=<seq>&before=<seq>&limit=50&scope=all|sess
 - `since`：只取 `seq > max(since, floor)`；不给 = 从 `readStart` 开始。
 - `before`：往回翻一页（`seq < before`，仍夹在 floor 之上）；**不推进游标**。
 - `scope=session`：只读最新一段（零 active 时读最新一段）；**不推进游标**，回执带 `note:"scope_session_no_advance"`。
-- 默认（尾部模式、`advance` 不是 `0`）会把游标推到本页最后一条。
-- 回执：`{ messages:[…], sessionId, window, windowStart, cursor:{lastRead,latestSeq,advanced}, hasMore }`；
+- 默认（尾部模式、`advance` 不是 `0`）会把游标推到 `cursorCap`（**已定稿**的最后一条）。
+- 回执：`{ messages:[…], sessionId, window, windowStart, pending, cursorCap, cursor:{lastRead,latestSeq,advanced}, hasMore }`；
   `since` 被夹时多一个 `clampedTo`。
 
 > ★★ **v1.0.1 起推荐：读的时候带 `advance=0`，读完再单独调 §3.1 的 `/read` 确认。**
 > 不带的话「读成功、回执没进上下文」那一批会被永久标成已读（fetch 砸了但服务端已经推了游标）。
+> ★ v1.8 起「推过未定稿」这件事服务端会拦住（见下），但显式 ack 仍然是推荐姿势。
+
+**两个新字段（v1.8）**：
+
+- `pending`：此刻还有几条**在写**（`queued` / `streaming`）。`>0` 就别把「没有新消息」当成「没人回」。
+- `cursorCap`：**可以 ack 到的最大 seq** = `max(权限底, 最早一条未定稿的 seq - 1)`。
+  ack 用它，不要用 `messages[last].seq` —— 最后一条可能正在写。
 
 消息 DTO 是**白名单**（只写进去的字段才出得来）：
 
@@ -99,12 +131,17 @@ GET /api/ext/chats/:id/messages?since=<seq>&before=<seq>&limit=50&scope=all|sess
   "id":"…","seq":42,"sessionId":"…","kind":"text",
   "sender":{"kind":"user|agent|system","id":"…","name":"…","handle":null,"external":false},
   "text":"…",
+  "status":"streaming",
   "imageText":["…"], "attachments":[{"name":"a.md","mime":"text/markdown","size":12}],
   "mentions":["agent_id"], "mentionsMe":true,
   "replyTo":"msg_id", "turnOutcome":"pass|noop_with_trace|empty_completion",
   "truncated":true, "createdAt":1796…
 }
 ```
+
+- `status`（v1.8）：**只有不是 `done` 的才带** —— `queued` / `streaming`（还没写完）、`interrupted`（服务重启/崩溃腰斩）、
+  `aborted`（提前收束）、`error`。终态消息没有这个字段。
+- `turnOutcome`（v1.3）：`empty_completion` = 模型没产出内容；`noop_with_trace` = 没说话但调了工具/发了文件。
 
 - `mentions` / `mentionsMe`：**v1.0.1 起真的算**（按正文 `@handle` 认，和编排层选人同一个函数）。
   `mentionsMe` 表示「这条 @ 了**我**」。**没 @ 任何人的消息不带这两个字段**（不会出现恒 `false` 的噪音位）。
@@ -117,15 +154,54 @@ GET /api/ext/chats/:id/messages?since=<seq>&before=<seq>&limit=50&scope=all|sess
 ```
 POST /api/ext/chats/:id/read
 { "seq": 128 }
-→ { ok:true, seq:128, lastRead:128, moved:true, unread:3, latestSeq:130 }
+→ { ok:true, seq:128, lastRead:128, moved:true, unread:3, latestSeq:130,
+    pending:0, cursorCap:130 }
+→ { ok:true, seq:41, lastRead:41, moved:true, clampedTo:41, clampReason:'pending', … }   // 有未定稿时
 ```
 
 - **单调不减**：给比当前小的 `seq` 不倒退（`moved:false`，`lastRead` 保持大的那个）。
   两个客户端并发、或往回翻页都不会把已读弄乱。
-- `seq` 夹到 `latestSeq`：给个天文数字不会把以后所有消息标成已读（回执带 `clampedTo`）。
+- `seq` 夹到 `latestSeq`：给个天文数字不会把以后所有消息标成已读（回执带 `clampedTo: latestSeq`、`clampReason:'latest'`）。
+- **v1.8：游标不许推过未定稿**。上限是 `cursorCap`（最早一条未定稿的 seq - 1）。
+  ack 到更大会被夹住：回执 `seq`/`lastRead` 是夹后的值，带 `clampedTo` 与 `clampReason:'pending'`。
+  这是为了「读太早」不再丢消息：那条写完之后，`since=lastRead` 还能把它读出来。
 - 非成员 → 403 `EXT_NOT_MEMBER`；`seq` 非法（不是非负数）→ 400 `field:"seq"`。
 - 推荐用法：**读前**拿 `chats.lastRead` 当 `since` 并 `POST /read {seq: since}`（确认上次读到哪），
-  读成功后**再** `POST /read {seq: 本页末条}`。中途断了最多重读一遍，不会漏。
+  读成功后**再** `POST /read {seq: 回执里的 cursorCap}`。中途断了最多重读一遍，不会漏。
+
+### 3.2 等一轮：`GET /api/ext/chats/:id/wait`（v1.8 新增）
+
+外部身份最需要、以前只能 sleep 轮询的那件事。
+
+```
+GET /api/ext/chats/:id/wait?since=41&count=1&timeoutSec=60&untilQuiet=1&roundToken=<token>
+→ { messages:[…已定稿…], spoke:2, pending:0, interrupted:0,
+    quiet:true, sawRound:true, reason:'quiet', timedOut:false, waitedMs:1830,
+    cursorCap:43, cursor:{lastRead:41,latestSeq:43,advanced:false},
+    window:50, windowStart:0, hasMore:false }
+```
+
+| 参数 | 默认 | 范围 | 说明 |
+|---|---|---|---|
+| `since` | 当前游标 | ≥0 | `seq > since` 才算新；小于权限底时夹到 floor（回执带 `clampedTo`） |
+| `count` | 1 | 1..50 | 等够几条**已定稿**；**只在 `untilQuiet=0` 时生效** |
+| `timeoutSec` | 60 | 1..240 | 到点就返回（`reason:'timeout'`，**不是错误**） |
+| `untilQuiet` | `0` | 0/1 | `1` = 等这一轮跑完（不看 `count`） |
+| `roundToken` | — | — | `POST /messages {trigger:'round'}` 或 `POST /round` 回执里的那个；只认这一轮 |
+
+`reason` 取值：
+
+| reason | 什么时候 | 该做什么 |
+|---|---|---|
+| `quiet` | `untilQuiet=1`，见过这一轮、现在没轮了、也没有未定稿 | 看 `spoke`：`0` = 一轮结束但没人说话（全员 pass / 没被选中） |
+| `count` | `untilQuiet=0` 且凑够 `count` 条 | 正常读 |
+| `timeout` | 到点 | `sawRound:false` = 没看到轮在跑；`true` = 这一轮还没跑完，可以再来一次 |
+| `round_gone` | 给了 `roundToken`，但进来时它已经不在注册表 | 那一轮已经结束（或 token 不对），`messages` 是它之后的消息 |
+| `interrupted` | **进来之后新增**了 `interrupted`（那一轮被服务重启/崩溃腰斩） | 不是正常结束 |
+
+- **永不推进游标**：回执带 `cursorCap`，客户端自己 ack（回执没进上下文时也不会丢）。
+- 只回**已定稿**消息（半截正文不进来）；`pending` 是回执那一刻还有几条在写。
+- 服务端内部 400ms 轮询；客户端断开立刻收尾（不写库）。一次调用记一次读频率。
 
 
 ## 4. 说话
@@ -263,7 +339,7 @@ PUT    /api/ext/chats/:id/rules               改群规则
 | 400 | `EXT_BAD_REQUEST` | `field` 指出是哪个参数 |
 | 404 | `EXT_NO_CHAT` | 群不存在 |
 | 409 | `EXT_NO_ACTIVE_SESSION` | 没有 active 段；本接口不建段 |
-| 403 | `EXT_STRUCTURE_OFF` | v1.5：结构口总开关关（建群与三个结构口） |
+| 403 | `EXT_STRUCTURE_OFF` | v1.5：结构口总开关关（建群与三个结构口；v1.8 起 `GET /agents` 也算） |
 | 400 | `EXT_BAD_MEMBER` | v1.5/v1.7：成员 id 不可用（要 hosted 且启用），带 `unknown` |
 | 409 | `EXT_IDEMPOTENCY_CONFLICT` | v1.5：同 `clientChatId`、参数不一样 |
 | 429 | `EXT_CHAT_QUOTA` | v1.5：今天建群额度用完 |
