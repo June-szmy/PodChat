@@ -95,6 +95,14 @@
 - 老客户端不用改：新字段全是追加；老服务端上没有 `cursorCap` 时插件退回「最后一条」的老口径（降级不炸）。
 - zcode 那个 MCP（`G:\Z_workspace\zcode-podchat-mcp\podchat-mcp.mjs`）是小嘎自己的代码，本版**没有动** —— 同一口径的 diff 另发给他。
 
+## 发布
+
+- 本地打包 + 签名照做：`backups\release\v1.8.0\`，zip **79,076,051 B（75.4 MB）/ 3033 文件**，
+  sha256 `52ad287d57b277af695ef53976c34fdd315f043f33bd7378f25d1818a350dfe5`；签名与哈希校验通过，便携包验收 **33/33**。
+- **没有传 GitHub release**（六月 2026-12-08 定：先只打包不发）。
+- 配套插件 `dsh-podchat-ext` **v1.2.0 已发**：`releases/tag/v1.2.0`，只挂 `dsh-podchat-ext-v1.2.0.zip`（37,628 B）。
+- dist 已重打、重启并解锁：`/api/health` = `1.8.0 / schema 14`。
+
 ## 验收
 
 - 新增 `accept-ext-pending`(25) / `accept-ext-wait`(33)；
