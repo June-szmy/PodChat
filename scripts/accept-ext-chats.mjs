@@ -482,6 +482,60 @@ try {
       raw.slice(0, 120),
     );
   }
+  // ---------------------------------------------------------------- ⑧ 外部 agent 的改名 / 删除（v1.7.5）
+  console.log('\n--- ⑧ 外部 agent 的改名 / 改 handle / 删除 ---');
+  {
+    /**
+     * ★ v1.7.5：六月报「设置-外部里建完外部 agent 后改不了名字、删不掉」。
+     *   服务端三条路本来就有（`PUT/DELETE /api/agents/:id`），缺的是「外部」页签里的入口；
+     *   这里守两边：接口真的能改能删 + 界面真的接了这两个按钮。
+     */
+    const h1 = uniqueHandle('ea');
+    const a1 = await api('/api/agents', { method: 'POST', ...json({ name: '改删员', handle: h1, kind: 'external' }) });
+    const id1 = a1.body.id;
+    const a2 = await api('/api/agents', { method: 'POST', ...json({ name: '占位外部', handle: uniqueHandle('eb'), kind: 'external' }) });
+    const key1 = (await api('/api/external/keys', { method: 'POST', ...json({ agentId: id1, name: 'k-edit' }) })).body.secret;
+
+    const renamed = await api(`/api/agents/${id1}`, { method: 'PUT', ...json({ name: '改删员二号' }) });
+    ok('★ 外部 agent 能改名', renamed.status === 200 && renamed.body?.name === '改删员二号', JSON.stringify(renamed.body?.name));
+
+    const h2 = uniqueHandle('ec');
+    const rehandled = await api(`/api/agents/${id1}`, { method: 'PUT', ...json({ handle: h2 }) });
+    ok('★ 外部 agent 能改 handle', rehandled.status === 200 && rehandled.body?.handle === h2, JSON.stringify(rehandled.body?.handle));
+
+    const clash = await api(`/api/agents/${id1}`, { method: 'PUT', ...json({ handle: a2.body.handle }) });
+    ok(
+      '★ handle 撞车 → 409 且说清是 handle',
+      clash.status === 409 && clash.body?.conflict === 'handle',
+      JSON.stringify({ s: clash.status, c: clash.body?.conflict }),
+    );
+
+    // 删除前先让它进一个群，删完验「成员表里没它」
+    const g = await api('/api/chats', { method: 'POST', ...json({ kind: 'group', title: '删人探针群', members: [id1], rules: { gate_mode: 'off', agent_can_pass: false, auto_continue: false } }) });
+    const gid = g.body.id;
+    const del = await api(`/api/agents/${id1}`, { method: 'DELETE' });
+    ok('★ 外部 agent 能删除', del.status === 200 && del.body?.ok === true, JSON.stringify(del.body));
+
+    const afterKey = await ext(key1, '/api/ext/me', 'GET');
+    ok(
+      '★★ 删除后它那把钥匙立刻失效（401 agent_gone，不是「没权限」）',
+      afterKey.status === 401 && afterKey.body?.reason === 'agent_gone',
+      JSON.stringify(afterKey.body),
+    );
+
+    const members = (await api(`/api/chats/${gid}`)).body?.members ?? [];
+    ok('★ 删除后从群成员里消失', !members.includes(id1), JSON.stringify(members));
+
+    const src = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/ExternalTab.tsx'), 'utf8');
+    ok(
+      '★★ 界面接线：「外部」页签里有改名 / 删除，且真的调了 updateAgent / deleteAgent',
+      /改名/.test(src) && /删除/.test(src) && /api\.updateAgent\(/.test(src) && /api\.deleteAgent\(/.test(src),
+      '',
+    );
+
+    await api(`/api/chats/${gid}`, { method: 'DELETE' });
+    await api(`/api/agents/${a2.body.id}`, { method: 'DELETE' });
+  }
 } catch (e) {
   ok('脚本自身没炸', false, String(e?.stack ?? e).slice(0, 400));
 } finally {

@@ -31,7 +31,7 @@
 | 工具调用折叠卡片（归属规则 / 游离不丢 / 失败标红 / 并行多工具） | 21 | `scripts/accept-toolcard.mjs` |
 | 手机端会话段抽屉（CSS 覆盖生效 / 只滚一处 / 桌面下拉没被误伤 / 死代码已删） | 10 | `scripts/accept-mobile-sheet.mjs` |
 | 外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致） | 23 | `scripts/accept-ext-audit.mjs` |
-| 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 47 | `scripts/accept-ext-chats.mjs` |
+| 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 54 | `scripts/accept-ext-chats.mjs` |
 | 外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本） | 28 | `scripts/accept-ext-keys.mjs` |
 | v1.6 分档计价（恰等阈值 / 多档取最大 / 档内 NULL 回落 / 缓存按总输入 / 快照与老账 / tiers 三态 / 值域 / 级联删 / 迁移） | 26 | `scripts/accept-price-tiers.mjs` |
 | 外部结构口第二刀（加成员 / 退自己 / 改规则 / created_by；门禁同码、两条并发、带数据迁移） | 36 | `scripts/accept-ext-structure.mjs` |
@@ -135,4 +135,4 @@
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
 
-**合计：127 套 / 4259 项**
+**合计：127 套 / 4266 项**

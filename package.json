@@ -1,6 +1,6 @@
 {
   "name": "podchat",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "private": true,
   "type": "module",
   "description": "多 agent 聊天 WebUI（本地单进程服务）",

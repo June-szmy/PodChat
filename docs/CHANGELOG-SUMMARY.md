@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.7.4**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.7.5**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-08
+
+## v1.7.5 · 2026-12-08
+
+> 「外部」页签里补上外部 agent 的改名 / 改 handle / 删除三个入口（服务端本来就能改能删，缺的是界面）；删除会连带撤销它的钥匙、退出所有群。schema 不变 v14。
 
 ## v1.7.4 · 2026-12-08
 

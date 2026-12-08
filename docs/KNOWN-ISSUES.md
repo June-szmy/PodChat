@@ -257,6 +257,14 @@
 | 5 | **外部建群 `0 = 不限` 但有单日硬顶 200** | 触顶报 429 `EXT_CHAT_DAILY_CAP`（和额度用完的 `EXT_CHAT_QUOTA` 分开） | 防外部 agent 死循环建群撑爆库；硬顶可用 `PODCHAT_EXT_CREATE_HARD_CAP` 覆盖 |
 | 6 | **DSH 插件 1.1.3 的「建群 不限」文案要重启宿主才生效** | 重启前插件仍显示「建群 关」（只是显示，不影响能不能建） | 插件是符号链接进 profile 的，源码改了但宿主不重启还是老行为 |
 
+## 二·十五、v1.7.5 新增的边界（2026-12-08）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **删外部 agent 是「真删」** | 历史消息保留，但发送人查不到名字，界面显示「某人」；它那把钥匙当场 401 `agent_gone` | 和 v0.20 定的删除语义一致：删人保留记录、不追改历史；`deleteAgent()` 会撤销钥匙 `revoked_reason=agent_deleted`、删读游标与成员行、记忆打 `__agent_deleted__` |
+| 2 | **改名不影响历史消息的归属** | 改完所有旧消息都显示新名字（按 id 查） | 说话人名字是渲染时按 `sender_id` 现查的，不是写死在消息体里 |
+| 3 | **「外部」页签能改的只有名字 / handle / 头像** | 人设、provider/model、记忆策略仍要去「Agent」页签 | 外部 agent 没有本站的 provider 与人设，那些字段对它本来就没意义 |
+
 ## 三、按设计不做（不是欠账）
 
 - 消息正文加密（§11.2）
@@ -294,8 +302,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 127 套 / 4259 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「127 套 / 4259 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 127 套 / 4266 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「127 套 / 4266 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

@@ -86,6 +86,15 @@ export function ExternalTab() {
   const [showRevoked, setShowRevoked] = useState(false);
   /** ★ v1.5.1：发钥匙撞 409 时，把已有的活钥匙摆出来 */
   const [conflict, setConflict] = useState<KeyLite[] | null>(null);
+  /**
+   * ★ v1.7.5：外部 agent 的改名 / 改 handle / 删除。
+   *
+   *   以前这里只有「换头像」和「发钥匙」两个按钮 —— 用户在这个页签建完外部 agent 后
+   *   以为改不了名字、也删不掉（其实「Agent」页签里有，但没人会去那里找）。
+   *   服务端三条路本来就有（`PUT/DELETE /api/agents/:id`，删的时候会连带撤销钥匙）。
+   */
+  const [editFor, setEditFor] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({ name: '', handle: '' });
 
   const load = useCallback(async () => {
     const [st, ks, ags] = await Promise.all([api.externalSettings(), api.externalKeys(), api.agents()]);
@@ -133,6 +142,60 @@ export function ExternalTab() {
       setMsg('外部 agent 建好了；下一步给它发一把钥匙');
     } catch (e) {
       setMsg(String(e));
+    }
+  };
+
+  /** 开始改名（把当前值填进草稿） */
+  const startEdit = (a: Agent) => {
+    setEditFor(a.id);
+    setEditDraft({ name: a.name, handle: a.handle ?? '' });
+  };
+
+  /**
+   * 保存改名 / 改 handle。
+   * ★ handle 留空 = 不动（**不**清空）；只在填了而且和原来不同时才放进 patch，
+   *   否则每次保存都会把 handle 改一遍（撞车 409 的假警报）。
+   */
+  const saveEdit = async (a: Agent) => {
+    const name = editDraft.name.trim();
+    if (!name) {
+      setMsg('昵称必填');
+      return;
+    }
+    const patch: { name: string; handle?: string } = { name };
+    const h = editDraft.handle.trim().replace(/^@/, '');
+    if (h && h !== (a.handle ?? '')) patch.handle = h;
+    try {
+      await api.updateAgent(a.id, patch);
+      setEditFor(null);
+      await load();
+      setMsg('改好了');
+    } catch (e) {
+      setMsg(`改名失败：${(e as Error).message}`);
+    }
+  };
+
+  /**
+   * 删除外部 agent。
+   * ★ 文案要说清后果：服务端 `deleteAgent` 会**撤销它所有钥匙**（外部进程立刻 401 `agent_gone`）、
+   *   退出所有群、删掉读游标；聊天记录保留，但那条消息的说话人查不到名字，会显示成「某人」。
+   */
+  const removeAgent = async (a: Agent) => {
+    const yes = window.confirm(
+      `删除外部 agent「${a.name}」？\n\n` +
+        '· 它的钥匙会全部被撤销（正在用的进程会立刻连不上）\n' +
+        '· 它会退出所有群\n' +
+        '· 聊天记录保留，但那边的名字会显示成「某人」\n\n' +
+        '不可恢复。',
+    );
+    if (!yes) return;
+    try {
+      await api.deleteAgent(a.id);
+      if (editFor === a.id) setEditFor(null);
+      await load();
+      setMsg('删掉了');
+    } catch (e) {
+      setMsg(`删除失败：${(e as Error).message}`);
     }
   };
 
@@ -325,7 +388,37 @@ export function ExternalTab() {
             <button className={styles.smallButton} onClick={() => setAvatarFor(avatarFor === a.id ? null : a.id)}>
               换头像
             </button>
+            {/* ★ v1.7.5：改名 / 删除 —— 以前这里只有「换头像」，建完就以为改不了 */}
+            <button className={styles.smallButton} onClick={() => (editFor === a.id ? setEditFor(null) : startEdit(a))}>
+              改名
+            </button>
+            <button className={styles.smallButton} onClick={() => void removeAgent(a)}>
+              删除
+            </button>
           </span>
+          {editFor === a.id && (
+            <div className={styles.row2} style={{ marginTop: 8 }}>
+              <label className={styles.field}>
+                <span className={styles.label}>昵称</span>
+                <input style={{ width: '100%' }} className={styles.input} value={editDraft.name} onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })} autoFocus />
+              </label>
+              <label className={styles.field}>
+                <span className={styles.label}>
+                  @handle <span className={styles.hint}>留空 = 不改；群里 @ 它用</span>
+                </span>
+                <input
+                  style={{ width: '100%' }}
+                  className={styles.input}
+                  value={editDraft.handle}
+                  placeholder="例如 desktop"
+                  onChange={(e) => setEditDraft({ ...editDraft, handle: e.target.value })}
+                />
+              </label>
+              <button className={styles.primaryButton} onClick={() => void saveEdit(a)}>
+                保存
+              </button>
+            </div>
+          )}
           {avatarFor === a.id && (
             <div className={styles.avatarGrid} style={{ marginTop: 8 }}>
               {PRESETS.map((p) => (
