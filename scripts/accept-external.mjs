@@ -413,6 +413,37 @@ try {
     const extChatId = chatWithExt.body?.id;
     ok('④ 造出只含外部 agent 的会话', !!extChatId, JSON.stringify(chatWithExt.body).slice(0, 120));
   }
+
+  // ================================================================ ⑧ v1.8 me.files（文件区自报）
+  console.log('\n--- ⑧ /me 的文件区（expose_paths 两道闸）---');
+  {
+    // 挂一个真的额外只读区，否则「只给别名」这条会在空数组上假绿
+    const extraDir = path.join(ROOT, 'tmp', 'ext-external-extra');
+    fs.mkdirSync(extraDir, { recursive: true });
+    fs.writeFileSync(path.join(extraDir, 'note.md'), '# note\n', 'utf8');
+    const mount = await api('/api/files/extra-roots', { method: 'POST', ...json({ alias: '验收资料', path: extraDir }) });
+    ok('前置：挂上额外只读区', mount.status === 200, JSON.stringify(mount.body).slice(0, 120));
+
+    const me0 = await api('/api/ext/me', { headers: H });
+    ok('★ 默认不显示本机路径（expose_paths 关）', !!me0.body?.files?.shared?.virtual && me0.body?.files?.shared?.root === undefined, JSON.stringify(me0.body?.files));
+    const er0 = me0.body?.files?.extraReadOnly ?? [];
+    ok('★ 额外只读区默认只给别名（不泄露本机路径）', er0.length === 1 && er0[0].alias === '验收资料' && er0[0].root === undefined, JSON.stringify(er0));
+
+    await api('/api/external/settings', { method: 'PUT', ...json({ exposePaths: true }) });
+    const me1 = await api('/api/ext/me', { headers: H });
+    ok('★★ 打开开关 + 回环 + 未开 LAN → 给 shared 的绝对路径', typeof me1.body?.files?.shared?.root === 'string' && me1.body.files.shared.root.endsWith('shared'), JSON.stringify(me1.body?.files?.shared));
+    ok('★★ 额外只读区也带 root（拷贝材料知道放哪了）', me1.body?.files?.extraReadOnly?.[0]?.root === extraDir, JSON.stringify(me1.body?.files?.extraReadOnly));
+
+    // 局域网模式不影响「本机调用」：直连的远程地址是 192.168.x.x（非回环），本来就不给
+    await api('/api/lan', { method: 'PUT', ...json({ enabled: true }) });
+    const me2 = await api('/api/ext/me', { headers: H });
+    ok('★ 开了局域网模式，但调用仍来自回环 + 开关开着 → 照样给（否则本机 DSH 永远拿不到路径）', typeof me2.body?.files?.shared?.root === 'string', JSON.stringify(me2.body?.files?.shared));
+    await api('/api/lan', { method: 'PUT', ...json({ enabled: false }) });
+    await api('/api/external/settings', { method: 'PUT', ...json({ exposePaths: false }) });
+    const me3 = await api('/api/ext/me', { headers: H });
+    ok('★ 关掉开关 → 立刻收回（同一个进程不用重启）', me3.body?.files?.shared?.root === undefined && me3.body?.files?.extraReadOnly?.[0]?.root === undefined, JSON.stringify(me3.body?.files));
+    await api('/api/files/extra-roots/验收资料', { method: 'DELETE' });
+  }
 } catch (e) {
   ok('套件未抛异常', false, String(e?.stack ?? e).slice(0, 200));
 } finally {

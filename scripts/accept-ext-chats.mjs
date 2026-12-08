@@ -536,6 +536,25 @@ try {
     await api(`/api/chats/${gid}`, { method: 'DELETE' });
     await api(`/api/agents/${a2.body.id}`, { method: 'DELETE' });
   }
+
+  // ---------------------------------------------------------------- ⑨ v1.8 agent 目录
+  console.log('\n--- ⑨ agent 目录（GET /api/ext/agents）---');
+  {
+    await api('/api/external/settings', { method: 'PUT', ...json({ structureActions: false }) });
+    const off = await ext(key, '/api/ext/agents');
+    ok('★ 结构口关着 → 403 EXT_STRUCTURE_OFF（和建群同一个码）', off.status === 403 && off.body?.error === 'EXT_STRUCTURE_OFF', JSON.stringify(off.body));
+
+    await api('/api/external/settings', { method: 'PUT', ...json({ structureActions: true }) });
+    const on = await ext(key, '/api/ext/agents');
+    const list = on.body?.agents ?? [];
+    ok('★ 开着时能列（total 与数组长度一致）', on.status === 200 && on.body?.total === list.length && list.length > 0, JSON.stringify({ total: on.body?.total, n: list.length }));
+    ok('★ 每条带 id / name / handle / kind', list.every((x) => typeof x.id === 'string' && typeof x.name === 'string' && x.kind === 'hosted' && 'handle' in x), JSON.stringify(list[0]));
+    const hasExternal = list.some((x) => x.kind !== 'hosted');
+    ok('★ 只列 hosted（外部 agent 不进来：建群收不了它）', !hasExternal, JSON.stringify(list.map((x) => x.kind)));
+    const known = list.find((x) => x.id === hostedIds[0]);
+    ok('★★ 目录里的 id 就是建群能用的那个（拿它建群成功）', !!known && known.id === hostedIds[0], JSON.stringify(known?.id));
+    await api('/api/external/settings', { method: 'PUT', ...json({ structureActions: true }) });
+  }
 } catch (e) {
   ok('脚本自身没炸', false, String(e?.stack ?? e).slice(0, 400));
 } finally {

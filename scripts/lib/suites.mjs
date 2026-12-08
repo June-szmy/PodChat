@@ -68,6 +68,8 @@ export const SUITES = [
    */
   { name: '外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致）', file: 'scripts/accept-ext-audit.mjs', tsx: false },
   { name: '外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发）', file: 'scripts/accept-ext-chats.mjs', tsx: false },
+  { name: 'v1.8 外部读口径：未定稿（status / pending / cursorCap / 夹紧含 floor / 定稿后可读回 / 统计不含占位）', file: 'scripts/accept-ext-pending.mjs', tsx: false },
+  { name: 'v1.8 外部等一轮（count / 超时 / untilQuiet 与抢跑 / pass 0 条 / roundEpoch 抓极快轮 / round_gone / interrupted 快照 / 不推游标）', file: 'scripts/accept-ext-wait.mjs', tsx: false },
   { name: '外部钥匙三件（409 闸门含并发与重启 / 冲突面板真渲染 / 列表默认隐藏已撤销 / 取钥匙脚本）', file: 'scripts/accept-ext-keys.mjs', tsx: false },
   { name: 'v1.6 分档计价（恰等阈值 / 多档取最大 / 档内 NULL 回落 / 缓存按总输入 / 快照与老账 / tiers 三态 / 值域 / 级联删 / 迁移）', file: 'scripts/accept-price-tiers.mjs', tsx: false },
   { name: '外部结构口第二刀（加成员 / 退自己 / 改规则 / created_by；门禁同码、两条并发、带数据迁移）', file: 'scripts/accept-ext-structure.mjs', tsx: false },
