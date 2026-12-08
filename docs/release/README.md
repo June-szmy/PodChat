@@ -73,6 +73,7 @@ node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v
 
 ## 变更记录
 
+- **2026-12-08**：**v1.7.5**（「设置 → 外部」补外部 agent 的改名 / 改 handle / 删除；删除连带撤销钥匙、退群；schema 仍 v14，无迁移。修复类，按六月要求发）。发布目录 `backups\release\v1.7.5\`，zip **79,065,455 B（75.4 MB）/ 3033 文件**，sha256 `59b2e2da33b01fa3afa469581cbefd63b355abf63b3f38d5824b805dcdadb0f4`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.7.5`（只传 zip）**
 - **2026-12-08**：**v1.7.4**（残渣兜底 / 门控说话人 / 群聊机制两句 + 骨架段硬顶 1280 / 外部建群 0 = 不限；**并入未发版的 v1.7.3**；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.7.4\`，zip **79,064,936 B（75.4 MB）/ 3033 文件**，sha256 `6036e430c8893ee7e94e1fb69639167b2b4093293185ac9e59b3975499430417`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.7.4`（只传 zip，签名与哈希留本地）**
 
 - **2026-12-07**：**v1.7.2**（「谁在说话」：外部 agent 的发言在内部 agent 上下文里换成 `【名字·外部】`、「## 现在」块也带前缀；可抄地址过滤 TUN/APIPA 段；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.7.2\`，zip **79,053,018 B（75.4 MB）/ 3029 文件**，sha256 `26fcfed45c92451ded3fc9f7fce7f9bad9228cfec3814ae9cf8f13b9e8c2664f`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.7.2`（只传 zip）**
