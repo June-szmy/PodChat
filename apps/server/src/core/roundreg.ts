@@ -39,6 +39,27 @@ export interface SweptRound {
 
 const registry = new Map<string, Map<string, RoundEntry>>();
 
+/**
+ * ★ v1.8：每个 chat **起过几轮**的单调计数（只增不减，不跟注册表一起清）。
+ *
+ * 为什么需要它：外部 `wait` 要判断「这一轮真的存在过」。只靠 400ms 采样 `activeRounds>0`
+ * 会漏掉「起落都在一拍内」的极快 pass 轮（小克/小嘎/猫猫 2026-12-08 一起指出的）；
+ * 而计数是单调的，入口取个快照、之后只比大小就对时序免疫。
+ *
+ * ★ 进程内、重启归零 —— 和上面那张表同一个寿命。
+ */
+const epochs = new Map<string, number>();
+
+/** 这个 chat 起过多少轮（单调）。 */
+export function roundEpoch(chatId: string): number {
+  return epochs.get(chatId) ?? 0;
+}
+
+/** 某个 token 现在还在注册表里吗（外部 `/wait` 的 `roundToken` 判据）。 */
+export function isRoundActive(chatId: string, token: string): boolean {
+  return registry.get(chatId)?.has(token) ?? false;
+}
+
 function bucket(chatId: string): Map<string, RoundEntry> {
   let m = registry.get(chatId);
   if (!m) {
@@ -49,10 +70,11 @@ function bucket(chatId: string): Map<string, RoundEntry> {
 }
 
 /** 登记一个活跃轮，返回 token。**不互斥** —— 用户连发两条就登记两个。 */
-export function registerRound(chatId: string, opts: { kind: RoundKind; now?: number }): string {
+export function registerRound(chatId: string, opts: { kind: RoundKind; now?: number; token?: string }): string {
   const now = opts.now ?? Date.now();
-  const token = ulid();
+  const token = opts.token ?? ulid();
   bucket(chatId).set(token, { token, kind: opts.kind, startedAt: now, lastTouchAt: now });
+  epochs.set(chatId, roundEpoch(chatId) + 1);
   return token;
 }
 
@@ -93,10 +115,10 @@ export function hasExternalClaim(chatId: string): boolean {
  * 清理僵尸轮：先 sweep，再判「计数 = 0 且没有别的外部 claim」。
  * ★ 同步函数（进程内 Map，无 await），所以不需要 epoch 二次判定。
  */
-export function tryClaimExternalRound(chatId: string, now = Date.now()): string | null {
+export function tryClaimExternalRound(chatId: string, now = Date.now(), token?: string): string | null {
   sweepStaleRounds(now);
   if (activeRounds(chatId) > 0) return null;
-  return registerRound(chatId, { kind: 'external', now });
+  return registerRound(chatId, { kind: 'external', now, token });
 }
 
 /** 清僵尸：心跳停 10 分钟，或总时长超 30 分钟。返回被清的项（调用方负责留痕）。 */
@@ -120,4 +142,5 @@ export function sweepStaleRounds(now = Date.now()): SweptRound[] {
 /** 验收用：清空整个注册表（生产代码不要调）。 */
 export function __resetRoundReg(): void {
   registry.clear();
+  epochs.clear();
 }

@@ -1524,11 +1524,16 @@ export function reconcileStale(): number {
  */
 export function extReadMessages(
   chatId: string,
-  opts: { kinds: readonly string[]; since?: number; before?: number; limit: number; sessionId?: string },
+  opts: { kinds: readonly string[]; since?: number; before?: number; limit: number; sessionId?: string; finalOnly?: boolean },
 ): Message[] {
   const kinds = opts.kinds.map((k) => `'${k}'`).join(',');
   const where = ['chat_id=?', 'deleted=0', `kind IN (${kinds})`];
   const params: (string | number)[] = [chatId];
+  /**
+   * ★ v1.8：`finalOnly` = 只要已定稿（`/wait` 用；读口还给未定稿，只是带 `status`）。
+   *   状态 SQL 从 `core/external.ts` 派生，别在这里另写一份。
+   */
+  if (opts.finalOnly) where.push(`status NOT IN ('queued','streaming')`);
   if (opts.sessionId) {
     where.push('session_id=?');
     params.push(opts.sessionId);

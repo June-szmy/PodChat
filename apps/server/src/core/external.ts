@@ -15,6 +15,23 @@ import { getSetting, setSetting } from './repo.js';
 export const EXT_READ_KINDS = ['text', 'image', 'file', 'sticker'] as const;
 
 /**
+ * 「未定稿」的两个状态（v1.8）。
+ *
+ * ★ 一轮开始就落 `queued` 占位、轮到它变 `streaming`、`turn.ts` 收尾才变 `done`
+ *   （`orchestrator.ts:901` / `turn.ts:483` / `turn.ts:1805`）—— 这中间那条消息**正文是空的**。
+ * ★ 外部读口径必须把它当「还没写完」处理：能看见（带 `status`），但**不许**算未读、
+ *   不许占窗口名额、更不许让读游标推过去（推过去就等于永久丢）。
+ * ★ 只写一处：`readCap()` / `floorOf()` / `extUnread()` / `extCountMessages()` 全读这份。
+ */
+export const EXT_PENDING_STATUSES = ['queued', 'streaming'] as const;
+export const EXT_PENDING_SQL = `status IN (${EXT_PENDING_STATUSES.map((s) => `'${s}'`).join(',')})`;
+export const EXT_FINAL_SQL = `status NOT IN (${EXT_PENDING_STATUSES.map((s) => `'${s}'`).join(',')})`;
+
+function kindSql(): string {
+  return EXT_READ_KINDS.map((k) => `'${k}'`).join(',');
+}
+
+/**
  * 读取窗口的**默认值**（六月 2026-12-02 拍板 50）。
  *
  * ★ v1.5 起可配：`settings.external.read_window`（50..500）。
@@ -75,6 +92,14 @@ export interface ExternalSettings {
   readWindow: number;
   /** 每个外部 agent 每天最多建几个群，默认 5；**0 = 不限**（v1.7.4 起；此前 0 = 禁建）。 */
   chatCreatePerDay: number;
+  /**
+   * ★★ v1.8：**对外显示本机绝对路径**（默认关）。
+   *
+   *   `GET /api/ext/me` 的 `files.root` / `extraReadOnly[].root` 只有它为真时才返回。
+   *   为什么不能只靠「回环地址」判：反向代理/隧道后面 `socket.remoteAddress` 恒为 127.0.0.1，
+   *   `root` 会照漏给远程（小克 2026-12-08 指出的）。所以第三道闸交给用户显式开。
+   */
+  exposePaths: boolean;
 }
 
 function num(key: string, dflt: number, min: number, max: number): number {
@@ -98,6 +123,8 @@ export function getExternalSettings(): ExternalSettings {
     readWindow: extReadWindow(),
     /** ★ v1.7.4：**0 = 不限**（v1.7.4 前是 0 = 禁建）；缺省 5、上限 50。不限时仍有单日硬顶，见 api/ext.ts */
     chatCreatePerDay: num('external.chat_create_per_day', 5, 0, 50),
+    /** ★ v1.8：对外显示本机绝对路径，默认**关** */
+    exposePaths: (getSetting('external.expose_paths')?.plain ?? '0') === '1',
   };
 }
 
@@ -113,6 +140,7 @@ export function setExternalSettings(patch: Partial<ExternalSettings>): ExternalS
     setSetting('external.read_window', { plain: String(clampInt(patch.readWindow, EXT_READ_WINDOW_MIN, EXT_READ_WINDOW_MAX)) });
   }
   if (patch.chatCreatePerDay !== undefined) setSetting('external.chat_create_per_day', { plain: String(clampInt(patch.chatCreatePerDay, 0, 50)) });
+  if (patch.exposePaths !== undefined) setSetting('external.expose_paths', { plain: patch.exposePaths ? '1' : '0' });
   return getExternalSettings();
 }
 
@@ -174,7 +202,7 @@ export function floorOf(chatId: string, agentId: string, opts: { scope?: 'all' |
     | { joined_seq: number }
     | undefined)?.joined_seq ?? 0;
 
-  const kinds = EXT_READ_KINDS.map((k) => `'${k}'`).join(',');
+  const kinds = kindSql();
   const sessionFilter = opts.scope === 'session' && opts.sessionId ? 'AND session_id = ?' : '';
   const params: (string | number)[] = opts.scope === 'session' && opts.sessionId ? [chatId, opts.sessionId] : [chatId];
   /** ★ v1.5：窗口现读设置（默认 50，可配到 500） */
@@ -182,7 +210,7 @@ export function floorOf(chatId: string, agentId: string, opts: { scope?: 'all' |
   const rows = db
     .prepare(
       `SELECT seq FROM messages
-        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kinds}) ${sessionFilter}
+        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kinds}) AND ${EXT_FINAL_SQL} ${sessionFilter}
         ORDER BY seq DESC LIMIT ${win + 1}`,
     )
     .all(...params) as unknown as { seq: number }[];
@@ -207,13 +235,83 @@ export function windowBounds(
  */
 export function extUnread(chatId: string, agentId: string, cursor: number): number {
   const floor = floorOf(chatId, agentId);
-  const kinds = EXT_READ_KINDS.map((k) => `'${k}'`).join(',');
   const row = getDb()
     .prepare(
       `SELECT COUNT(*) AS n FROM messages
-        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kinds})
+        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kindSql()}) AND ${EXT_FINAL_SQL}
           AND seq > ? AND (sender_id IS NULL OR sender_id <> ?)`,
     )
     .get(chatId, Math.max(cursor, floor), agentId) as { n: number };
+  return row.n;
+}
+
+export interface ReadCap {
+  /** 权限底（排他）：`seq > floor` 才看得见。 */
+  floor: number;
+  /** 群里最新 seq（含不可读 kinds）。 */
+  latestSeq: number;
+  /**
+   * ★★ 读游标**最多**能推到哪。
+   *
+   * `cap = max(floor, 最早一条未定稿的 seq - 1)`。
+   *   · 为什么不取「最后一条已定稿的 seq」：#41 定稿、#42 正在写、#43 用户新消息时，
+   *     按「最后一条已定稿」能推到 43 → **#42 写完了也永远读不到**（小嘎 2026-12-08 的真事故）。
+   *   · 为什么取 `max(floor, …)`：占位滑出 50 条窗口后 `最早-1` 会低于 `floor`，
+   *     不夹的话游标会被钉在窗口外永远不动（小克/小嘎/猫猫三人指出的）。
+   */
+  cap: number;
+  /** 此刻**可见**的未定稿条数（`seq > floor`）。 */
+  pending: number;
+  /** 最早一条未定稿的 seq（没有就 null）。 */
+  firstPendingSeq: number | null;
+}
+
+/**
+ * v1.8：读口径的**唯一**计算点（`/read`、`/messages` 默认推进、`extUnread`、`floorOf`、`/wait` 都从这里派生）。
+ *
+ * ★ 别在调用点自己算「最早未定稿 - 1」：四处各算一遍就是下一次口径漂移（小嘎第一轮的原话）。
+ */
+export function readCap(
+  chatId: string,
+  agentId: string,
+  opts: { scope?: 'all' | 'session'; sessionId?: string } = {},
+): ReadCap {
+  const floor = floorOf(chatId, agentId, opts);
+  const sessionFilter = opts.scope === 'session' && opts.sessionId ? 'AND session_id = ?' : '';
+  const params: (string | number)[] = [chatId, floor];
+  if (opts.scope === 'session' && opts.sessionId) params.push(opts.sessionId);
+  const rows = getDb()
+    .prepare(
+      `SELECT seq FROM messages
+        WHERE chat_id = ? AND deleted = 0 AND kind IN (${kindSql()}) AND ${EXT_PENDING_SQL}
+          AND seq > ? ${sessionFilter}
+        ORDER BY seq ASC`,
+    )
+    .all(...params) as unknown as { seq: number }[];
+  const firstPendingSeq = rows.length ? rows[0]!.seq : null;
+  const latestSeq = (getDb().prepare('SELECT COALESCE(MAX(seq),0) AS n FROM messages WHERE chat_id = ?').get(chatId) as { n: number }).n;
+  const cap = firstPendingSeq == null ? latestSeq : Math.max(floor, firstPendingSeq - 1);
+  return { floor, latestSeq, cap: Math.min(cap, latestSeq), pending: rows.length, firstPendingSeq };
+}
+
+/** v1.8：可读消息计数（`/wait` 用）。`status` 选 `final` / `pending` / `interrupted`。 */
+export function extCountMessages(
+  chatId: string,
+  opts: { since?: number; sessionId?: string; status: 'final' | 'pending' | 'interrupted' },
+): number {
+  const extra = opts.status === 'final' ? EXT_FINAL_SQL : opts.status === 'pending' ? EXT_PENDING_SQL : "status = 'interrupted'";
+  const where = ['chat_id=?', 'deleted=0', `kind IN (${kindSql()})`, extra];
+  const params: (string | number)[] = [chatId];
+  if (opts.since !== undefined) {
+    where.push('seq > ?');
+    params.push(opts.since);
+  }
+  if (opts.sessionId) {
+    where.push('session_id=?');
+    params.push(opts.sessionId);
+  }
+  const row = getDb()
+    .prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${where.join(' AND ')}`)
+    .get(...params) as { n: number };
   return row.n;
 }

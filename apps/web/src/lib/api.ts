@@ -209,6 +209,7 @@ export const api = {
       structureActions: boolean;
       readWindow: number;
       chatCreatePerDay: number;
+      exposePaths: boolean;
     }>('/api/external/settings'),
   setExternalSettings: (
     patch: Partial<{
@@ -220,6 +221,7 @@ export const api = {
       structureActions: boolean;
       readWindow: number;
       chatCreatePerDay: number;
+      exposePaths: boolean;
     }>,
   ) =>
     req<{
@@ -232,6 +234,7 @@ export const api = {
       structureActions: boolean;
       readWindow: number;
       chatCreatePerDay: number;
+      exposePaths: boolean;
     }>('/api/external/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   externalKeys: () =>
     req<{

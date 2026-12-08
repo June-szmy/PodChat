@@ -8,7 +8,7 @@
 // Executive Produced by June
 import { getDb } from '../db/index.js';
 import { chatRules, getAgent, getChat, listMembers } from './repo.js';
-import { getExternalSettings } from './external.js';
+import { EXT_FINAL_SQL, getExternalSettings } from './external.js';
 
 /**
  * ★★ v1.1：L3 辅助管理的门控 —— **全局 ∧ 本群**，两级都为真才放行。
@@ -57,10 +57,16 @@ export interface ChatStats {
 export function chatStats(chatId: string, days: number): ChatStats {
   const db = getDb();
   const since = Date.now() - days * 24 * 60 * 60 * 1000;
+  /**
+   * ★ v1.8：统计**不算未定稿**。一轮开始就落的 `queued/streaming` 占位（正文为空）如果算进去，
+   *   「消息量」「按天分桶」「谁说得最多」三个数会一起虚高（评审三人指到同一处）。
+   *   状态 SQL 从 `core/external.ts` 派生，别在这里另写一份。
+   */
+  const FINAL = EXT_FINAL_SQL;
 
   // --- 消息量 ---
   const kinds = db
-    .prepare(`SELECT kind, COUNT(*) AS n FROM messages WHERE chat_id=? AND deleted=0 AND created_at>=? GROUP BY kind`)
+    .prepare(`SELECT kind, COUNT(*) AS n FROM messages WHERE chat_id=? AND deleted=0 AND created_at>=? AND ${FINAL} GROUP BY kind`)
     .all(chatId, since) as unknown as { kind: string; n: number }[];
   const byKind: Record<string, number> = {};
   let total = 0;
@@ -77,7 +83,7 @@ export function chatStats(chatId: string, days: number): ChatStats {
   const perDay = db
     .prepare(
       `SELECT date(created_at/1000, 'unixepoch', 'localtime') AS d, COUNT(*) AS n
-         FROM messages WHERE chat_id=? AND deleted=0 AND created_at>=?
+         FROM messages WHERE chat_id=? AND deleted=0 AND created_at>=? AND ${FINAL}
         GROUP BY d ORDER BY d`,
     )
     .all(chatId, since) as unknown as { d: string; n: number }[];
@@ -86,7 +92,7 @@ export function chatStats(chatId: string, days: number): ChatStats {
   const speakerRows = db
     .prepare(
       `SELECT sender_id AS id, COUNT(*) AS n FROM messages
-        WHERE chat_id=? AND deleted=0 AND created_at>=? AND sender_kind='agent' AND kind='text' AND sender_id IS NOT NULL
+        WHERE chat_id=? AND deleted=0 AND created_at>=? AND sender_kind='agent' AND kind='text' AND sender_id IS NOT NULL AND ${FINAL}
         GROUP BY sender_id ORDER BY n DESC LIMIT 20`,
     )
     .all(chatId, since) as unknown as { id: string; n: number }[];

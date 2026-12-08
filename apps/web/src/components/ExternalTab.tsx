@@ -42,6 +42,8 @@ interface ExtSettings {
   readWindow: number;
   /** ★ v1.5：每个外部 agent 每天最多建几个群；v1.7.4 起 0 = 不限（此前 0 = 禁建） */
   chatCreatePerDay: number;
+  /** ★ v1.8：对外显示本机绝对路径（默认关）—— `GET /api/ext/me` 的 files.root 只在它为真时给 */
+  exposePaths: boolean;
 }
 
 interface KeyRow {
@@ -64,6 +66,7 @@ const DEFAULTS: ExtSettings = {
   structureActions: false,
   readWindow: 50,
   chatCreatePerDay: 5,
+  exposePaths: false,
 };
 
 export function ExternalTab() {
@@ -119,6 +122,7 @@ export function ExternalTab() {
         structureActions: r.structureActions,
         readWindow: r.readWindow,
         chatCreatePerDay: r.chatCreatePerDay,
+        exposePaths: r.exposePaths,
       });
       setMsg('已保存（运行时生效，不用重启）');
     } catch (e) {
@@ -364,6 +368,20 @@ export function ExternalTab() {
           />
           <span className={styles.hint}>0 = 不限（单日仍有 200 个的硬顶）；计数在进程内，重启清零</span>
         </label>
+      </div>
+
+      <div className={styles.sectionTitle} style={{ marginTop: 18 }}>
+        文件区（v1.8）
+      </div>
+      <label className={styles.checkboxRow} style={{ marginBottom: 8 }}>
+        <input type="checkbox" checked={s.exposePaths} onChange={(e) => void save({ exposePaths: e.target.checked })} />
+        <span>
+          对外部 agent 显示本机绝对路径（关着时 <code>GET /api/ext/me</code> 只给 <code>shared/</code> 与别名）
+        </span>
+      </label>
+      <div className={styles.hint} style={{ marginBottom: 8 }}>
+        开着 = 外部 agent 能知道共享区和额外只读区在磁盘上的哪个目录，方便它把材料拷进去；
+        关着它照样能按 <code>shared/…</code>、<code>extra/&lt;别名&gt;/…</code> 读。默认关。
       </div>
 
       <div className={styles.sectionTitle} style={{ marginTop: 18 }}>

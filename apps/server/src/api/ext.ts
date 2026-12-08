@@ -8,6 +8,8 @@
 // Created by Zhili
 // Executive Produced by June
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import path from 'node:path';
+import { dataDir } from '../config.js';
 import {
   addMember,
   advanceCursor,
@@ -25,6 +27,7 @@ import {
   insertExternalKey,
   lastAgentMessage,
   latestSession,
+  listAgents,
   listChats,
   listExternalKeys,
   listMembers,
@@ -33,7 +36,6 @@ import {
   removeMember,
   resolveExtSendSession,
   revokeExternalKey,
-  setCursor,
   setMessageRoundToken,
   touchExternalKey,
 } from '../core/repo.js';
@@ -41,12 +43,26 @@ import { toMessageDtoForWire } from '../core/dto.js';
 import { userName } from '../core/user.js';
 import { noteSystem, startRoundFromMessage } from '../core/orchestrator.js';
 import { matchMentions } from '../core/strategy.js';
-import { sweepStaleRounds, tryClaimExternalRound, unregisterRound } from '../core/roundreg.js';
+import { sweepStaleRounds, tryClaimExternalRound, unregisterRound, activeRounds, isRoundActive, roundEpoch } from '../core/roundreg.js';
+import { readExtraRoots } from '../core/extrapaths.js';
+import { isLoopbackAddress } from '../core/lan.js';
 import { ulid } from '../core/ulid.js';
 import { logExtAdmin, payloadFingerprint, findRecentChatCreate } from '../core/extaudit.js';
 import { adminGate, chatStats, findExternalNote } from '../core/extadmin.js';
 import { broadcast } from './ws.js';
-import { EXT_READ_KINDS, extUnread, generateExternalKey, getExternalSettings, hashExternalKey, looksLikeExternalKey, setExternalSettings, windowBounds } from '../core/external.js';
+import {
+  EXT_READ_KINDS,
+  extCountMessages,
+  extReadWindow,
+  extUnread,
+  generateExternalKey,
+  getExternalSettings,
+  hashExternalKey,
+  looksLikeExternalKey,
+  readCap,
+  setExternalSettings,
+  windowBounds,
+} from '../core/external.js';
 import type { Agent, Chat, ChatRules, Message } from '../core/types.js';
 
 const READ_PER_MIN = 120;
@@ -176,6 +192,15 @@ function toExtMessageDto(m: Message, agents: Map<string, Agent>, viewerId?: stri
     kind: m.kind,
     sender: senderOf(m, agents),
     text: body.text ?? '',
+    /**
+     * ★★ v1.8：**未定稿的才带 `status`**（`queued` / `streaming`），终态不带。
+     *
+     *   为什么必须带：一轮开始时 orchestrator 就给每个 speaker 落一条 `body.text=''` 的占位
+     *   （`orchestrator.ts:901`），一直到 `turn.ts:1805` 才有正文。以前外部读到它只能渲染成「（空）」，
+     *   于是「还在写」和「没回」分不开（小嘎 2026-12-08 误判两轮）。
+     *   `interrupted / aborted / error` 也带 —— 它们有正文，但客户端能标「被中断 / 提前收束 / 出错」。
+     */
+    ...(m.status !== 'done' ? { status: m.status } : {}),
     ...(body.imageText?.length ? { imageText: body.imageText } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(mentions.length ? { mentions, mentionsMe: !!viewerId && mentions.includes(viewerId) } : {}),
@@ -377,6 +402,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       structureActions: boolean;
       readWindow: number;
       chatCreatePerDay: number;
+      exposePaths: boolean;
     }>;
   }>('/api/external/settings', async (req) => ({ ok: true, ...setExternalSettings(req.body ?? {}) }));
 
@@ -531,10 +557,18 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
             console.warn('[ext] sweep 清掉僵尸轮 ' + JSON.stringify(s));
             void noteSystem(chat.id, session.id, s.token, '⚠️ 清掉一个 10 分钟没有进展的轮次（外部通道恢复可用）');
           }
-          claim = tryClaimExternalRound(chat.id);
+          /**
+           * ★★ v1.8：**先用外部回执里那个 `roundToken` 占住注册表**，不再是两个 ULID。
+           *
+           *   以前 `claim` 和回执里的 `roundToken` 是两个不同的 id（`tryClaimExternalRound` 自己生成一个，
+           *   回执又生成一个），于是外部拿着回执里的 token 根本查不到「这一轮还在不在」——
+           *   `/wait?roundToken=` 一进门就判成 `round_gone`（验收抓到的）。
+           *   现在同一个：注册表 key = 消息上的 `round_token` = 回执里的 `roundToken`。
+           */
+          roundToken = ulid();
+          claim = tryClaimExternalRound(chat.id, Date.now(), roundToken);
           if (!claim) reason = 'busy';
           else {
-            roundToken = ulid();
             try {
               setMessageRoundToken(msg.id, roundToken);
             } catch (e) {
@@ -694,13 +728,14 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       console.warn('[ext] sweep 清掉僵尸轮 ' + JSON.stringify(s));
       void noteSystem(chat.id, session.id, s.token, '⚠️ 清掉一个 10 分钟没有进展的轮次（外部通道恢复可用）');
     }
-    const claim = tryClaimExternalRound(chat.id);
+    /** ★ v1.8：注册表 key 就用回执里这个 `roundToken`（`/wait?roundToken=` 才查得到） */
+    const roundToken = ulid();
+    const claim = tryClaimExternalRound(chat.id, Date.now(), roundToken);
     if (!claim) {
       audit(false, 'busy');
       return { started: false, reason: 'busy' };
     }
     recordTrigger(chat.id);
-    const roundToken = ulid();
 
     /**
      * pick_json 挂哪条：优先这个外部 agent 最近一条消息；
@@ -772,13 +807,29 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
     const latest = maxSeq(chat.id);
     const wanted = Math.min(Math.floor(raw), latest);
-    const r = advanceCursor(chat.id, agent.id, wanted);
+    /**
+     * ★★ v1.8：**游标不许推过未定稿**。
+     *
+     *   只夹 `latestSeq` 是不够的：#42 正在写、#43 已经定稿时，ack 43 会让 #42 写完了也永远读不到
+     *   （小嘎 2026-12-08 的真事故：读完默认读只报「没有新消息」）。
+     *   上限 = `readCap().cap`（最早一条未定稿 - 1，且不低于 floor）。
+     *   ★ 卡住时不放行（等 N 秒就当他定稿）—— 那等于重新丢消息，评审三人明确反对。
+     */
+    const rc = readCap(chat.id, agent.id);
+    const cursor = getCursor(chat.id, agent.id);
+    const capped = wanted > rc.cap;
+    const target = capped ? Math.max(rc.cap, cursor) : wanted;
+    const r = advanceCursor(chat.id, agent.id, target);
+    const clampReason = capped ? 'pending' : wanted !== Math.floor(raw) ? 'latest' : null;
     return {
       ok: true,
-      seq: wanted,
+      seq: target,
       lastRead: r.lastRead,
       moved: r.moved,
-      ...(wanted !== Math.floor(raw) ? { clampedTo: latest } : {}),
+      ...(clampReason ? { clampedTo: target, clampReason } : {}),
+      /** v1.8：此刻还有几条在写（>0 就别指望「没新消息」== 没人回） */
+      pending: rc.pending,
+      cursorCap: rc.cap,
       unread: extUnread(chat.id, agent.id, r.lastRead),
       latestSeq: latest,
     };
@@ -790,6 +841,24 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     if (!a.ok) return fail(reply, a.fail);
     const { agent, keyId, keyPrefix } = a.auth;
     const s = getExternalSettings();
+    /**
+     * ★★ v1.8：**文件区自报**（§3.4）。
+     *
+     *   `root` = 本机绝对路径。三道闸同时成立才给：① 回环地址 ② 没开局域网模式 ③ 用户开了
+     *   `external.expose_paths`（默认关）。少一道就能从反代/隧道后面漏出去（小克 2026-12-08）。
+     *   拿不到 `root` 时只给 `virtual` / `alias` —— 够它读（agent 走 `extra/<别名>/`），不够它拷。
+     */
+    /**
+     * ★★ v1.8：**两道闸** —— 开关（用户显式同意）+ 调用来自回环。
+     *
+     *   曾加过第三道「没开局域网模式」，验收时发现它把功能在**最常见的配置里关死了**
+     *   （本机开着局域网给手机用 → 连本地 DSH 都拿不到路径）。局域网直连的地址本来就是
+     *   `192.168.x.x`、天然不是回环；只有反向代理/隧道会让它「看起来是回环」，
+     *   而那种部署里 `expose_paths` 就是用户自己的选择 —— 写进 KNOWN-ISSUES 二·十六 #6，不再多加一道。
+     */
+    const canExposeRoot = s.exposePaths && isLoopbackAddress(req.socket?.remoteAddress);
+    const extraRoots = readExtraRoots().map((r) => ({ alias: r.alias, ...(canExposeRoot ? { root: r.path } : {}) }));
+    const sharedRoot = path.join(dataDir(), 'files', 'shared');
     return {
       agent: { id: agent.id, name: agent.name, handle: agent.handle, kind: agent.kind },
       key: { id: keyId, prefix: keyPrefix },
@@ -798,12 +867,18 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
        *   ★ 全局开关关着 → 空数组（它自己就能判断「我能不能写笔记」，不用试探着调一次再收 403）。
        * ★ v1.5.1：`structureActions` / `chatCreatePerDay` 同理 —— 外部 agent 查自己能不能建群、
        *   今天还剩几个额度。以前这里没有，它只能试一次吃 403 `EXT_STRUCTURE_OFF`。
+       * ★ v1.8：`exposePaths` 是「本机路径给不给」那个开关的当前值（`files` 块据此变化）。
        */
       channel: {
         enabled: s.enabled,
         admin: s.allowAdmin,
         structureActions: s.structureActions,
         chatCreatePerDay: s.chatCreatePerDay,
+        exposePaths: s.exposePaths,
+      },
+      files: {
+        shared: { virtual: 'shared/', ...(canExposeRoot ? { root: sharedRoot } : {}) },
+        extraReadOnly: extraRoots,
       },
       server: { version: deps.version },
     };
@@ -1405,6 +1480,152 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     };
   });
 
+  /**
+   * ★★ v1.8：**只读 agent 目录**（§3.3）。
+   *
+   *   外部身份建群/加人要的是 hosted agent 的**完整 id**，而 `GET /api/ext/chats` 只回「我在里面」
+   *   的群的成员表 —— 没同群过的 agent 就查不到（小嘎 2026-12-08 第 3 条）。
+   *   ★ 门禁和建群同一道：`structure_actions` 关着回 `EXT_STRUCTURE_OFF`。理由：这些 id 只用来建群，
+   *     结构口关着时列出来也没地方用（评审三人一致）。
+   *   ★ 只列 `kind='hosted' && enabled`（= 建群能收的那些）；`user` 不是 agent，不列。
+   */
+  app.get('/api/ext/agents', async (req, reply) => {
+    const a = authenticate(req);
+    if (!a.ok) return fail(reply, a.fail);
+    const { agent } = a.auth;
+    if (rateLimited(agent.id, 'read')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+    const settings = getExternalSettings();
+    if (!settings.structureActions) return extError(reply, 403, 'EXT_STRUCTURE_OFF', { chatId: null });
+
+    const all = listAgents().filter((x) => x.kind === 'hosted' && x.enabled);
+    return {
+      agents: all.map((x) => ({ id: x.id, name: x.name, handle: x.handle, kind: 'hosted', enabled: true })),
+      total: all.length,
+    };
+  });
+
+  /**
+   * ★★ v1.8：**等一轮**（§3.2）。外部身份用它替代 sleep 45/60/90/150 秒。
+   *
+   * 返回条件（先到先得，见 DESIGN-20261208 定稿 v5 §3.2）：
+   *   · `round_gone` —— 给了 `roundToken` 但入口时它就不在注册表里（那一轮已经结束/从没开过）
+   *   · `interrupted` —— 入口之后**新增**了 `interrupted`（等的时候那一轮被重启/崩溃腰斩）
+   *   · `quiet` —— `untilQuiet=1` 且「见过轮」且现在没轮、没有未定稿（**不看 count**，全员 pass 也能出 0 条）
+   *   · `count` —— `untilQuiet=0` 时凑够 `count` 条已定稿
+   *   · `timeout` —— 到时间（不是错误）
+   *
+   * ★ 永不推进游标（回执没进上下文也不能丢）；客户端拿 `cursorCap` 自己 ack。
+   * ★ 只回**已定稿**消息（半截正文会误导调用方）。
+   */
+  app.get<{
+    Params: { id: string };
+    Querystring: { since?: string; count?: string; timeoutSec?: string; untilQuiet?: string; roundToken?: string };
+  }>('/api/ext/chats/:id/wait', async (req, reply) => {
+    const a = authenticate(req);
+    if (!a.ok) return fail(reply, a.fail);
+    const { agent } = a.auth;
+    if (rateLimited(agent.id, 'read')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+
+    const chat = getChat(req.params.id);
+    if (!chat) return extError(reply, 404, 'EXT_NO_CHAT', { chatId: req.params.id });
+    if (!memberOf(chat.id, agent.id)) return extError(reply, 403, 'EXT_NOT_MEMBER', { chatId: chat.id });
+
+    const q = req.query ?? {};
+    const num = (v: string | undefined, dflt: number | undefined): number | undefined => {
+      if (v === undefined || v === '') return dflt;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.floor(n) : Number.NaN;
+    };
+    const sinceRaw = num(q.since, undefined);
+    const countRaw = num(q.count, 1);
+    const timeoutRaw = num(q.timeoutSec, 60);
+    if (Number.isNaN(sinceRaw as number) || Number.isNaN(countRaw as number) || Number.isNaN(timeoutRaw as number) || (sinceRaw !== undefined && sinceRaw < 0)) {
+      return extError(reply, 400, 'EXT_BAD_REQUEST', { field: sinceRaw === undefined || Number.isFinite(sinceRaw) ? 'count/timeoutSec' : 'since' });
+    }
+    const untilQuiet = q.untilQuiet === '1';
+    const roundToken = typeof q.roundToken === 'string' && q.roundToken.trim() ? q.roundToken.trim() : null;
+    const countWanted = Math.min(50, Math.max(1, countRaw as number));
+    const timeoutMs = Math.min(240, Math.max(1, timeoutRaw as number)) * 1000;
+
+    const cursor = getCursor(chat.id, agent.id);
+    const rc0 = readCap(chat.id, agent.id);
+    const since = Math.max(sinceRaw ?? cursor, rc0.floor);
+    const startedAt = Date.now();
+    const epochAtEntry = roundEpoch(chat.id);
+    /** ★ 入口快照：旧 `interrupted` 积压（重启当天）不算「等的时候被腰斩」 */
+    const interruptedAtEntry = extCountMessages(chat.id, { since, status: 'interrupted' });
+
+    let sawRound = false;
+    let everActive = false;
+    let closed = false;
+    reply.raw.on('close', () => {
+      if (!reply.raw.writableEnded) closed = true;
+    });
+
+    let reason: 'round_gone' | 'interrupted' | 'quiet' | 'count' | 'timeout' | 'closed' = 'timeout';
+    for (;;) {
+      if (closed) {
+        reason = 'closed';
+        break;
+      }
+      const rc = readCap(chat.id, agent.id);
+      const finalCount = extCountMessages(chat.id, { since, status: 'final' });
+      const interruptedNow = extCountMessages(chat.id, { since, status: 'interrupted' });
+      const busy = roundToken ? isRoundActive(chat.id, roundToken) : activeRounds(chat.id) > 0;
+      if (roundToken) {
+        if (busy) everActive = true;
+        else if (!everActive) {
+          reason = 'round_gone';
+          break;
+        }
+      }
+      if (busy || rc.pending > 0 || roundEpoch(chat.id) > epochAtEntry) sawRound = true;
+      if (interruptedNow > interruptedAtEntry) {
+        reason = 'interrupted';
+        break;
+      }
+      if (untilQuiet) {
+        if (sawRound && !busy && rc.pending === 0) {
+          reason = 'quiet';
+          break;
+        }
+      } else if (finalCount >= countWanted) {
+        reason = 'count';
+        break;
+      }
+      if (Date.now() - startedAt >= timeoutMs) {
+        reason = 'timeout';
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    const rc = readCap(chat.id, agent.id);
+    const rows = extReadMessages(chat.id, { kinds: EXT_READ_KINDS, since, limit: 50, finalOnly: true });
+    const agents = agentMapFor(chat.id);
+    const messages = rows.map((m) => toExtMessageDto(m, agents, agent.id));
+    const spoke = extCountMessages(chat.id, { since, status: 'final' });
+    return {
+      messages,
+      /** 这次等到的已定稿条数（可以是 0：一轮跑完没人说话） */
+      spoke,
+      pending: rc.pending,
+      interrupted: extCountMessages(chat.id, { since, status: 'interrupted' }),
+      quiet: !(roundToken ? isRoundActive(chat.id, roundToken) : activeRounds(chat.id) > 0),
+      sawRound,
+      reason,
+      timedOut: reason === 'timeout',
+      waitedMs: Date.now() - startedAt,
+      window: extReadWindow(),
+      windowStart: rc.floor,
+      /** 客户端该 ack 到哪（永不自动推进） */
+      cursorCap: rc.cap,
+      cursor: { lastRead: getCursor(chat.id, agent.id), latestSeq: rc.latestSeq, advanced: false },
+      ...(sinceRaw !== undefined && sinceRaw < rc.floor ? { clampedTo: rc.floor } : {}),
+      hasMore: rows.length >= 50,
+    };
+  });
+
   app.get<{ Params: { id: string }; Querystring: { since?: string; before?: string; limit?: string; scope?: string; advance?: string } }>(
     '/api/ext/chats/:id/messages',
     async (req, reply) => {
@@ -1437,11 +1658,12 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       if (scope === 'session' && !session) return extError(reply, 409, 'EXT_NO_ACTIVE_SESSION', { chatId: chat.id });
 
       const cursor = getCursor(chat.id, agent.id);
-      const wb = windowBounds(chat.id, agent.id, cursor, { scope, sessionId: scope === 'session' ? session?.id : undefined });
-      const floor = wb.floor;
+      /** v1.8：权限底与游标上限都从 `readCap()` 来（未定稿不占窗口名额、不许被游标越过） */
+      const rc = readCap(chat.id, agent.id, { scope, sessionId: scope === 'session' ? session?.id : undefined });
+      const floor = rc.floor;
 
       // since 缺省 → readStart；显式更小 → 夹到 floor
-      const start = since === undefined ? wb.readStart : Math.max(since, floor);
+      const start = since === undefined ? Math.max(cursor, floor) : Math.max(since, floor);
       const beforeSeq = before === undefined ? undefined : Math.max(before, floor + 1);
 
       const rows = extReadMessages(chat.id, {
@@ -1455,18 +1677,29 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       const messages = rows.map((m) => toExtMessageDto(m, agents, agent.id));
 
       // 只在尾部模式（没给 since/before）推进游标；before 永不推进
-      const advanced = q.advance !== '0' && since === undefined && before === undefined && rows.length > 0;
+      const wantAdvance = q.advance !== '0' && since === undefined && before === undefined && rows.length > 0;
       const lastSeq = rows.length ? rows[rows.length - 1]!.seq : null;
-      if (advanced && lastSeq != null) setCursor(chat.id, agent.id, lastSeq);
+      /**
+       * ★★ v1.8：默认推进也要夹 `rc.cap`（和 `POST /read` 同一个上限）。
+       *   不夹的话「默认读」会替客户端把游标推过正在写的那条 —— 那条写完了就再也读不到。
+       *   `Math.max(rc.cap, cursor)` 保证只前进不倒退（`advanceCursor` 本身也单调）。
+       */
+      const advancedTo = wantAdvance && lastSeq != null ? Math.min(lastSeq, Math.max(rc.cap, cursor)) : null;
+      if (advancedTo != null && advancedTo > 0) advanceCursor(chat.id, agent.id, advancedTo);
+      const advanced = advancedTo != null && advancedTo > cursor;
 
       return {
         messages,
         sessionId: session?.id ?? null,
         ...(scope === 'session' ? { sessionStatus: session?.status ?? null, note: 'scope_session_no_advance' } : {}),
-        window: wb.window,
+        window: extReadWindow(),
         windowStart: floor,
+        /** v1.8：还有几条在写（>0 = 「没有新消息」不等于「没人回」） */
+        pending: rc.pending,
+        /** v1.8：客户端该 ack 到哪。别自己按 `messages[last].seq` 推（页里可能看不到更早的未定稿） */
+        cursorCap: rc.cap,
         ...(since !== undefined && since < floor ? { clampedTo: floor } : {}),
-        cursor: { lastRead: advanced && lastSeq != null ? lastSeq : cursor, latestSeq: maxSeq(chat.id), advanced: !!advanced },
+        cursor: { lastRead: advancedTo ?? cursor, latestSeq: rc.latestSeq, advanced: !!advanced },
         hasMore: rows.length >= limit,
       };
     },
