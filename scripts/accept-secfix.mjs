@@ -155,7 +155,7 @@ async function main() {
   });
   ok('建 mock agent', ag.status === 200, String(ag.body?.id ?? ''));
   const agentId = ag.body.id;
-  const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify({ kind: 'group', title: '安全验收', members: [agentId] }) });
+  const chat = await api('/api/chats', { method: 'POST', body: JSON.stringify({ kind: 'group', title: '安全验收', members: [agentId], rules: { speak_policy: 'pooled', pool_size: 1, max_speakers_per_round: 1 } }) });
   ok('建群', chat.status === 200, String(chat.body?.id ?? ''));
   const chatId = chat.body.id;
 

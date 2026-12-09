@@ -35,6 +35,12 @@ export type SenderKind = 'user' | 'agent' | 'system';
 export interface MessageBody {
   text: string;
   /**
+   * ★ v1.8.1（F2/F7）：这条是「子轮提前收束」留下的占位，不是真发言。
+   *   清理路径只给**正文为空**的占位打这个标记；正文有半截的（用户点停止）不打。
+   *   `visibleMessages` 默认按它把占位从 L1 / 摘要 / 反思里排掉，UI 仍按 aborted 状态显示。
+   */
+  placeholder?: boolean;
+  /**
    * ★ v0.18.2：跨 agent 交接 note（A 发布文件后给同群 agent 的提示）。
    *   `true` = 这条 note 要进 L1（给 agent 看）；普通 `system_note`（分叉标记等）仍然不进。
    */

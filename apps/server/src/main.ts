@@ -158,7 +158,7 @@ async function main(): Promise<void> {
 
   const port = await findFreePort(DEFAULT_PORT, 20, bindHost);
   const app = buildFastify(port);
-  registerRoutes(app, { version: VERSION, startedAt });
+  registerRoutes(app, { version: VERSION, startedAt, port });
 
   await app.listen({ port, host: bindHost });
   const raw = app.server as http.Server;

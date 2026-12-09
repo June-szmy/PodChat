@@ -1256,6 +1256,19 @@ function planWrite(agentId: string, rawPath: string, content: string): WritePlan
   return { r, data, isPublish: r.root === 'shared' };
 }
 
+/**
+ * ★★ v1.8.1（F8b）：发布区里「已存在且不是自己写过的」文件，不许覆盖/追加。
+ *
+ * 旧行为：写路径不查 `publishOwnedBy`，覆盖完却在审计里记一条 `publish_write` ——
+ * 覆盖动作反而给自己发了删除权，用户拖进发布目录的参考资料被 agent 静默改掉还能删。
+ */
+function publishTakeover(p: { r: ResolvedPath; isPublish: boolean }, agentId: string): FileError | null {
+  if (!p.isPublish) return null;
+  if (!fs.existsSync(p.r.abs)) return null;
+  if (publishOwnedBy(agentId, p.r.display)) return null;
+  return fileError('publish_not_owned', `${p.r.display} 不是你自己写的（可能是用户放进来的），不能覆盖或追加。要改去 设置 → 共享区`);
+}
+
 function sizeOfSync(abs: string): number {
   try {
     return fs.statSync(abs).size;
@@ -1348,6 +1361,8 @@ export function writeFileOp(
 ): WriteResult | FileError {
   const p = planWrite(agentId, rawPath, content);
   if (isFileError(p)) return p;
+  const takeover = publishTakeover(p, agentId);
+  if (takeover) return takeover;
   if (opts.ifMatch !== undefined) {
     const cur = hashOfFileSync(p.r.abs);
     if (cur === null || cur !== normalizeHash(opts.ifMatch)) return conflictError(p.r.display);
@@ -1381,6 +1396,8 @@ export async function writeFileOpAsync(
   const p = planWrite(agentId, rawPath, content);
   if (isFileError(p)) return p;
   return withPathLock(p.r.key, async () => {
+    const takeover = publishTakeover(p, agentId);
+    if (takeover) return takeover;
     if (opts.ifMatch !== undefined) {
       const cur = await hashOfFileAsync(p.r.abs);
       if (cur === null || cur !== normalizeHash(opts.ifMatch)) return conflictError(p.r.display);
@@ -1533,6 +1550,8 @@ export function appendFileOp(
 ): AppendResult | FileError {
   const p = planAppend(agentId, rawPath, content);
   if (isFileError(p)) return p;
+  const takeover = publishTakeover(p, agentId);
+  if (takeover) return takeover;
   const cur = hashOfFileSync(p.r.abs);
   if (cur === null) {
     return fileError('not_found', `没有 ${p.r.display}。append_file **不建文件** —— 要新建用 write_file，要改现有文件先 stat 看 hash`);
@@ -1564,6 +1583,8 @@ export async function appendFileOpAsync(
   const p = planAppend(agentId, rawPath, content);
   if (isFileError(p)) return p;
   return withPathLock(p.r.key, async () => {
+    const takeover = publishTakeover(p, agentId);
+    if (takeover) return takeover;
     const cur = await hashOfFileAsync(p.r.abs);
     if (cur === null) {
       return fileError('not_found', `没有 ${p.r.display}。append_file **不建文件** —— 要新建用 write_file，要改现有文件先 stat 看 hash`);
@@ -1589,6 +1610,31 @@ export async function appendFileOpAsync(
 
 // ---------------------------------------------------------------- 删 / 回收站
 
+/**
+ * ★★ v1.8.1（F8）：回收站配额闸，同步/异步删除共用。
+ *
+ * 旧判据是「当前用量 > 50MB」——既没把这次要放进去的体积算进去，
+ * 也不在 purge 后复检；异步删除那条路更是完全不查。结果 agent 的
+ * `delete_file` 可以无限往回收站里塞，50MB 上限形同虚设。
+ */
+function ensureTrashRoom(agentId: string, incomingBytes: number): FileError | null {
+  let usage = trashUsageOf(agentId);
+  if (usage.bytes + incomingBytes <= TRASH_QUOTA_BYTES) return null;
+  const purged = purgeOldTrash(agentId, TRASH_MAX_AGE_DAYS);
+  if (purged > 0) usage = trashUsageOf(agentId);
+  if (usage.bytes + incomingBytes <= TRASH_QUOTA_BYTES) return null;
+  return fileError('trash_full', '回收站满了（50MB）且里面都是最近 30 天的文件。让用户在资源管理器里清一下回收站');
+}
+
+/** 同一 agent 的异步删除串行化：两个并发删除都读到旧用量会双双过关 */
+const trashQueues = new Map<string, Promise<unknown>>();
+function withTrashLock<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = trashQueues.get(agentId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  trashQueues.set(agentId, run.catch(() => undefined));
+  return run;
+}
+
 function deleteSync(agentId: string, r: ResolvedPath, opts: { chatId?: string; turnId?: string }): { ok: true; path: string; trashedAs: string; publish?: boolean; bytes?: number } | FileError {
   /**
    * ★ v0.15.0 发布区：`publish_delete` 是**真删**（F-03 的第三个例外）。
@@ -1607,14 +1653,10 @@ function deleteSync(agentId: string, r: ResolvedPath, opts: { chatId?: string; t
     return { ok: true, path: r.display, trashedAs: '', publish: true, bytes: size };
   }
 
-  // 回收站满了（且都太新）就别再往里塞
-  const tUsage = trashUsageOf(r.agentId);
-  if (tUsage.bytes > TRASH_QUOTA_BYTES) {
-    const purged = purgeOldTrash(r.agentId, TRASH_MAX_AGE_DAYS);
-    if (purged === 0) {
-      return fileError('trash_full', '回收站满了（50MB）且里面都是最近 30 天的文件。让用户在资源管理器里清一下回收站');
-    }
-  }
+  // 回收站配额：把这次要放进去的体积一起算，purge 后复检（★ v1.8.1 F8）
+  const size = fs.statSync(r.abs).size;
+  const room = ensureTrashRoom(r.agentId, size);
+  if (room) return room;
   const trashDir = rootsFor(r.agentId).trash;
   fs.mkdirSync(trashDir, { recursive: true });
   const base = r.rel.replace(/[\\/]+/g, '_');
@@ -1623,7 +1665,7 @@ function deleteSync(agentId: string, r: ResolvedPath, opts: { chatId?: string; t
   const name = `${base}.${stamp}.${hash6}`;
   const dest = path.join(trashDir, name);
   fs.renameSync(r.abs, dest);
-  logFileOp({ ts: Date.now(), agentId: r.agentId, chatId: opts.chatId, turnId: opts.turnId, op: 'delete', path: r.display, bytes: fs.statSync(dest).size, result: 'ok' });
+  logFileOp({ ts: Date.now(), agentId: r.agentId, chatId: opts.chatId, turnId: opts.turnId, op: 'delete', path: r.display, bytes: size, result: 'ok' });
   return { ok: true, path: r.display, trashedAs: name };
 }
 
@@ -1668,17 +1710,25 @@ export async function deleteFileOpAsync(
       if (cur === null || cur !== normalizeHash(opts.ifMatch)) return conflictError(r.display);
     }
     if (r.root === 'shared') return deleteSync(agentId, r, opts);
-    // 自己区：移进回收站（同步 rename 就够，目录会被 mkdir 建好）
-    const trashDir = rootsFor(r.agentId).trash;
-    fs.mkdirSync(trashDir, { recursive: true });
-    const base = r.rel.replace(/[\\/]+/g, '_');
-    const stamp = Date.now();
-    const hash6 = crypto.createHash('sha256').update(r.abs + stamp).digest('hex').slice(0, 6);
-    const name = `${base}.${stamp}.${hash6}`;
-    const dest = path.join(trashDir, name);
-    await fs.promises.rename(r.abs, dest);
-    logFileOp({ ts: Date.now(), agentId: r.agentId, chatId: opts.chatId, turnId: opts.turnId, op: 'delete', path: r.display, bytes: st.size, result: 'ok' });
-    return { ok: true, path: r.display, trashedAs: name };
+    /**
+     * ★★ v1.8.1（F8）：配额闸 + 同一 agent 串行化。
+     *   旧异步删除完全不查 `TRASH_QUOTA_BYTES`，而 agent 的 `delete_file` 正是走这条路。
+     */
+    return withTrashLock(r.agentId, async () => {
+      const room = ensureTrashRoom(r.agentId, st.size);
+      if (room) return room;
+      // 自己区：移进回收站（同步 rename 就够，目录会被 mkdir 建好）
+      const trashDir = rootsFor(r.agentId).trash;
+      fs.mkdirSync(trashDir, { recursive: true });
+      const base = r.rel.replace(/[\\/]+/g, '_');
+      const stamp = Date.now();
+      const hash6 = crypto.createHash('sha256').update(r.abs + stamp).digest('hex').slice(0, 6);
+      const name = `${base}.${stamp}.${hash6}`;
+      const dest = path.join(trashDir, name);
+      await fs.promises.rename(r.abs, dest);
+      logFileOp({ ts: Date.now(), agentId: r.agentId, chatId: opts.chatId, turnId: opts.turnId, op: 'delete', path: r.display, bytes: st.size, result: 'ok' });
+      return { ok: true, path: r.display, trashedAs: name };
+    });
   });
 }
 

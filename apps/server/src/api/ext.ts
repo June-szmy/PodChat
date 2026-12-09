@@ -1601,7 +1601,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     }
 
     const rc = readCap(chat.id, agent.id);
-    const rows = extReadMessages(chat.id, { kinds: EXT_READ_KINDS, since, limit: 50, finalOnly: true });
+    const rows = extReadMessages(chat.id, { kinds: EXT_READ_KINDS, floor: rc.floor, since, limit: 50, finalOnly: true });
     const agents = agentMapFor(chat.id);
     const messages = rows.map((m) => toExtMessageDto(m, agents, agent.id));
     const spoke = extCountMessages(chat.id, { since, status: 'final' });
@@ -1662,13 +1662,14 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       const rc = readCap(chat.id, agent.id, { scope, sessionId: scope === 'session' ? session?.id : undefined });
       const floor = rc.floor;
 
-      // since 缺省 → readStart；显式更小 → 夹到 floor
+      // since 缺省 → readStart；before 模式也夹 floor（★ v1.8.1 F1：floor 是硬下界，不是可选项）
       const start = since === undefined ? Math.max(cursor, floor) : Math.max(since, floor);
-      const beforeSeq = before === undefined ? undefined : Math.max(before, floor + 1);
+      const beforeSeq = before;
 
       const rows = extReadMessages(chat.id, {
         kinds: EXT_READ_KINDS,
-        since: beforeSeq === undefined ? start : undefined,
+        floor,
+        since: beforeSeq === undefined ? start : floor,
         before: beforeSeq,
         limit,
         sessionId: scope === 'session' ? session?.id : undefined,

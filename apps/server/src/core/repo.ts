@@ -1367,6 +1367,8 @@ export function visibleMessages(
     tombstones?: boolean;
     /** 额外排除的 kind（L1 原文窗要排 system_note，见 DESIGN §5.2.1） */
     excludeKinds?: string[];
+    /** ★ v1.8.1（F2）：默认只要「已定稿且有内容」；UI 消息列表显式开 true 才看得到占位 */
+    includeUnfinished?: boolean;
   } = {},
 ): Message[] {
   const excludePass = opts.excludePass ?? true;
@@ -1384,6 +1386,28 @@ export function visibleMessages(
     }
   }
   if (excludePass) where.push("kind <> 'pass'");
+  /**
+   * ★★ v1.8.1（F2）：默认排掉「未定稿」和「占位」。
+   *
+   * 病灶（猫猫版审查 P1-1）：子轮开始前给所有 speaker 插 `queued` 空占位，
+   * 而 L1 / 摘要 / 反思 / `lastAgentMessage` 都不排它 —— 刹车 1 恒空、
+   * L1 出现空 assistant、水位线越过未定稿后把同轮回复永久吞掉。
+   *
+   * 判据不是「整类排 status」：
+   *   · `queued/streaming` 一律排（还在写，谁都不该读到半截）；
+   *   · `aborted` 只排「占位」（`placeholder:true` 或存量那句「（本轮提前收束：」）——
+   *     用户点停止的 aborted 有半截正文，要留；
+   *   · `interrupted` 只在正文为空时排 —— 掉电留下的僵尸占位排掉，
+   *     用户点停止的半截 interrupted 要留。
+   * ★ 用 `body_json LIKE` 而不是 `json_extract`：畸形 JSON 不会让整条查询抛。
+   */
+  if (!opts.includeUnfinished) {
+    where.push("status NOT IN ('queued','streaming')");
+    where.push(
+      "NOT (status = 'aborted' AND (body_json LIKE '%\"placeholder\":true%' OR body_json LIKE '%\"text\":\"（本轮提前收束%'))",
+    );
+    where.push("NOT (status = 'interrupted' AND body_json LIKE '%\"text\":\"\"%')");
+  }
   for (const k of opts.excludeKinds ?? []) {
     where.push('kind <> ?');
     args.push(k);
@@ -1419,12 +1443,13 @@ export function messagesInRange(chatId: string, fromSeqExclusive: number, toSeqI
   return rows.map(toMessage);
 }
 
-export function lastN(chatId: string, n: number, opts: { excludePass?: boolean; sessionId?: string; excludeKinds?: string[] } = {}): Message[] {
+export function lastN(chatId: string, n: number, opts: { excludePass?: boolean; sessionId?: string; excludeKinds?: string[]; includeUnfinished?: boolean } = {}): Message[] {
   return visibleMessages(chatId, {
     limit: n,
     excludePass: opts.excludePass ?? true,
     sessionId: opts.sessionId,
     excludeKinds: opts.excludeKinds,
+    includeUnfinished: opts.includeUnfinished,
   });
 }
 
@@ -1524,11 +1549,18 @@ export function reconcileStale(): number {
  */
 export function extReadMessages(
   chatId: string,
-  opts: { kinds: readonly string[]; since?: number; before?: number; limit: number; sessionId?: string; finalOnly?: boolean },
+  opts: { kinds: readonly string[]; floor: number; since?: number; before?: number; limit: number; sessionId?: string; finalOnly?: boolean },
 ): Message[] {
   const kinds = opts.kinds.map((k) => `'${k}'`).join(',');
   const where = ['chat_id=?', 'deleted=0', `kind IN (${kinds})`];
   const params: (string | number)[] = [chatId];
+  /**
+   * ★ v1.8.1（F1）：`floor` 是硬下界，任何读路径都不许越过去。
+   *   v1.8 的 `before` 分支只加 `seq < before`，`since` 为 undefined 时完全没有下界 ——
+   *   `?before=0` 一次能读出最多 200 条入群前/窗口外历史（P0）。
+   */
+  where.push('seq > ?');
+  params.push(opts.floor);
   /**
    * ★ v1.8：`finalOnly` = 只要已定稿（`/wait` 用；读口还给未定稿，只是带 `status`）。
    *   状态 SQL 从 `core/external.ts` 派生，别在这里另写一份。
@@ -1585,7 +1617,12 @@ export function countMessages(chatId: string): number {
 export function lastAgentMessage(chatId: string, agentId: string): Message | null {
   const row = getDb()
     .prepare(
-      "SELECT * FROM messages WHERE chat_id=? AND sender_id=? AND sender_kind='agent' AND kind='text' AND deleted=0 ORDER BY seq DESC LIMIT 1",
+      `SELECT * FROM messages
+        WHERE chat_id=? AND sender_id=? AND sender_kind='agent' AND kind='text' AND deleted=0
+          AND status NOT IN ('queued','streaming')
+          AND NOT (status = 'aborted' AND (body_json LIKE '%"placeholder":true%' OR body_json LIKE '%"text":"（本轮提前收束%'))
+          AND NOT (status = 'interrupted' AND body_json LIKE '%"text":""%')
+        ORDER BY seq DESC LIMIT 1`,
     )
     .get(chatId, agentId) as unknown as MessageRow | undefined;
   return row ? toMessage(row) : null;

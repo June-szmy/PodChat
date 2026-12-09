@@ -135,6 +135,23 @@ async function queueScript(script) {
 async function queueText(n, text = '收到') {
   for (let i = 0; i < n; i++) await queueScript({ text });
 }
+/**
+ * ★ v1.8.1：刹车 1（同一个人连续两条太像就停本轮）修好后，固定文案的 mock
+ *   会让 cap=2 的第二句把后面的人全掐掉 —— 这里每次换一句**完全不同**的话。
+ */
+const VARY_LINES = [
+  '今天先核对模型档位与省电档的差别。',
+  '换个话题，晚饭想吃热汤面。',
+  '这段代码的边界条件还得再看一遍。',
+  '窗外下雨了，适合把日志翻一翻。',
+  '刚才那条结论我保留意见。',
+  '把验收数字对一遍再收工。',
+  '这个接口的错误码需要重新编号。',
+  '明天再跑一次全量套件。',
+];
+async function queueVary(n, _prefix = '') {
+  for (let i = 0; i < n; i++) await queueScript({ text: VARY_LINES[i % VARY_LINES.length] });
+}
 async function clearMock() {
   await api('/api/__mock__/clear', { method: 'POST', body: '{}' }).catch(() => undefined);
 }
@@ -205,7 +222,7 @@ async function main() {
       cooldown_max: 0,
     });
     await clearMock();
-    await queueText(20, '再说一句');
+    await queueVary(20, '再说');
     await api(`/api/chats/${g.id}/messages`, { method: 'POST', body: JSON.stringify({ text: '你们多聊几句' }) });
     const list = await idle(g.id);
     const d = deliveredMsgs(list);
@@ -245,7 +262,7 @@ async function main() {
       cooldown_max: 0,
     });
     await clearMock();
-    await queueText(20, 'merge 里也说');
+    await queueVary(20, 'merge 里也说');
     await api(`/api/chats/${g.id}/messages`, { method: 'POST', body: JSON.stringify({ text: 'merge 档也聊几句' }) });
     const list = await idle(g.id);
     const d = deliveredMsgs(list);
@@ -315,7 +332,7 @@ async function main() {
     await clearMock();
     // 头两个脚本：第一个是 a1 的 pass，第二个是 a2 的正常发言
     await queueScript({ pass: true });
-    await queueText(20, '后来还是说了');
+    await queueVary(20);
     await api(`/api/chats/${g.id}/messages`, { method: 'POST', body: JSON.stringify({ text: '先 pass 也行' }) });
     const list = await idle(g.id);
     const d = deliveredMsgs(list);

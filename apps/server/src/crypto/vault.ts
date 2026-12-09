@@ -99,38 +99,73 @@ export function changePassphrase(oldPassphrase: string, newPassphrase: string): 
   const sentinelDek = getSetting(`${SENTINEL_KEY}.dek`)?.enc;
   if (!salt || !enc || !sentinelDek) return { ok: false, reason: '还没有设置过口令' };
 
+  /**
+   * ★★ v1.8.1（F6）：scrypt 必须在 BEGIN 之前算完 —— 别持写锁跑 128 MB。
+   *   下面整个 rewrap + 哨兵写入 + 回读校验包在一个事务里；任何一步失败都 ROLLBACK，
+   *   不会留下「部分 provider 的 DEK 已换、哨兵还是旧的」这种永久失配。
+   */
   const saltBuf = Buffer.from(salt, 'base64');
   const oldKek = deriveKek(oldPassphrase, saltBuf);
-  if (!checkSentinel(oldKek, enc, sentinelDek)) return { ok: false, reason: '原口令不对' };
-
   const newKek = deriveKek(newPassphrase, saltBuf);
-
-  // ★ 重新包裹：把每条 key 的 DEK 从旧 KEK 换到新 KEK 下
-  const db = getDb();
-  const rows = db.prepare('SELECT id, api_key_enc, key_dek_enc FROM providers WHERE api_key_enc IS NOT NULL AND key_dek_enc IS NOT NULL').all() as unknown as {
-    id: string;
-    api_key_enc: Uint8Array;
-    key_dek_enc: Uint8Array;
-  }[];
-
   let rewrapped = 0;
-  for (const row of rows) {
-    const aad = `provider:${row.id}:api_key`;
-    const dek = unwrapDek(oldKek, row.key_dek_enc, aad);
-    const wrapped = wrapDek(newKek, dek, aad);
-    dek.fill(0);
-    db.prepare('UPDATE providers SET key_dek_enc=? WHERE id=?').run(wrapped, row.id);
-    rewrapped++;
+  try {
+    if (!checkSentinel(oldKek, enc, sentinelDek)) return { ok: false, reason: '原口令不对' };
+
+    const db = getDb();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      // ★ 重新包裹：把每条 key 的 DEK 从旧 KEK 换到新 KEK 下
+      const rows = db.prepare('SELECT id, api_key_enc, key_dek_enc FROM providers WHERE api_key_enc IS NOT NULL AND key_dek_enc IS NOT NULL').all() as unknown as {
+        id: string;
+        api_key_enc: Uint8Array;
+        key_dek_enc: Uint8Array;
+      }[];
+
+      for (const row of rows) {
+        const aad = `provider:${row.id}:api_key`;
+        const dek = unwrapDek(oldKek, row.key_dek_enc, aad);
+        const wrapped = wrapDek(newKek, dek, aad);
+        dek.fill(0);
+        db.prepare('UPDATE providers SET key_dek_enc=? WHERE id=?').run(wrapped, row.id);
+        rewrapped++;
+      }
+
+      // 哨兵也换到新 KEK
+      const sentinel = makeSentinel(newKek);
+      setSetting(SENTINEL_KEY, { enc: sentinel.cipher });
+      setSetting(`${SENTINEL_KEY}.dek`, { enc: sentinel.wrappedDek });
+
+      // ★ 事务内回读校验：用新 KEK 能解开刚写的哨兵，才允许 COMMIT
+      const checkCipher = getSetting(SENTINEL_KEY)?.enc;
+      const checkDek = getSetting(`${SENTINEL_KEY}.dek`)?.enc;
+      if (!checkCipher || !checkDek || !checkSentinel(newKek, checkCipher, checkDek)) {
+        throw new Error('哨兵回读校验失败');
+      }
+
+      db.exec('COMMIT');
+    } catch (e) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* 回滚失败也别掩盖原始错误 */
+      }
+      throw e;
+    }
+
+    /**
+     * ★ COMMIT 之后再换内存里的 KEK：`setKek` 内部 `Buffer.from` 拷贝，
+     *   `finally` 擦局部 `newKek` 不会擦到活 KEK。若进程恰好在这两步之间被杀，
+     *   重启后用新口令能解开（哨兵已经是新的），没有数据损失。
+     */
+    keyring.setKek(newKek);
+    keyring.setMode('passphrase');
+    return { ok: true, rewrapped };
+  } catch (e) {
+    return { ok: false, reason: `改口令失败，已回滚：${e instanceof Error ? e.message : String(e)}` };
+  } finally {
+    oldKek.fill(0);
+    newKek.fill(0);
   }
-
-  // 哨兵也换到新 KEK
-  const sentinel = makeSentinel(newKek);
-  setSetting(SENTINEL_KEY, { enc: sentinel.cipher });
-  setSetting(`${SENTINEL_KEY}.dek`, { enc: sentinel.wrappedDek });
-
-  keyring.setKek(newKek);
-  keyring.setMode('passphrase');
-  return { ok: true, rewrapped };
 }
 
 export function lock(): void {

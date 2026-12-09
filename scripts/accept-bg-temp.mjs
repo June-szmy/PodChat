@@ -129,7 +129,8 @@ async function scenario(tag, setBgTemperature) {
         title: '温度探针群',
         members: [agent.body.id],
         rules: {
-          speak_policy: 'mention',
+          speak_policy: 'pooled',
+          pool_size: 1,
           gate_mode: 'llm',
           // ★ 门控要真的被调，必须 agent_can_pass=true（orchestrator:984 的判据）
           agent_can_pass: true,

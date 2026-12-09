@@ -297,6 +297,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
       textForPick: input.text,
       sourceMessage: userMsg,
       tempPolicy: input.tempPolicy,
+      respectMention: true,
       regToken,
     });
   } catch (e) {
@@ -327,6 +328,11 @@ export function startRoundFromMessage(args: {
   sourceMessage: Message;
   tempPolicy?: { noPool?: boolean };
   triggerSource?: string;
+  /**
+   * ★ v1.8.1（F5）：只有「普通用户发言」这一条路吃 `speak_policy=mention`。
+   *   外部 `/round`、用户点「继续/重试」是显式开轮命令，不该被 @ 规则拦。
+   */
+  respectMention?: boolean;
   regToken?: string;
 }): { speakers: string[]; reason: string; budget: ReturnType<typeof budgetGate> } {
   const { chat, session, rules, roundToken } = args;
@@ -340,7 +346,14 @@ export function startRoundFromMessage(args: {
   // ★ 预算闸：本 session 花超了 → 本轮降级 exclusive（只回被 @ 的人）
   //   ★ v0.21.16：`spendGate` 已在刹车判定之前算过（见上面的注释），这里只是引用，
   //     不再算第二遍 —— 两处各算一次就是「同一个数字两个来源」。
-  const noPool = spendGate.downgrade || args.tempPolicy?.noPool === true;
+  const noPool =
+    spendGate.downgrade ||
+    args.tempPolicy?.noPool === true ||
+    /**
+     * ★ v1.8.1（F5）：mention = 没 @ 就不进池。以前只在 brakes 读，首轮照常抽人扣费。
+     *   只作用在「普通用户发言」（`respectMention`）与群聊；DM 与显式开轮命令不受影响。
+     */
+    (args.respectMention === true && chat.kind === 'group' && rules.speak_policy === 'mention');
   const effectiveRules = { ...rules };
   if (spendGate.downgrade) {
     effectiveRules.auto_continue = false;
@@ -649,7 +662,11 @@ export function previewRound(
   const window = lastN(chatId, rules.pool_window, { excludePass: true });
 
   /** ★★ v0.21.16：`session`/`spendGate` 已在函数开头解析过（见上），这里不再取第二遍 */
-  const noPool = spendGate.downgrade || tempPolicy?.noPool === true;
+  const noPool =
+    spendGate.downgrade ||
+    tempPolicy?.noPool === true ||
+    // ★ v1.8.1（F5）：mention 模式首轮也不许进池抽人（只群聊；DM 不受影响）。
+    (chat.kind === 'group' && rules.speak_policy === 'mention');
   const coolingIds =
     chat.kind === 'group' && coolingApplies(rules, false)
       ? members.filter((a) => isSpeakingAgent(a) && cooling(a.id, lastN(chatId, 60, { excludePass: false }), rules)).map((a) => a.id)
@@ -942,20 +959,23 @@ async function runSubRound(
   setQueue(chat.id, queueItems);
 
   /**
-   * 提前收束时必须把「还没轮到的人」处理掉。
+   * 提前收束（正常刹车）时必须把「还没轮到的人」处理掉。
    * 否则那些 queued 占位会永远停在 queued —— 前端一直转圈，库里也是脏状态。
    * （这是实现时踩到的真 bug：刹车触发后第三个占位卡死在 queued）
+   *
+   * ★★ v1.8.1（F7）：幂等 —— 已经 done/aborted/error/interrupted 的一律不动，
+   *   避免把用户看过的正文改掉；占位写 `body.placeholder:true`，F2 的
+   *   `visibleMessages` 按它把「（本轮提前收束：…）」这种假发言从 L1/摘要排掉。
    */
   const skipRemaining = (fromIndex: number, reason: string): void => {
     for (let i = fromIndex; i < placeholders.length; i++) {
       const p = placeholders[i]!;
+      const cur = getMessage(p.msgId);
+      if (!cur || (cur.status !== 'queued' && cur.status !== 'streaming')) continue;
       try {
         updateMessageStatus(p.msgId, 'aborted');
-        const m = getMessage(p.msgId);
-        if (m) {
-          updateMessageBody(p.msgId, { text: `（本轮提前收束：${reason}）` }, m.usage);
-          emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(getMessage(p.msgId))! });
-        }
+        updateMessageBody(p.msgId, { text: `（本轮提前收束：${reason}）`, placeholder: true }, cur.usage);
+        emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(getMessage(p.msgId))! });
         emit({ t: 'message_status', chatId: chat.id, msgId: p.msgId, status: 'aborted', reason });
         emit({ t: 'presence', agentId: p.agent.id, state: 'idle' });
       } catch {
@@ -965,16 +985,47 @@ async function runSubRound(
     setQueue(chat.id, []);
   };
 
-  for (let idx = 0; idx < placeholders.length; idx++) {
+  /**
+   * 异常路径的收尾（F7）：只置 `aborted`，**不写**「提前收束」正文。
+   *
+   * 正文已有半截的（用户点了停止 / 模型吐了一半）保留原文，只改状态；
+   * 空正文的占位打 `placeholder:true`，F2 会把它从 L1 / 摘要 / 反思里排掉。
+   */
+  const abortPending = (fromIndex: number): void => {
+    for (let i = fromIndex; i < placeholders.length; i++) {
+      const p = placeholders[i]!;
+      const cur = getMessage(p.msgId);
+      if (!cur || (cur.status !== 'queued' && cur.status !== 'streaming')) continue;
+      try {
+        updateMessageStatus(p.msgId, 'aborted');
+        if (!String(cur.body.text ?? '').trim()) {
+          updateMessageBody(p.msgId, { text: '', placeholder: true }, cur.usage);
+        }
+        const m = getMessage(p.msgId);
+        if (m) emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(m)! });
+        emit({ t: 'message_status', chatId: chat.id, msgId: p.msgId, status: 'aborted', reason: 'aborted' });
+        emit({ t: 'presence', agentId: p.agent.id, state: 'idle' });
+      } catch {
+        /* 同上 */
+      }
+    }
+    setQueue(chat.id, []);
+  };
+
+  let idx = 0;
+  try {
+  for (idx = 0; idx < placeholders.length; idx++) {
     const { agent, msgId } = placeholders[idx]!;
-    setQueue(
-      chat.id,
-      placeholders.map((p) => ({
-        msgId: p.msgId,
-        agentId: p.agent.id,
-        state: p.msgId === msgId ? 'streaming' : 'queued',
-      })),
-    );
+    /**
+     * ★ v1.8.1（F7）：队列只报「还没轮到的」，别把已经说完的人标回 `queued`
+     *   （旧写法每次重建整张表，已完成者也会被写回 queued，前端会闪回「排队中」）。
+     */
+    const pendingQueue: { msgId: string; agentId: string; state: string }[] = [];
+    for (let i = idx; i < placeholders.length; i++) {
+      const q = placeholders[i]!;
+      pendingQueue.push({ msgId: q.msgId, agentId: q.agent.id, state: i === idx ? 'streaming' : 'queued' });
+    }
+    setQueue(chat.id, pendingQueue);
 
     // gate（廉价门控，DESIGN §7.2 a）：只有 enable + can_pass 才走
     const rules = ctx.rules;
@@ -1101,9 +1152,16 @@ async function runSubRound(
       break;
     }
   }
-
-  setQueue(chat.id, []);
-  return { results, agentMentionedAnother };
+    return { results, agentMentionedAnother };
+  } finally {
+    /**
+     * ★ v1.8.1（F7）：无论正常结束、刹车 return 还是异常上抛，都先把
+     *   还没定稿的占位收掉、队列清空 —— 进程没被杀的路径不会有僵尸 queued。
+     *   （进程被杀的场景由启动时的 `reconcileStale()` 兜底。）
+     */
+    abortPending(0);
+    setQueue(chat.id, []);
+  }
 }
 
 /** min_speakers 兜底：强行让一个人开口（prompt 里明确要求必须回应，且这条路不判 pass） */

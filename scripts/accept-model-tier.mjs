@@ -76,6 +76,7 @@ async function waitRound(chatId, roundToken, timeout = 40000) {
 
 // ---------------------------------------------------------------- 假 OpenAI 端点
 let calls = []; // {model, kind, tools}
+let chatSeq = 0; // ★ v1.8.1：刹车 1 修好后，固定回复会被当成「没新信息」掐断后续 speaker
 function classify(text) {
   if (text.includes('你要不要说话') || text.includes('只输出 JSON：{"speak"')) return 'gate';
   if (text.includes('【已有摘要】') || text.includes('【新对话段】') || text.includes('把【已有摘要】')) return 'summary';
@@ -119,6 +120,16 @@ const fake = http.createServer((req, res) => {
       res.writeHead(404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'model not found' } }));
       return;
     }
+    const MT_LINES = [
+      '今天先核对模型档位与省电档的差别。',
+      '换个话题，晚饭想吃热汤面。',
+      '这段代码的边界条件还得再看一遍。',
+      '窗外下雨了，适合把日志翻一翻。',
+      '刚才那条结论我保留意见。',
+      '把验收数字对一遍再收工。',
+      '这个接口的错误码需要重新编号。',
+      '明天再跑一次全量套件。',
+    ];
     const out =
       kind === 'gate'
         ? text.includes('别说话')
@@ -126,7 +137,7 @@ const fake = http.createServer((req, res) => {
           : '{"speak":true,"reason":"想说"}'
         : kind === 'summary'
           ? '【已定】11-23 测了模型档位。【已做】无。【未决】无。【原话】无。'
-          : '收到，这轮用这个模型答。';
+          : MT_LINES[chatSeq++ % MT_LINES.length];
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     for (const ch of Array.from(out)) sse(res, { model: parsed.model, choices: [{ delta: { content: ch } }] });
     sse(res, { model: parsed.model, choices: [{ delta: {}, finish_reason: 'stop' }] });

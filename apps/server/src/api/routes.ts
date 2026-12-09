@@ -98,6 +98,8 @@ import type { Agent, Chat, ChatRules, Message } from '../core/types.js';
 export interface ServerDeps {
   version: string;
   startedAt: number;
+  /** ★ v1.8.1（F3）：`/api/lan` 下发的地址必须用**实际监听端口**（2333 被占时 main 会顺延） */
+  port: number;
 }
 
 /**
@@ -1438,7 +1440,7 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       const rawBefore = req.query.before !== undefined ? Number(req.query.before) : undefined;
       const before = Number.isFinite(rawBefore) ? Math.max(1, Math.floor(rawBefore as number)) : undefined;
       // ★ v0.21.4：时间线要「（已撤回）」占位 —— 带撤回行回来，正文由 DTO 剥空
-      const msgs = visibleMessages(req.params.id, { limit, beforeSeq: before, sessionId: req.query.session, tombstones: true });
+      const msgs = visibleMessages(req.params.id, { limit, beforeSeq: before, sessionId: req.query.session, tombstones: true, includeUnfinished: true });
       // 视图里的读游标推进：★ read=0 时不推进（后台轮询 / 第二端预览用，不能替用户「已读」）
       // ★ 空页也不推进：`msgs.length === 0` 时写 0 等于把已读游标重置成「全未读」
       if (req.query.read !== '0' && msgs.length > 0) setCursor(req.params.id, USER_ID, msgs[msgs.length - 1]!.seq);
@@ -2602,11 +2604,14 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       reply.code(404);
       return { error: 'agent 不存在' };
     }
-    const ip = String(req.ip ?? '');
-    const loopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-    if (!loopback) {
+    /**
+     * ★★ v1.8.1（F4）：和 `/api/files/open` 用同一道闸（含反代头拒绝）。
+     *   以前只检 `req.ip` —— 反代之后所有请求的 socket 都是 127.0.0.1，等于白送。
+     */
+    const blocked = localOnlyReason(req as unknown as { ip?: string; headers: Record<string, unknown> });
+    if (blocked) {
       reply.code(403);
-      return { error: '这个按钮只在跑 PodChat 那台电脑上有效（远程打开会开在那台机器上）' };
+      return { error: blocked };
     }
     const dir = path.join(ensureDirs().filesAgents, agent.id);
     fs.mkdirSync(dir, { recursive: true });
@@ -2821,7 +2826,7 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
   app.get('/api/lan', async () => {
     const cfg = readLanConfig();
     const binding = activeBindingOf();
-    const port = Number(process.env.PORT || 2333);
+    const port = deps.port;
     return {
       /** 库里的期望值（下次启动生效） */
       enabled: cfg.enabled,
@@ -2844,7 +2849,7 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
     if (b.rotate === true) rotateLanToken();
     const cfg = readLanConfig();
     const binding = activeBindingOf();
-    const port = Number(process.env.PORT || 2333);
+    const port = deps.port;
     return {
       ok: true,
       enabled: cfg.enabled,
@@ -2916,7 +2921,16 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
    *      系统默认打开一个 .bat 就是执行它。
    */
   const LOCAL_ONLY_MSG = '这个按钮只在跑 PodChat 那台电脑上有效（远程打开会开在那台机器上）';
-  const HIGH_RISK_EXT = new Set(['.exe', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.msi', '.reg', '.lnk', '.com', '.pif', '.hta']);
+  /**
+   * ★ v1.8.1（F4）：补齐会被系统「默认打开即执行」的后缀。
+   *   `.js/.jse` → WScript，`.wsf/.wsh` → Windows Script Host，`.vbe` → VBScript，
+   *   `.url` → ShellExecute，`.msc/.cpl` → 控制台/控制面板，`.jar` → JVM，`.chm` → HH。
+   */
+  const HIGH_RISK_EXT = new Set([
+    '.exe', '.bat', '.cmd', '.ps1', '.vbs', '.vbe', '.js', '.jse',
+    '.wsf', '.wsh', '.scr', '.msi', '.reg', '.lnk', '.com', '.pif',
+    '.hta', '.url', '.msc', '.cpl', '.jar', '.chm',
+  ]);
   function localOnlyReason(req: { ip?: string; headers: Record<string, unknown> }): string | null {
     const ip = String(req.ip ?? '');
     const loopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
@@ -2961,14 +2975,19 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       reply.code(400);
       return { error: '要给 path' };
     }
-    if (HIGH_RISK_EXT.has((rawPath.match(/\.[^.\/\\]+$/) ?? [''])[0].toLowerCase())) {
-      reply.code(403);
-      return { error: '这个后缀会被系统直接执行，只允许「打开文件位置」' };
-    }
     const abs = await absOfVirtual(rawPath, req.body?.agent);
     if (typeof abs !== 'string') {
       reply.code(400);
       return abs;
+    }
+    /**
+     * ★★ v1.8.1（F4）：必须按**解析后的 abs** 判后缀。
+     *   以前判 `rawPath`，而 `absOfVirtual` 会剥掉末尾的 `.`/空格 ——
+     *   `self/x.ps1.` 正则匹配为空直接放行，解析后却是 `x.ps1`。
+     */
+    if (HIGH_RISK_EXT.has(path.extname(abs).toLowerCase())) {
+      reply.code(403);
+      return { error: '这个后缀会被系统直接执行，只允许「打开文件位置」' };
     }
     if (process.platform === 'win32') await spawnDetached('explorer.exe', [abs]);
     else if (process.platform === 'darwin') await spawnDetached('open', [abs]);

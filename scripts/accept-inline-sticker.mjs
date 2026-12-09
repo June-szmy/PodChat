@@ -233,7 +233,7 @@ async function main() {
   const agent = (await api('/api/agents')).body[0];
   const chat = await api('/api/chats', {
     method: 'POST',
-    body: JSON.stringify({ kind: 'group', title: '内联表情测试群', members: [agent.id], rules: { gate_mode: 'off', agent_can_pass: false, auto_continue: false } }),
+    body: JSON.stringify({ kind: 'group', title: '内联表情测试群', members: [agent.id], rules: { speak_policy: 'pooled', pool_size: 1, gate_mode: 'off', agent_can_pass: false, auto_continue: false } }),
   });
   const chatId = chat.body?.id;
   ok('建群', !!chatId, String(chatId));

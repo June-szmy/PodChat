@@ -477,7 +477,17 @@ export function pickSpeakers(args: {
   const head = effectiveMentioned.filter((id) => !spoken.has(id));
   const budget = Math.max(0, rules.max_speakers_per_round - head.length);
   const want = Math.min(rules.pool_size, budget);
-  const weighted = pool.map((a) => ({ ...a, speak_weight: weightFor(a, mode, spokeRecently) }));
+  /**
+   * ★★ v1.8.1（F5）：`speak_weight <= 0`（含 NaN / Infinity）在进池前就过滤掉。
+   *   0 是用户的显式意图（「这个人别自己冒头」），`Math.max(0.0001, …)` 的除零兜底
+   *   会把它变成「几乎不抽」而不是「永不」—— 被抽中还会扣费，等于事故。
+   *   `@` 点名走 `head`，不受这里影响。
+   */
+  const eligible = pool.filter((a) => {
+    const w = a.speak_weight ?? 1;
+    return Number.isFinite(w) && w > 0;
+  });
+  const weighted = eligible.map((a) => ({ ...a, speak_weight: weightFor(a, mode, spokeRecently) }));
   /**
    * ★★ 2026-11-26：**从「纯加权随机」换成「按已说次数分桶后加权抽」**。
    *
@@ -527,10 +537,11 @@ export function pickSpeakers(args: {
   };
 }
 
-/** pool_mode 的权重调整：merge 把最近说过话的人打到 0.3 折 */
+/** pool_mode 的权重调整：merge 把最近说过话的人打到 0.3 折；★ v1.8.1 保留 agent 自己的 speak_weight */
 function weightFor(a: Agent, mode: 'once' | 'merge', spokeRecently: Set<string>): number {
-  if (mode === 'merge' && spokeRecently.has(a.id)) return 0.3;
-  return 1;
+  const base = a.speak_weight ?? 1;
+  if (mode === 'merge' && spokeRecently.has(a.id)) return base * 0.3;
+  return base;
 }
 
 /** 判断消息里有没有 agent 间的 @（用于 max_agent_chain 计数） */

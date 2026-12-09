@@ -113,6 +113,8 @@ class Keyring {
   }
 
   setKek(kek: Buffer): void {
+    /** ★ v1.8.1（F6）：覆盖前把旧 KEK 擦掉，别让上一把 KEK 留在堆里 */
+    this.kek?.fill(0);
     this.kek = Buffer.from(kek);
     this.touch();
   }

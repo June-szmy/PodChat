@@ -111,7 +111,7 @@ try {
       title: '锁探针群',
       members: [ag.body.id],
       // ★ 故意开 llm 门控：锁着时 orchestration 里的 runGate 也会撞 providerConfig
-      rules: { speak_policy: 'mention', gate_mode: 'llm', agent_can_pass: true, auto_continue: false, maxAutoTurns: 1 },
+      rules: { speak_policy: 'pooled', pool_size: 1, gate_mode: 'llm', agent_can_pass: true, auto_continue: false, maxAutoTurns: 1 },
     }),
   });
   const chatId = chat.body.id;

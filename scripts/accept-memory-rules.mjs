@@ -327,7 +327,7 @@ console.log('\n--- ⑦ 群聊机制两句：只进群聊、而且没顶穿 ---')
       kind: 'group',
       title: '记忆规矩群聊探针',
       members: [agentId],
-      rules: { gate_mode: 'off', agent_can_pass: false, auto_continue: false, cooldown_seconds: 0 },
+      rules: { speak_policy: 'pooled', pool_size: 1, gate_mode: 'off', agent_can_pass: false, auto_continue: false, cooldown_seconds: 0 },
     }),
   });
   const gid = gchat.body.id;

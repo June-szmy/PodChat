@@ -68,6 +68,7 @@ async function waitRound(chatId, roundToken, timeout = 30000) {
 
 // ---------------------------------------------------------------- 假端点
 let calls = []; // {model, hasImage, imageCount, vision, system, body}
+let chatSeq = 0; // ★ v1.8.1：避免固定回复触发刹车 1
 let rejectImages = false; // true 时带图请求回 400（只拒一次）
 let rejectOnce = false;
 let visionFail = false;
@@ -123,7 +124,28 @@ const fake = http.createServer((req, res) => {
       return;
     }
 
-    const out = vision && imageCount > 0 ? '一张截图，标题是 OK，正文写着 hello。' : '收到，这轮这样答。';
+    /**
+     * ★ v1.8.1：刹车 1 修好后，固定回复会被当成「没新信息」掐断同轮的另一个 speaker；
+     *   这里每次换一句完全不同的话（两个分支都要换，VLM 描述也算一条回复）。
+     */
+    const VISION_LINES = [
+      '截图里有标题 OK 和正文 hello。',
+      '这张图是白底黑字，正文写着 hello。',
+      '图片内容是一段测试文本，标题 OK。',
+      '画面里只有一行字：hello。',
+      '这张截图显示 OK 和 hello 两行字。',
+    ];
+    const CHAT_LINES = [
+      '今天先核对识图档位与图片条数。',
+      '换个话题，晚饭想吃热汤面。',
+      '这段代码的边界条件还得再看一遍。',
+      '窗外下雨了，适合把日志翻一翻。',
+      '刚才那条结论我保留意见。',
+      '把验收数字对一遍再收工。',
+      '这个接口的错误码需要重新编号。',
+      '明天再跑一次全量套件。',
+    ];
+    const out = vision && imageCount > 0 ? VISION_LINES[chatSeq++ % VISION_LINES.length] : CHAT_LINES[chatSeq++ % CHAT_LINES.length];
     // ★ callVision 走的是普通 JSON（不带 stream），这里要分开回，否则它读不到 content
     if (parsed.stream !== true) {
       res.writeHead(200, { 'Content-Type': 'application/json' });

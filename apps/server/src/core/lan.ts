@@ -48,7 +48,14 @@ export function setLanEnabled(enabled: boolean): LanConfig {
 }
 
 export function rotateLanToken(): LanConfig {
-  setSetting(TOKEN_KEY, { plain: newToken() });
+  const next = newToken();
+  setSetting(TOKEN_KEY, { plain: next });
+  /**
+   * ★★ v1.8.1（F3）：库里的令牌换了，内存里的 `activeToken` 也必须跟着换。
+   *   以前只写库、`refreshActiveToken` 全仓零调用 —— 旧 Bearer/cookie 重启前一直有效，
+   *   新令牌在 `/api/lan/auth` 换到 cookie 后立刻 401（设置页文案正好说反）。
+   */
+  refreshActiveToken(next);
   return readLanConfig();
 }
 
