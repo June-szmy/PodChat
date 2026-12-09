@@ -136,5 +136,6 @@
 | v1.4.1 额外只读区大小写（旧小写配置能读 / 新挂归一 / 真 junction 仍拒 / 比较方式静态断言） | 12 | `scripts/accept-extra-case.mjs` |
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
+| v1.8.1 审查修复批（before 夹 floor / 占位过滤 / LAN 轮换 / .js 打开闸 / mention+权重 / 改口令事务 / 子轮收尾 / 回收站+发布区） | 43 | `scripts/accept-review-fixes.mjs` |
 
-**合计：129 套 / 4336 项**
+**合计：130 套 / 4379 项**

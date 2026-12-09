@@ -313,8 +313,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 129 套 / 4336 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「129 套 / 4336 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 130 套 / 4379 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「130 套 / 4379 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.8.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.8.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知理 · 2026-12-08
+> by 知理 · 2026-12-10
+
+## v1.8.1 · 2026-12-10
+
+猫猫版 v1.8.0 全库审查里够 P0/P1 的 8 条：外部 `?before=0` 不再读出全部入群前历史（`floor` 变成查询层硬下界）；`queued`/`streaming`/空 `interrupted`/占位 `aborted` 默认不进 L1、摘要、反思，刹车 1 恢复工作；LAN 轮换后旧令牌立刻失效、地址用实际监听端口；`/api/files/open` 按解析后的真实后缀判（补 `.js` 系）；`mention` 策略在群聊普通发言上真正生效、`speak_weight<=0` 真不被抽中（显式开轮/DM 不受影响）；改口令进 `BEGIN IMMEDIATE` + 事务内哨兵回读 + KEK 擦除；子轮异常用 `try/finally` 收尾，不再留永久 queued；回收站配额闸同步/异步共用，发布区已存在且非自己写的文件不许覆盖/追加。新增 `accept-review-fixes` 43 项，全量 130 套 4379 项。schema 不变 v14。
 
 ## v1.8.0 · 2026-12-08
 
