@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.9.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.9.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-10
+
+## v1.9.1 · 2026-12-10
+
+口令口与检索的补丁（4 批 8 件，卫生三件只取证未删）：`/api/unlock` 与 `/api/passphrase` 共用一份失败计数（10 分钟错 8 次 → 锁 5 分钟，锁期 429 + `Retry-After`，不续期；源地址 `::1`/`::ffff:127.0.0.1`/v4 归一）；KEK 派生改 `crypto.scrypt` 异步，`setPassphrase`/`unlockWithPassphrase`/`changePassphrase`/`lock()` 走同一道整段单飞闸（解锁不再堵事件循环，并发改口令不会留半截状态）。`grep_file` 每攒 20 条命中就回传增量、父进程按 `path:line` 去重 —— 单文件超时被 terminate 时，超时前的命中不再丢；`withSlot` 改 `while` + 唤醒复查，并发峰值不再插队超过 2。骨架段把成员名单从 `rules` 抽成独立 `members` 段（不吃 1280 预算、自家 400 字上限），8 人群不再为了省字砍名单。新增 `accept-unlock-limit` 15 项，`accept-grep` 40→44、`accept-memory-rules` 48→53，全量 134 套 4446 项。schema 不变 v14。
 
 ## v1.9.0 · 2026-12-10
 

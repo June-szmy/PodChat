@@ -80,12 +80,12 @@
 | v1.2 rethink 字数上限（描述有 2500/1500 / 超限报错不截断 / 原文不动 / 三段各自生效） | 24 | `scripts/accept-memory-rethink.mjs` |
 | v1.2 表情清单可见性（删 LIST_LIMIT 闸 / list_stickers 查全集 / query 过滤 / 提示数字运行时算） | 41 | `scripts/accept-stickers-visible.mjs` |
 | v1.2 memory_grep（字面不融合 / 按 owner 隔离双向对照 / % 与 _ 转义 / memory_search 不变） | 34 | `scripts/accept-memory-grep.mjs` |
-| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 48 | `scripts/accept-memory-rules.mjs` |
+| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 53 | `scripts/accept-memory-rules.mjs` |
 | v1.7.4 工具调用残渣（纯函数 15 / 前缀与句末标点 / 围栏豁免 / 不重试 / 空正文三态 / 记账照记） | 23 | `scripts/accept-tool-residue.mjs` |
 | v1.7.4 门控说话人（用户名字 / 别人的话 / 自己标我 / 外部带·外部 / 无 ULID / local 不调模型） | 13 | `scripts/accept-gate-speaker.mjs` |
 | v0.17.0 文件编辑（stat / append_file / if_match / **并发只有一个成功** / 审计留痕） | 41 | `scripts/accept-file-edit.mjs` |
 | v0.17.0 文件审计（尾部窗口 / since 越窗必须说不全 / 坏行跳过 / 界面接线） | 28 | `scripts/accept-audit.mjs` |
-| v0.17.1 grep_file（行号 / glob 两义 / 500 截断 / 噪声跳过 / ReDoS 三层 / 卡住时服务仍活） | 40 | `scripts/accept-grep.mjs`（串行） |
+| v0.17.1 grep_file（行号 / glob 两义 / 500 截断 / 噪声跳过 / ReDoS 三层 / 卡住时服务仍活） | 44 | `scripts/accept-grep.mjs`（串行） |
 | v0.17.2 pdf 抽取（中文 CMap / 缓存键 / 200 页 / 扫描件≠加密≠坏文件 / 不进 FTS） | 29 | `scripts/accept-pdf.mjs` |
 | v0.18.0 路径识别（三个根 / 中文回退 / 左边界 / 代码块 / 行号 / 20 上限） | 32 | `scripts/accept-filepaths.mjs` |
 | v0.18.0 文件预览（64KB / .html·.svg 不给预览 / raw 头 / 成员校验 / 不写审计 / 限流） | 29 | `scripts/accept-preview.mjs` |
@@ -140,5 +140,6 @@
 | v1.9.0 计费口径（门控放行记账 / 账本记实际档 / 多跳逐跳定档求和 / 预算闸与账本同值） | 14 | `scripts/accept-cost-attribution.mjs` |
 | v1.9.0 性能守卫（pickLines 一次截断 / glob 线性与分隔符 / sharedUsage 环与深度 / name_filter 上限） | 19 | `scripts/accept-perf-guards.mjs` |
 | v1.9.0 前端水合与草稿（chatLayout 三处接线 / 草稿首挂载先读后写 / 草稿 localStorage 行为） | 10 | `scripts/accept-ui-hydrate.mjs` |
+| v1.9.1 口令口（失败限流共用计数 / 锁期不续期 / 异步 scrypt 不阻塞 / 改口令整段单飞） | 15 | `scripts/accept-unlock-limit.mjs` |
 
-**合计：133 套 / 4422 项**
+**合计：134 套 / 4446 项**
