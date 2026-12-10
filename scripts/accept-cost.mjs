@@ -247,10 +247,12 @@ async function main() {
   ok('按天求和 = 总额', Math.abs(sumDay - agg.totalCost) < 1e-9, `${sumDay} vs ${agg.totalCost}`);
   ok('按模型求和 = 总额', Math.abs(sumModel - agg.totalCost) < 1e-9, `${sumModel} vs ${agg.totalCost}`);
   ok('按会话求和 = 总额', Math.abs(sumChat - agg.totalCost) < 1e-9, `${sumChat} vs ${agg.totalCost}`);
-  // ★ 这个模型不是「全配价」：最早那次调用发生在配价之前，会被诚实地记成 unpricedCalls=1。
+  // ★ 这个模型不是「全配价」：配价之前发生过的调用会被诚实地记成 unpriced。
   //   这一条验的是「面板不会把历史空白洗成已配价」——这正是最容易做歪的地方。
+  //   ★ v1.9.0 起门控「放行」也记账（以前只记 pass），配价前的 unpriced 调用可能不止一条，
+  //     所以这里只钉「至少一条 + 整体 priced=false」，不再钉死 1。
   const pm = (agg.byModel ?? []).find((m) => m.modelId === 'price-model');
-  ok('★ byModel 诚实标注：有历史未配价调用 → priced=false', pm?.priced === false && pm?.unpricedCalls === 1, JSON.stringify(pm ?? {}));
+  ok('★ byModel 诚实标注：有历史未配价调用 → priced=false', pm?.priced === false && (pm?.unpricedCalls ?? 0) >= 1, JSON.stringify(pm ?? {}));
   ok('★ 但配价之后的调用确实算出钱了', (pm?.cost ?? 0) > 0, `cost=${pm?.cost}`);
   ok('calls 总数与各维度一致', (agg.byKind ?? []).reduce((n, k) => n + k.calls, 0) === agg.calls, `${agg.calls}`);
   ok('面板拿到 pricedModels', (agg.pricedModels ?? 0) >= 1, String(agg.pricedModels));

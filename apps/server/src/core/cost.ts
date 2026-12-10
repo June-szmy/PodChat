@@ -146,6 +146,12 @@ export interface LedgerEntry {
   cost?: number;
   detail?: string | null;
   /**
+   * ★ v1.9.0：一轮里**每次请求**的用量（多跳 turn / 摘要的两次尝试）。
+   *   给了 >1 跳时，金额按「每跳各自定档」求和（`costOfHops`），账本仍写一行；
+   *   多跳行不带单档单价快照（`price_stamped=0`），分跳用量写进 `detail`。
+   */
+  hops?: CostHop[];
+  /**
    * ★ v0.21.9：人工补充「录入时的原值 + 币种」。
    *   只用来在明细行写「录入 $100 · 当前约 $102.86」——
    *   **汇总永远按当前汇率换算**，不按这个原值锁死（混合口径会把账算糊）。
@@ -400,6 +406,39 @@ export function costForCall(
   return costOf(providerId, modelId, tokensIn, tokensOut, cache);
 }
 
+/** ★ v1.9.0：一次请求的用量（多跳 turn / 摘要多次尝试都按这个形状记） */
+export interface CostHop {
+  providerId?: string | null;
+  modelId?: string | null;
+  tokensIn?: number;
+  tokensOut?: number;
+  tokensCached?: number;
+  tokensCacheWrite?: number;
+}
+
+/**
+ * ★ v1.9.0：多跳计价 —— **逐跳各自定档**再求和。
+ *   为什么不能合并：分档是「整单换档」（`priceOf` 按 tokens_in 取 `min_tokens_in <= tin` 的最大档），
+ *   两跳各 60k 合并成 120k 会被按 100k 档整单重算，比逐请求计价贵。
+ *   任一跳没配价 → 整体 `priced=false`（该行标 `unpriced`，面板提示「未配价」）。
+ */
+export function costOfHops(hops: CostHop[]): { cost: number; priced: boolean } {
+  let cost = 0;
+  let priced = true;
+  for (const h of hops) {
+    const c = costForCall(h.providerId ?? null, h.modelId ?? null, h.tokensIn ?? 0, h.tokensOut ?? 0, {
+      cached: Math.max(0, h.tokensCached ?? 0),
+      cacheWrite: Math.max(0, h.tokensCacheWrite ?? 0),
+    });
+    if (c == null) {
+      priced = false;
+      continue;
+    }
+    cost += c;
+  }
+  return { cost, priced };
+}
+
 export function listPrices(filter: { providerId?: string; modelId?: string } = {}): PriceRow[] {
   const where: string[] = [];
   const args: unknown[] = [];
@@ -540,7 +579,16 @@ export function recordCost(e: LedgerEntry): { cost: number; priced: boolean } {
   let priced: boolean;
   // ★ 单价快照：只在「按价目算」的那条路上有；调用方直接给 cost 的（识图/搜索这种按次计费的）没有单价
   let snap: { in: number; out: number; cached: number | null; cacheWrite: number | null; tierMinTokens: number | null } | null = null;
-  if (typeof e.cost === 'number') {
+  if (Array.isArray(e.hops) && e.hops.length > 1) {
+    /**
+     * ★ v1.9.0：多跳 → 逐跳定档求和，账本仍写一行。
+     *   `snap` 保持 null：这一行的钱不是「某一档单价」算出来的，写一份快照反而误导；
+     *   分跳用量由调用方写进 `detail`（`hops=N tin=[..]`）。
+     */
+    const r = costOfHops(e.hops);
+    cost = r.cost;
+    priced = r.priced;
+  } else if (typeof e.cost === 'number') {
     cost = e.cost;
     priced = true;
   } else {

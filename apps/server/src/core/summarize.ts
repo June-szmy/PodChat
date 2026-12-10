@@ -358,7 +358,6 @@ async function summarizeSessionInner(
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
-  const adapter = adapterFor(cfg.kind);
 
   /**
    * ★ v0.19.1：摘要优先用用途档。
@@ -368,6 +367,8 @@ async function summarizeSessionInner(
   const inputTokens = estimateTokens([session.summary ?? '', ...lines].join('\n'));
   let useModel = modelId;
   let useCfg = cfg;
+  /** ★ v1.9.0：实际用的 provider —— 记账要记「跑的那个」，不是房间档那个 */
+  let usedProviderId = choice.providerId;
   let utilityNote: string | undefined;
   let usedUtility = false;
   const uPick = pickUtility('summary', inputTokens);
@@ -375,6 +376,7 @@ async function summarizeSessionInner(
     try {
       useCfg = providerConfig(uPick.picked.providerId);
       useModel = uPick.picked.modelId;
+      usedProviderId = uPick.picked.providerId;
       usedUtility = true;
     } catch {
       utilityNote = 'utility_unavailable';
@@ -384,6 +386,9 @@ async function summarizeSessionInner(
   }
 
   const runOnce = async (prompt: string, m = useModel, c = useCfg): Promise<{ text: string; tin: number; tout: number; error?: string; code?: string }> => {
+    // ★ v1.9.0：adapter 按**这一次调用**的 provider kind 现取。
+    //   以前在函数外只建一次（还按房间档），用途档是 ollama/openai 跨 kind 时会用错请求格式。
+    const adapter = adapterFor(c.kind);
     const base: { temperature?: number; max_tokens: number } = {
       max_tokens: SUMMARY_MAX_TOKENS,
       /** ★ v1.5：后台调用可整体关掉 temperature（有些上游模型不收这个字段，传了直接 400） */
@@ -431,6 +436,14 @@ async function summarizeSessionInner(
   };
 
   const attemptsLog: { at: number; durations: string[]; ok: boolean }[] = [];
+  /**
+   * ★ v1.9.0：摘要**每次尝试**的用量。两次尝试合并成一条账时会被按高价档整单重算，
+   *   所以分跳记下来、由 `costOfHops` 逐跳定档求和（账本仍一行）。
+   */
+  const hopUsages: { providerId: string | null; modelId: string | null; tokensIn: number; tokensOut: number }[] = [];
+  const pushHop = (p: string | null, m: string | null, r: { tin: number; tout: number }): void => {
+    hopUsages.push({ providerId: p, modelId: m, tokensIn: r.tin, tokensOut: r.tout });
+  };
   let tin = 0;
   let tout = 0;
   let attempts = 0;
@@ -441,6 +454,7 @@ async function summarizeSessionInner(
   let healed = 0;
 
   let first = await runOnce(buildPrompt(session.summary, lines));
+  pushHop(usedProviderId, useModel, first);
   /**
    * ★ v0.19.1：用途档失败 → 熔断 + **用房间档重试一次**。
    *   注意这里不是「摘要自愈」的第二次（那是日期违规才触发的），attempts 仍从 1 算。
@@ -450,8 +464,10 @@ async function summarizeSessionInner(
     utilityNote = 'utility_error';
     useModel = modelId;
     useCfg = cfg;
+    usedProviderId = choice.providerId;
     usedUtility = false;
     first = await runOnce(buildPrompt(session.summary, lines), modelId, cfg);
+    pushHop(choice.providerId, modelId, first);
   }
   tin += first.tin;
   tout += first.tout;
@@ -472,6 +488,7 @@ async function summarizeSessionInner(
       const second = await runOnce(
         buildPrompt(session.summary, lines, complaintOf(check), sourceDates),
       );
+      pushHop(usedProviderId, useModel, second);
       tin += second.tin;
       tout += second.tout;
       attempts = 2;
@@ -531,11 +548,16 @@ async function summarizeSessionInner(
     kind: 'summary',
     chatId: chat.id,
     sessionId,
-    providerId: choice.providerId,
-    modelId,
+    // ★ v1.9.0：记**实际跑的那档**（用途档或回落后的房间档），不是房间档常量
+    providerId: usedProviderId,
+    modelId: useModel,
     tokensIn: tin,
     tokensOut: tout,
-    detail: (degraded ? 'summary（降级摘录）' : `summary（${attempts} 次）`) + (utilityNote ? `；${utilityNote}` : ''),
+    hops: hopUsages.length > 1 ? hopUsages : undefined,
+    detail:
+      (degraded ? 'summary（降级摘录）' : `summary（${attempts} 次）`) +
+      (hopUsages.length > 1 ? `；hops=${hopUsages.length} tin=[${hopUsages.map((h) => h.tokensIn).join(',')}]` : '') +
+      (utilityNote ? `；${utilityNote}` : ''),
   });
   const prevStats = safeStats(session.stats_json);
   const auxSummary = ((prevStats.aux as Record<string, { tokens_in?: number; tokens_out?: number; calls?: number }>)?.summary ?? {}) as {

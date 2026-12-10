@@ -172,7 +172,13 @@ export function Composer() {
    *
    *   ★ 切走时**立刻写**（不能只靠输入防抖）：切会话那一刻最后一个字可能还没进防抖窗口。
    */
-  const prevChatRef = useRef<string | null>(activeChatId);
+  /**
+   * ★ v1.9.0：初值给 null，**不是** activeChatId。
+   *   以前初值 = activeChatId，首挂时 `prev === activeChatId` 直接 return，跳过下面的 `loadDraft`；
+   *   紧接着 300ms 防抖把空草稿落盘（`removeItem`），刷新前打的字被静默删掉。
+   *   只影响 boot 自动选中的那个会话（手动切换时 id 变化会正常走 load）。
+   */
+  const prevChatRef = useRef<string | null>(null);
   useEffect(() => {
     const prev = prevChatRef.current;
     if (prev === activeChatId) return;

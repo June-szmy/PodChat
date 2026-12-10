@@ -3,6 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { getDb } from '../db/index.js';
+import { ftsLiteral } from './fts.js';
 import { ulid } from './ulid.js';
 import type { Agent } from './types.js';
 
@@ -674,7 +675,8 @@ export function retrieve(
        *   于是「查 11-16 之后的事」时，FTS 命中的更早记忆照样回来。
        */
       const conds = ['memories_fts MATCH ?', 'm.owner_kind=?', 'm.owner_id=?', 'm.superseded_by IS NULL'];
-      const args: unknown[] = [term, ownerKind, ownerId];
+      // ★ v1.9.0：按字面量转义（裸绑会让 `AND` / `(` / 未闭合引号变成语法错，被 catch 吞掉降级）
+      const args: unknown[] = [ftsLiteral(term), ownerKind, ownerId];
       if (opts.since) {
         conds.push('m.created_at >= ?');
         args.push(opts.since);

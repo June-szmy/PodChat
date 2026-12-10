@@ -197,6 +197,9 @@ export const SUITES = [
   { name: 'v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收）', file: 'scripts/accept-fts-maintenance.mjs', tsx: true },
   // ★ v1.8.1 新增一套
   { name: 'v1.8.1 审查修复批（before 夹 floor / 占位过滤 / LAN 轮换 / .js 打开闸 / mention+权重 / 改口令事务 / 子轮收尾 / 回收站+发布区）', file: 'scripts/accept-review-fixes.mjs', tsx: true },
+  { name: 'v1.9.0 计费口径（门控放行记账 / 账本记实际档 / 多跳逐跳定档求和 / 预算闸与账本同值）', file: 'scripts/accept-cost-attribution.mjs', tsx: true },
+  { name: 'v1.9.0 性能守卫（pickLines 一次截断 / glob 线性与分隔符 / sharedUsage 环与深度 / name_filter 上限）', file: 'scripts/accept-perf-guards.mjs', tsx: true },
+  { name: 'v1.9.0 前端水合与草稿（chatLayout 三处接线 / 草稿首挂载先读后写 / 草稿 localStorage 行为）', file: 'scripts/accept-ui-hydrate.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { dataDir, ensureDirs } from '../config.js';
-import { decodeText, fileError, isFileError, logFileOp, resolvePath, RESERVED_NAMES, TEXT_EXTS, type FileError } from './files.js';
+import { decodeText, fileError, isFileError, logFileOp, resolvePath, RESERVED_NAMES, TEXT_EXTS, type DecodedText, type FileError } from './files.js';
 import { PUBLISH_ROOT_NAME, publishDirOfRel, publishOwnerOfDir } from './publish.js';
 import { forgetFile, indexOneFile } from './fileindex.js';
 import { extFor, MAX_FILE_BYTES, MAX_IMAGE_BYTES, mimeOfExt } from '../media/upload.js';
@@ -337,9 +337,25 @@ export function previewShared(rawRel: string): { ok: true; path: string; text: s
   } finally {
     fs.closeSync(fd);
   }
-  const dec = decodeText(buf);
+  /**
+   * ★ v1.9.0：截断点落在半个汉字上时，不能因此判成 GBK。
+   *   以前直接 `decodeText(buf)`：严格 UTF-8 解不开 → 试 GBK（几乎不抛）→ 返回 `gbk` + 一段乱码。
+   *   现在先按「去掉尾部 1~3 字节」再严格解一遍 UTF-8，能解开就用它（尾部那半个字丢掉）。
+   */
+  const dec: DecodedText | FileError = (() => {
+    if (info.size > buf.length) {
+      for (let cut = 1; cut <= 3 && buf.length > cut; cut++) {
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(0, buf.length - cut));
+          return { text, encoding: 'utf-8', bytes: buf.length };
+        } catch {
+          /* 继续试下一个回退字节数 */
+        }
+      }
+    }
+    return decodeText(buf);
+  })();
   if (isFileError(dec)) return dec;
-  // 截断位置可能把一个多字节字符切成两半 —— decodeText 是严格解码，这里允许尾部坏字节
   const text = dec.text;
   return { ok: true, path: `shared/${info.rel}`, text, encoding: dec.encoding, bytes: buf.length, truncated: info.size > buf.length };
 }
@@ -400,7 +416,25 @@ export function deleteShared(rawRel: string): { ok: true; path: string; trashedA
 export function sharedUsage(): { files: number; bytes: number } {
   let files = 0;
   let bytes = 0;
-  const walk = (dir: string): void => {
+  /**
+   * ★ v1.9.0：同步全树 walk 的三处收紧（它在 `GET /api/files/shared` / 共享列表的请求路径上）。
+   *   ① `statSync` → `lstatSync`，并**显式跳过**符号链接 / junction：
+   *      以前跟着链接走，`shared/` 里一个自环 junction 就会递归到栈溢出（RangeError 还被 catch 吞掉）。
+   *   ② 加 `visited`（按 realpath 去重）与深度上限 64，环与超深树都在这里收住。
+   *   ③ 正常树的口径不变（`.tmp` 仍跳过、不设配额）。
+   */
+  const MAX_DEPTH = 64;
+  const visited = new Set<string>();
+  const walk = (dir: string, depth: number): void => {
+    if (depth > MAX_DEPTH) return;
+    let real: string;
+    try {
+      real = fs.realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (visited.has(real)) return;
+    visited.add(real);
     let entries: fs.Dirent[] = [];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -409,10 +443,12 @@ export function sharedUsage(): { files: number; bytes: number } {
     }
     for (const e of entries) {
       if (e.name.endsWith('.tmp')) continue;
+      if (e.isSymbolicLink()) continue;
       const abs = path.join(dir, e.name);
       try {
-        const s = fs.statSync(abs);
-        if (s.isDirectory()) walk(abs);
+        const s = fs.lstatSync(abs);
+        if (s.isSymbolicLink()) continue;
+        if (s.isDirectory()) walk(abs, depth + 1);
         else {
           files += 1;
           bytes += s.size;
@@ -423,6 +459,6 @@ export function sharedUsage(): { files: number; bytes: number } {
     }
   };
   const root = resolveShared('', 'list');
-  if (!isFileError(root)) walk(root.abs);
+  if (!isFileError(root)) walk(root.abs, 0);
   return { files, bytes };
 }

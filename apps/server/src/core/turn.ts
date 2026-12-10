@@ -10,7 +10,7 @@ import { assemble, outOfContextPlaceholder } from './context.js';
 import type { AssembledContext } from './context.js';
 import { toMessageDto, toMessageDtoForWire } from './dto.js';
 import { getAgent, getChat, getMessage, getSession, listAgents, listMembers, lastN, appendMessage, updateMessageBody, updateMessageStatus, touchAgentSpoke, bumpSessionStats, changeMessageKind, chatRules } from './repo.js';
-import { costForCall, recordCost } from './cost.js';
+import { costForCall, costOfHops, recordCost } from './cost.js';
 import { resolveModel, getModelMeta, type ResolvedModel } from './modeltier.js';
 import { MEMORY_TOOLS, parseTextProtocol, runMemoryTool } from './tools.js';
 import { isWebTool, readSearchConfig, runWebTool, webToolsIfReady } from './websearch.js';
@@ -563,6 +563,11 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   /** 单次 request 的 usage（流内覆盖；每次 request 开始时清空） */
   let roundUsage: Usage | null = null;
   /**
+   * ★ v1.9.0：本轮**每次请求**的用量 —— 多跳时账本按跳各自定档再求和
+   *   （`costOfHops`），避免「两跳各 60k 合并成 120k 被按高价档整单重算」。
+   */
+  const hopUsages: { modelId: string | null; tokensIn: number; tokensOut: number; tokensCached: number }[] = [];
+  /**
    * ★★ v1.3.0：最后一轮流式请求的排障快照。
    *   只有 `empty_completion` 时才会被写进 `body.raw_tail`（见下方三态判据）。
    */
@@ -863,6 +868,15 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
        *   位置在 `finish_reason` 判据**之前** —— 因为下面 `truncations` 要读的
        *   是 `roundUsage`（这一次的量），不是累计值。
        */
+      // ★ v1.9.0：记下这一次请求的用量（多跳账本按跳定档，见 cost.ts 的 costOfHops）
+      if (roundUsage) {
+        hopUsages.push({
+          modelId: model,
+          tokensIn: roundUsage.tokens_in ?? 0,
+          tokensOut: roundUsage.tokens_out ?? 0,
+          tokensCached: roundUsage.cached ?? 0,
+        });
+      }
       usage = addUsage(usage, roundUsage);
       /**
        * ★ v0.15.1：这一次调用是被输出上限掐断的吗？
@@ -1440,7 +1454,9 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     tokens_out: usage?.tokens_out ?? 0,
     cached: usage?.cached ?? 0,
     latency_ms: latency,
-    cost: estimateCost(usage?.tokens_in ?? 0, usage?.tokens_out ?? 0, agent.provider_id, model, usage?.cached ?? 0),
+    cost: hopUsages.length > 1
+      ? costOfHops(hopUsages.map((h) => ({ providerId: agent.provider_id, ...h }))).cost
+      : estimateCost(usage?.tokens_in ?? 0, usage?.tokens_out ?? 0, agent.provider_id, model, usage?.cached ?? 0),
   };
 
   /**
@@ -1830,7 +1846,13 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     tokensIn: finalUsage.tokens_in,
     tokensOut: finalUsage.tokens_out,
     tokensCached: finalUsage.cached,
-    detail: isPass ? 'pass（gate 未拦，agent 自己放弃）' : null,
+    detail: isPass
+      ? 'pass（gate 未拦，agent 自己放弃）'
+      : hopUsages.length > 1
+        ? `hops=${hopUsages.length} tin=[${hopUsages.map((h) => h.tokensIn).join(',')}]`
+        : null,
+    // ★ v1.9.0：多跳按跳定档（不传 cost，保住 unpriced 语义）
+    hops: hopUsages.length > 1 ? hopUsages.map((h) => ({ providerId: agent.provider_id, ...h })) : undefined,
     triggerSource: opts.triggerSource ?? 'user',
   });
   if (isPass) {

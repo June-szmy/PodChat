@@ -287,6 +287,7 @@ export const useStore = create<State>((set, get) => ({
         providers: b.providers,
         prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
         fxRate: b.fx?.cnyPerUsd ?? 0,
+        chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
       });
       // 服务端偏好是真源；首屏那个缓存值到这里被纠正
@@ -319,7 +320,7 @@ export const useStore = create<State>((set, get) => ({
             void (async () => {
               try {
                 const b = await api.bootstrap();
-                set({ agents: b.agents, chats: b.chats, providers: b.providers, locked: b.lock.locked });
+                set({ agents: b.agents, chats: b.chats, providers: b.providers, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
                 const chatId = get().activeChatId;
                 if (chatId) await get().loadMessages(chatId);
                 void get().loadUnread();
@@ -367,7 +368,7 @@ export const useStore = create<State>((set, get) => ({
   async refreshStore() {
     try {
       const b = await api.bootstrap();
-      set({ agents: b.agents, chats: b.chats, providers: b.providers, prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' }, fxRate: b.fx?.cnyPerUsd ?? 0, locked: b.lock.locked });
+      set({ agents: b.agents, chats: b.chats, providers: b.providers, prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' }, fxRate: b.fx?.cnyPerUsd ?? 0, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
       applyTheme(b.prefs?.theme ?? 'light');
       const chatId = get().activeChatId;
       if (chatId) await get().loadMessages(chatId);

@@ -86,6 +86,8 @@ export const LIST_DEFAULT = 100;
 export const LIST_MAX = 500;
 export const SEND_FILE_MAX_PER_TURN = 3;
 export const DIR_DEPTH_MAX = 3;
+/** ★ v1.9.0：`name_filter` 的长度上限（`globMatch` 是 O(n×m)，模型给的参数不该无限长） */
+export const NAME_FILTER_MAX = 128;
 
 /** 能写的扩展名（白名单）。二进制一律拒 —— 代码请放 md 代码块。 */
 export const TEXT_EXTS = new Set([
@@ -819,8 +821,18 @@ export function pickLines(
     if (usedBytes + add > byteCap) {
       // 一行都还没放进去（单行超长）：允许截断这一行，别返回空
       if (!picked.length) {
+        /**
+         * ★ v1.9.0：一次按字节截断，不再每轮重算整串。
+         *   旧实现 `while (... Buffer.byteLength(p) > cap) p = p.slice(0, len-200)`：
+         *   16MiB 单行 + 64KB 预算要扫约 8.4 万轮，同步卡住主线程。
+         *   按字节切会在半个汉字处留 `\uFFFD`（3 字节，可能反超 cap），这里把尾部替换字符去掉。
+         */
         let p = piece;
-        while (p.length > 0 && Buffer.byteLength(p, 'utf8') > byteCap) p = p.slice(0, Math.max(0, p.length - 200));
+        if (Buffer.byteLength(p, 'utf8') > byteCap) {
+          const buf = Buffer.from(p, 'utf8').subarray(0, byteCap);
+          p = buf.toString('utf8');
+          while (p.endsWith('\uFFFD')) p = p.slice(0, -1);
+        }
         picked.push(p);
         usedBytes += Buffer.byteLength(p, 'utf8');
         cutLine = true;
@@ -1122,16 +1134,37 @@ export interface DirEntryInfo {
 
 /** 极简 glob（只支持 * 和 ?，不支持 **；不引依赖） */
 export function globMatch(name: string, glob: string): boolean {
-  const re = new RegExp(
-    '^' +
-      glob
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '[^/\\\\]*')
-        .replace(/\?/g, '.') +
-      '$',
-    'i',
-  );
-  return re.test(name);
+  /**
+   * ★ v1.9.0：改成 O(n×m) 的 DP，不再拼 RegExp。
+   *   以前 `*a*a*a*a*b` 这类模式在 `[^/\\]*` 上有指数回溯（64 字符名 + 10 个 `*` 就能卡住主线程），
+   *   而 `name_filter` 是模型直接给的参数。
+   *   语义与旧实现对齐：忽略大小写、`*` 不跨 `/` 与 `\`；`?` 只匹配一个**非分隔符**字符（旧版 `.` 会跨分隔符）。
+   */
+  const s = name;
+  const p = glob;
+  const isSep = (c: string): boolean => c === '/' || c === '\\';
+  const n = s.length;
+  const m = p.length;
+  let prev = new Array<boolean>(m + 1).fill(false);
+  prev[0] = true;
+  for (let j = 1; j <= m; j++) prev[j] = prev[j - 1] && p[j - 1] === '*';
+  for (let i = 1; i <= n; i++) {
+    const cur = new Array<boolean>(m + 1).fill(false);
+    const ch = s[i - 1];
+    for (let j = 1; j <= m; j++) {
+      const pc = p[j - 1];
+      if (pc === '*') {
+        // `*` 消耗一个字符时不能是分隔符；零宽度（cur[j-1]）不受限
+        cur[j] = (prev[j] && !isSep(ch)) || cur[j - 1];
+      } else if (pc === '?') {
+        cur[j] = prev[j - 1] && !isSep(ch);
+      } else {
+        cur[j] = prev[j - 1] && pc.toLowerCase() === ch.toLowerCase();
+      }
+    }
+    prev = cur;
+  }
+  return prev[m];
 }
 
 export function listDirOp(
@@ -1178,6 +1211,10 @@ export function listDirOp(
     names = fs.readdirSync(r.abs);
   } catch (e) {
     return fileError('not_found', `读不了这个目录：${(e as Error).message}`);
+  }
+  if (opts.nameFilter && opts.nameFilter.length > NAME_FILTER_MAX) {
+    // ★ v1.9.0：超长直接报错，不截断 —— 截断等于把「你筛的那些名字」静默换成了别的一批
+    return fileError('invalid_path', `name_filter 太长了（上限 ${NAME_FILTER_MAX} 字符，收到 ${opts.nameFilter.length}）`);
   }
   if (opts.nameFilter) names = names.filter((n) => globMatch(n, opts.nameFilter!));
   const entries: DirEntryInfo[] = [];

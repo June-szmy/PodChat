@@ -368,4 +368,6 @@ export interface Bootstrap {
   fx?: { cnyPerUsd: number };
   /** ★ v0.21.11：左栏顺序表版本号（0 = 没排过，按 updated_at 自动排序） */
   chatOrderRev?: number;
+  /** ★ v1.9.0：会话列表布局（服务端 `ui.chat_layout` 是真源；旧服务端没有这个字段时回落 grouped） */
+  chatLayout?: 'flat' | 'grouped';
 }

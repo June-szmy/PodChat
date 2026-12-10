@@ -1035,6 +1035,25 @@ async function runSubRound(
     let gated = false;
     if (rules.agent_can_pass && rules.gate_mode !== 'off') {
       const verdict = await runGate(agent, ctx, rules.gate_mode);
+      /**
+       * ★ v1.9.0：门控**两支都记账**。
+       *   以前只有「没让它说话」才记，放行（含 `gate_fail_open`）那次的 tin/tout 直接丢，
+       *   「光门控花了多少」在面板里永远偏低。provider/model 取实际跑的那档（runGate 回传）。
+       */
+      if (verdict.tokens_in || verdict.tokens_out) {
+        const { recordCost } = await import('./cost.js');
+        recordCost({
+          kind: 'chat',
+          chatId: chat.id,
+          sessionId: ctx.sessionId,
+          providerId: verdict.providerId ?? agent.provider_id,
+          modelId: verdict.modelId ?? gateModel,
+          tokensIn: verdict.tokens_in,
+          tokensOut: verdict.tokens_out,
+          detail: verdict.speak ? `gate:放行${verdict.utility ? `:${verdict.utility}` : ''}` : verdict.utility ? `gate:${verdict.utility}` : 'gate',
+          triggerSource: ctx.triggerSource ?? 'user',
+        });
+      }
       if (!verdict.speak) {
         // 不展开 3S，直接给他一条 pass
         // ★ 顺序要紧：先改 kind/正文，最后才把 status 置 done。
@@ -1047,22 +1066,6 @@ async function runSubRound(
           latency_ms: verdict.latency_ms,
           kind: 'gate',
         });
-        // ★ 门控也是一次真调用（DESIGN §7.2 a 明确要求落 usage）：
-        //   以前只落了 usage_json，成本面板看不到这笔钱，于是 pooled+can_pass 组合的实际花费永远偏低。
-        if (verdict.tokens_in || verdict.tokens_out) {
-          const { recordCost } = await import('./cost.js');
-          recordCost({
-            kind: 'chat',
-            chatId: chat.id,
-            sessionId: ctx.sessionId,
-            providerId: agent.provider_id,
-            modelId: gateModel,
-            tokensIn: verdict.tokens_in,
-            tokensOut: verdict.tokens_out,
-            detail: verdict.utility ? `gate:${verdict.utility}` : 'gate',
-            triggerSource: ctx.triggerSource ?? 'user',
-          });
-        }
         await enqueue(chat.id, async () => {
           updateMessageStatus(msgId, 'done');
         });
@@ -1233,7 +1236,7 @@ async function runGate(
   agent: Agent,
   ctx: RoundContext,
   mode: 'off' | 'local' | 'llm',
-): Promise<{ speak: boolean; reason: string; tokens_in: number; tokens_out: number; latency_ms: number; utility?: string }> {
+): Promise<{ speak: boolean; reason: string; tokens_in: number; tokens_out: number; latency_ms: number; utility?: string; providerId?: string; modelId?: string }> {
   const t0 = Date.now();
   if (mode === 'local') {
     const recent = lastN(ctx.chat.id, 3, { excludePass: true }).map((m) => m.body.text);
@@ -1261,6 +1264,8 @@ async function runGate(
 
   let cfg;
   let model = gateModel;
+  /** ★ v1.9.0：门控实际用的 provider（用途档优先，失败回落房间档）—— 记账要记这个 */
+  let providerId = agent.provider_id;
   let utilityNote: string | undefined;
   let usedUtility = false;
   const pick = pickUtility('gate', Math.ceil(prompt.length / 3));
@@ -1268,6 +1273,7 @@ async function runGate(
     try {
       cfg = providerConfig(pick.picked.providerId);
       model = pick.picked.modelId;
+      providerId = pick.picked.providerId;
       usedUtility = true;
     } catch {
       utilityNote = 'utility_unavailable';
@@ -1334,6 +1340,7 @@ async function runGate(
       utilityNote = 'utility_error';
       try {
         const roomCfg = providerConfig(agent.provider_id);
+        providerId = agent.provider_id;
         const r2 = await callOnce(gateModel, roomCfg);
         raw = r2.raw;
         tin = r2.tin;
@@ -1346,6 +1353,8 @@ async function runGate(
           tokens_out: tout,
           latency_ms: Date.now() - t0,
           utility: 'gate_fail_open',
+          providerId,
+          modelId: gateModel,
         };
       }
     } else {
@@ -1356,6 +1365,8 @@ async function runGate(
         tokens_out: tout,
         latency_ms: Date.now() - t0,
         utility: utilityNote,
+        providerId,
+        modelId: model,
       };
     }
   }
@@ -1371,7 +1382,7 @@ async function runGate(
       /* 解析失败按放行 */
     }
   }
-  return { speak, reason, tokens_in: tin, tokens_out: tout, latency_ms: Date.now() - t0, utility: utilityNote };
+  return { speak, reason, tokens_in: tin, tokens_out: tout, latency_ms: Date.now() - t0, utility: utilityNote, providerId, modelId: model };
 }
 
 /** 给会话里插一条系统提示（预算闸降级这类「你得知道」的事） */

@@ -3,6 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { getDb } from '../db/index.js';
+import { ftsLiteral } from './fts.js';
 import { ulid } from './ulid.js';
 import type {
   Agent,
@@ -1776,7 +1777,7 @@ export function searchMessages(chatId: string, query: string, limit = 20): Messa
            WHERE messages_fts MATCH ? AND m.chat_id = ? AND m.deleted = 0 AND ${kindFilter}
            ORDER BY bm25(messages_fts) LIMIT ?`,
         )
-        .all(q, chatId, limit) as unknown as { id: string }[];
+        .all(ftsLiteral(q), chatId, limit) as unknown as { id: string }[];
       ids = rows.map((r) => r.id);
     } catch {
       ids = [];

@@ -23,6 +23,25 @@ const MIME: Record<string, string> = {
   '.csv': 'text/csv',
   '.pdf': 'application/pdf',
   '.zip': 'application/zip',
+  /**
+   * ★ v1.9.0：`send_file` 一直能按原名写任意后缀（`turn.ts`），但这里只认图片与文档后缀，
+   *   于是 agent 发一个 .py / .log / .sql 给人看，点下载直接 404。
+   *   只补**不执行**的文本后缀，统一直出 `text/plain`：
+   *   `.html/.htm/.svg/.xml` 故意**不补** —— 它们在同一源上能被当页面/资源执行。
+   */
+  '.py': 'text/plain; charset=utf-8',
+  '.js': 'text/plain; charset=utf-8',
+  '.mjs': 'text/plain; charset=utf-8',
+  '.ts': 'text/plain; charset=utf-8',
+  '.tsx': 'text/plain; charset=utf-8',
+  '.sh': 'text/plain; charset=utf-8',
+  '.log': 'text/plain; charset=utf-8',
+  '.sql': 'text/plain; charset=utf-8',
+  '.yml': 'text/plain; charset=utf-8',
+  '.yaml': 'text/plain; charset=utf-8',
+  '.ps1': 'text/plain; charset=utf-8',
+  '.toml': 'text/plain; charset=utf-8',
+  '.css': 'text/plain; charset=utf-8',
 };
 
 export interface BlobFile {
@@ -45,7 +64,9 @@ export function resolveBlob(hash: string, size: 'thumb' | 'full'): BlobFile | nu
   const suffixes =
     size === 'thumb'
       ? ['.thumb.webp', '.sm.webp', '.webp', '.png', '.jpg']
-      : ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.orig.png', '.orig.webp', '.txt', '.md', '.json', '.csv', '.pdf', '.zip'];
+      : ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.orig.png', '.orig.webp', '.txt', '.md', '.json', '.csv', '.pdf', '.zip',
+         // ★ v1.9.0：文本/代码后缀（`.html/.htm/.svg/.xml` 不在此列，见上面 MIME 注释）
+         '.py', '.js', '.mjs', '.ts', '.tsx', '.sh', '.log', '.sql', '.yml', '.yaml', '.ps1', '.toml', '.css'];
   const shard = safe.slice(0, 2);
   for (const dir of [dirs.blobs, dirs.avatars]) {
     // 分片路径优先（writeBlob 写的就在这里），再回落到平铺（兼容旧数据）
