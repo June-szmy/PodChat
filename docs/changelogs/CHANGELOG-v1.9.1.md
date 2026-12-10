@@ -44,12 +44,11 @@
 - **边界**：私聊没有成员段；`segmentHashes` 新增 `members`（prompt cache 前缀会重新预热一次，属预期）；8 人群的 `skeletonDropped` 只来自 memory / rules。
 - **断言**：8 人群其他成员全在静态段、有 `## 成员` 段、旧写法「成员：我（」消失、骨架段没被截、私聊没有成员段。
 
-## 4. 卫生（B4，**未删除，待六月点头**）
+## 4. 卫生（B4，**已删除**：2026-12-10 21:05 六月点头）
 
-- `1.cmd` 内容确认：`node dist/server.js` + `pause`（双击启动器）。
-- `scripts.bak/` 是旧验收脚本的整份副本（被 `.gitignore` 忽略，不在库）。
-- 引用检索：`pnpm-lock` / `1.cmd` / `scripts.bak` 在 `package.json`、`scripts/`、`start.ps1`、`docs/`（现行文档）里**没有调用点**；命中的都是历史备份文档与注释。
-- 结论：**取证完成，等他点头再删**；本版没有动这三个。
+- **取证**：`1.cmd` 内容 = `node dist/server.js` + `pause`（双击启动器）；`scripts.bak/` 是旧验收脚本的整份副本（`.gitignore` 忽略，不在库）；引用检索：`pnpm-lock` / `1.cmd` / `scripts.bak` 在 `package.json`、`scripts/`、`start.ps1`、现行 `docs/` 里**没有调用点**（命中的都是历史备份文档与注释）。
+- **删除**：`pnpm-lock.yaml`（保留 `package-lock.json`，`npm ci --dry-run` 正常解析 49 个包）、`1.cmd`、`scripts.bak/`。
+- **一并说明**：`scripts.bak/accept-ollama.mjs` 是 v1.8.1 已决定删除的旧套件副本（`scripts/` 里早已没有它），不再单独保留。
 
 ## 5. 验收
 
