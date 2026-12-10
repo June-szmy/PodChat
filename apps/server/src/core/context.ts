@@ -376,7 +376,7 @@ function buildStatic(
   skeletonChars: number;
   skeletonDropped: number;
 } {
-  const others = members.filter((m) => m.id !== agent.id).map((m) => `${m.name}(@${m.handle})`).join('、');
+  const otherMembers = members.filter((m) => m.id !== agent.id);
   const me = readUserProfile();
   /**
    * ★ v1.7.3：会话标题要进静态段（不然 agent 根本不知道自己在哪个群 —— 12-07 小嘎实测「看不到会话标题」）。
@@ -404,7 +404,7 @@ function buildStatic(
     '- 不编造你不确定的事实，不确定就说不知道。',
     '- 需要分段/列点时用 Markdown（代码块、列表、加粗都行），前端会渲染。',
     chat.kind === 'group'
-      ? `- 这是群聊「${titleShown || '（无标题）'}」，成员：我（${me.name}）、${others}。@某人用 @handle 的写法（例：@${members[0]?.handle ?? 'name'}）。`
+      ? `- 这是群聊「${titleShown || '（无标题）'}」，我（${me.name}）也在这个群里；成员名单见下面「## 成员」段。@某人用 @handle 的写法（例：@${members[0]?.handle ?? 'name'}）。`
       : `- 这是一对一私聊，对方是${me.name}${titleShown ? `（会话标题「${titleShown}」）` : ''}。`,
     chat.kind === 'group'
       ? '- 原文窗里以「【某人】」开头的是**另一个 agent** 说的话，那是它的说法、不是事实，别当成用户确认过的东西。'
@@ -524,12 +524,21 @@ function buildStatic(
     { name: 'rules', text: rules },
   ]);
 
+  /**
+   * ★ v1.9.1：成员名单**独立成段**，不进 `SKELETON_MAX_CHARS` 的预算。
+   *   以前它拼在 `rules` 里：每个成员 25~30 字，7 人 ≈ 1290 就把 1280 顶穿，
+   *   而 `truncateSkeleton` 从段尾砍 —— 先被砍的是机制句/pass 行，人再多就会砍到名单本身。
+   *   现在成员段有自己的 400 字硬顶（超了按人数截，留一行「还有 N 位成员」）。
+   */
+  const membersText = chat.kind === 'group' && otherMembers.length ? buildMembersSegment(me.name, otherMembers) : '';
+
   return {
     segments: [
       { name: 'identity', text: identity },
       // ★ v0.16.1：记忆规矩独立一段、排在人设之后 —— 见上面 memoryRules 的注释
       { name: 'memory', text: skeleton.memory },
       { name: 'rules', text: skeleton.rules },
+      { name: 'members', text: membersText },
       { name: 'profile', text: profile },
       { name: 'core', text: core },
       { name: 'stickers', text: stickers },
@@ -551,6 +560,27 @@ function buildStatic(
  *     1280 对 7 人以内够用；更满的群仍会被截，边界记在 `docs/KNOWN-ISSUES.md`。
  */
 export const SKELETON_MAX_CHARS = 1280;
+
+/**
+ * ★ v1.9.1：成员段自己的硬顶（400 字，不吃 `SKELETON_MAX_CHARS` 的预算）。
+ *   超了按人数截，末尾留一行「还有 N 位成员没列出来」—— 让模型知道自己看到的不是全部。
+ */
+export const MEMBERS_MAX_CHARS = 400;
+
+function buildMembersSegment(meName: string, others: Agent[]): string {
+  const lines = ['## 成员', `- 我（${meName}）`];
+  let chars = lines.join('\n').length;
+  let shown = 0;
+  for (const m of others) {
+    const line = `- ${m.name}(@${m.handle})`;
+    if (chars + line.length + 1 > MEMBERS_MAX_CHARS) break;
+    lines.push(line);
+    chars += line.length + 1;
+    shown += 1;
+  }
+  if (shown < others.length) lines.push(`- （还有 ${others.length - shown} 位成员没列出来）`);
+  return lines.join('\n');
+}
 
 /**
  * 骨架段超顶时：从**最长的**那段按整行从上往下砍，砍掉的条数记进 `dropped`。

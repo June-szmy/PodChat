@@ -27,7 +27,7 @@ process.env.DATA_DIR = DATA;
 const SELF_ROOT = path.join(DATA, 'files', 'agents');
 
 const files = await import('../apps/server/src/core/files.ts');
-const { grepFileOp, checkGrepPattern, GREP_HITS_MAX } = await import('../apps/server/src/core/grepfile.ts');
+const { grepFileOp, checkGrepPattern, GREP_HITS_MAX, withSlot, GREP_CONCURRENCY } = await import('../apps/server/src/core/grepfile.ts');
 const { getDb } = await import('../apps/server/src/db/index.ts');
 getDb();
 
@@ -327,6 +327,36 @@ ok('★★ 而且没有一次探测被卡住（最长 < 1000ms）', maxHealth < 
 ok('★ 这一轮确实跑了那么久（证明超时真的发生了，不是探测跑在空窗里）', turnCost >= 700, `${turnCost}ms`);
 const p2 = (prompts[prompts.length - 1]?.messages ?? []).map((m) => String(m.content ?? '')).join('\n');
 ok('★★ prompt 里带「超时」和文件路径（模型能缩小范围）', /超时[\s\S]*bomb\.txt|bomb\.txt[\s\S]*超时/.test(p2), '');
+
+// ---------------------------------------------------------------- v1.9.1
+console.log('--- v1.9.1 超时前命中保留 / 并发闸 ---');
+{
+  // 「前半段正常命中、后半段卡死」的文件：超时 terminate 时，先前已回传的命中必须还在结果里
+  w('partial/ok.md', 'aaa\n'.repeat(5));
+  w('partial/slow.txt', 'aaa\n'.repeat(25) + 'a'.repeat(5000) + 'b\n');
+  const r = await grepFileOp(agent, { pattern: '(a|a)+$', path: 'self/partial' });
+  const slowHits = (r.hits ?? []).filter((h) => String(h.path).includes('slow.txt'));
+  ok('★ 超时前已回传的命中保留（slow.txt ≥ 20 条）', slowHits.length >= 20, `${slowHits.length} 条`);
+  ok('★ 超时的文件仍被报出来（模型能缩小范围）', (r.timedOut ?? []).some((p) => String(p).includes('slow.txt')), JSON.stringify(r.timedOut ?? []));
+  const keys = new Set((r.hits ?? []).map((h) => `${h.path}:${h.line}`));
+  ok('命中按 path:line 去重（没有重复行）', keys.size === (r.hits ?? []).length, `${keys.size}/${(r.hits ?? []).length}`);
+}
+{
+  // 并发闸：5 个任务一起排队，峰值并发不许超过 GREP_CONCURRENCY（以前 if 等槽会被插队）
+  let peak = 0;
+  let cur = 0;
+  await Promise.all(
+    Array.from({ length: 5 }, () =>
+      withSlot(async () => {
+        cur += 1;
+        peak = Math.max(peak, cur);
+        await sleep(60);
+        cur -= 1;
+      }),
+    ),
+  );
+  ok('★ 并发闸峰值不超过上限', peak <= GREP_CONCURRENCY && peak >= 1, `peak=${peak} / 上限 ${GREP_CONCURRENCY}`);
+}
 
 srv.child.kill('SIGTERM');
 await sleep(300);

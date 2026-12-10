@@ -57,6 +57,8 @@ import { continueMessage, previewRound, retryMessage, sendUserMessage, USER_ID, 
 import { abortTurn } from '../core/turn.js';
 import { keyring, encryptSecret, decryptSecret, maskSecret, pack } from '../crypto/envelope.js';
 import { lockState, lock, changePassphrase, unlockWithPassphrase, vaultReady } from '../crypto/vault.js';
+// ★ v1.9.1：口令口失败限流（/api/unlock 与 /api/passphrase 共用一份计数）
+import { checkAuthLimit, noteAuthFailure, noteAuthSuccess } from '../core/authlimit.js';
 import { migrationStatus, mainDbPath } from '../db/meta.js';
 import { registerExtRoutes } from './ext.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../core/dto.js';
@@ -207,11 +209,24 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       reply.code(400);
       return { ok: false, reason: '缺少 passphrase' };
     }
-    const r = unlockWithPassphrase(passphrase);
+    /**
+     * ★★ v1.9.1：口令口限流。`/api/unlock` 与 `/api/passphrase` 共用一份计数，
+     *   锁期（10 分钟错 8 次 → 锁 5 分钟）一律 429 + `Retry-After`，锁期不续期。
+     *   这是**拒绝服务面**的闸：本机进程能直接打这个口，以前可以一直试。
+     */
+    const limit = checkAuthLimit(req.ip);
+    if (limit.blocked) {
+      const sec = limit.retryAfterSec ?? 1;
+      reply.code(429).header('Retry-After', String(sec));
+      return { ok: false, reason: `尝试太频繁，${sec} 秒后再试`, retryAfter: sec };
+    }
+    const r = await unlockWithPassphrase(passphrase);
     if (!r.ok) {
+      if (r.reason === '口令不对') noteAuthFailure(req.ip);
       reply.code(401);
       return { ok: false, reason: r.reason };
     }
+    noteAuthSuccess(req.ip);
     keyring.touch();
     /**
      * ★★ v0.21.4：口令解锁成功 = 顺便把模式纠正成 passphrase。
@@ -225,7 +240,7 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
   });
 
   app.post<{ Body: { passphrase: string } }>('/api/lock', async () => {
-    lock();
+    await lock();
     return { ok: true, ...lockState() };
   });
 
@@ -241,11 +256,19 @@ export function registerRoutes(app: FastifyInstance, deps: ServerDeps): void {
       reply.code(400);
       return { ok: false, reason: '新旧口令相同' };
     }
-    const r = changePassphrase(oldP, newP);
+    const limit = checkAuthLimit(req.ip);
+    if (limit.blocked) {
+      const sec = limit.retryAfterSec ?? 1;
+      reply.code(429).header('Retry-After', String(sec));
+      return { ok: false, reason: `尝试太频繁，${sec} 秒后再试`, retryAfter: sec };
+    }
+    const r = await changePassphrase(oldP, newP);
     if (!r.ok) {
+      if (r.reason === '原口令不对') noteAuthFailure(req.ip);
       reply.code(401);
       return { ok: false, reason: r.reason };
     }
+    noteAuthSuccess(req.ip);
     return { ok: true, rewrapped: r.rewrapped };
   });
 

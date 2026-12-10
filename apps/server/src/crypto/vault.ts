@@ -50,8 +50,27 @@ export function lockState(): LockState {
   };
 }
 
-/** 设置/首次设置口令：建 salt + 哨兵 */
-export function setPassphrase(passphrase: string): void {
+/**
+ * ★★ v1.9.1：口令操作**整段单飞**。
+ *
+ *   只串行「派生」不够：A 读到旧哨兵 → B 改口令提交 → A 再用旧快照把 KEK/哨兵写回，
+ *   会留下「旧口令能解、新口令解不开」的终态。`lock()` 也要走同一道闸 ——
+ *   否则「派生完正要 setKek」和「刚 lock 掉 KEK」交错，锁了会被写回已解。
+ *
+ *   闸只覆盖口令操作（解锁 / 改口令 / 首次设口令 / 主动上锁），日常加解密不等它。
+ */
+let passphraseQueue: Promise<unknown> = Promise.resolve();
+export function withPassphraseOp<T>(fn: () => T | Promise<T>): Promise<T> {
+  const run = passphraseQueue.then(fn, fn);
+  passphraseQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/** 设置/首次设置口令：建 salt + 哨兵（调用方必须已在闸内） */
+async function setPassphraseLocked(passphrase: string): Promise<void> {
   if (!passphrase || passphrase.length < 4) throw new Error('口令至少 4 个字符');
   let salt = getSetting(SALT_KEY)?.plain;
   if (!salt) {
@@ -59,7 +78,7 @@ export function setPassphrase(passphrase: string): void {
     salt = buf.toString('base64');
     setSetting(SALT_KEY, { plain: salt });
   }
-  const kek = deriveKek(passphrase, Buffer.from(salt, 'base64'));
+  const kek = await deriveKek(passphrase, Buffer.from(salt, 'base64'));
   const sentinel = makeSentinel(kek);
   // 存两段：哨兵密文（pack 过的 iv|tag|data）+ 被 KEK 包裹的 DEK
   setSetting(SENTINEL_KEY, { enc: sentinel.cipher });
@@ -69,21 +88,31 @@ export function setPassphrase(passphrase: string): void {
   setSetting(MODE_KEY, { plain: 'passphrase' });
 }
 
+/** 设置/首次设置口令 */
+export function setPassphrase(passphrase: string): Promise<void> {
+  return withPassphraseOp(() => setPassphraseLocked(passphrase));
+}
+
 /** 口令解锁：用哨兵验，不要拿 GCM 解密报错当判据 */
-export function unlockWithPassphrase(passphrase: string): { ok: boolean; reason?: string } {
-  const salt = getSetting(SALT_KEY)?.plain;
-  const enc = getSetting(SENTINEL_KEY)?.enc;
-  const dek = getSetting(`${SENTINEL_KEY}.dek`)?.enc;
-  if (!salt || !enc || !dek) {
-    // 没设过口令：视为首次设置
-    setPassphrase(passphrase);
+export function unlockWithPassphrase(passphrase: string): Promise<{ ok: boolean; reason?: string }> {
+  return withPassphraseOp(async () => {
+    const salt = getSetting(SALT_KEY)?.plain;
+    const enc = getSetting(SENTINEL_KEY)?.enc;
+    const dek = getSetting(`${SENTINEL_KEY}.dek`)?.enc;
+    if (!salt || !enc || !dek) {
+      // 没设过口令：视为首次设置（在闸内直接调内部实现，不能再进闸，会自锁）
+      await setPassphraseLocked(passphrase);
+      return { ok: true };
+    }
+    const kek = await deriveKek(passphrase, Buffer.from(salt, 'base64'));
+    if (!checkSentinel(kek, enc, dek)) {
+      kek.fill(0);
+      return { ok: false, reason: '口令不对' };
+    }
+    keyring.setKek(kek);
+    keyring.setMode('passphrase');
     return { ok: true };
-  }
-  const kek = deriveKek(passphrase, Buffer.from(salt, 'base64'));
-  if (!checkSentinel(kek, enc, dek)) return { ok: false, reason: '口令不对' };
-  keyring.setKek(kek);
-  keyring.setMode('passphrase');
-  return { ok: true };
+  });
 }
 
 /**
@@ -91,7 +120,12 @@ export function unlockWithPassphrase(passphrase: string): { ok: boolean; reason?
  * 只重包裹 DEK，密文本身不动——这就是信封加密的意义。
  * 如果只换哨兵不重包裹，旧 DEK 就永远解不开了，所有 key 静默失效。
  */
-export function changePassphrase(oldPassphrase: string, newPassphrase: string): { ok: boolean; reason?: string; rewrapped?: number } {
+export function changePassphrase(oldPassphrase: string, newPassphrase: string): Promise<{ ok: boolean; reason?: string; rewrapped?: number }> {
+  return withPassphraseOp(() => changePassphraseLocked(oldPassphrase, newPassphrase));
+}
+
+/** 改口令本体（调用方必须已在闸内） */
+async function changePassphraseLocked(oldPassphrase: string, newPassphrase: string): Promise<{ ok: boolean; reason?: string; rewrapped?: number }> {
   if (!newPassphrase || newPassphrase.length < 4) return { ok: false, reason: '新口令至少 4 个字符' };
 
   const salt = getSetting(SALT_KEY)?.plain;
@@ -105,8 +139,8 @@ export function changePassphrase(oldPassphrase: string, newPassphrase: string): 
    *   不会留下「部分 provider 的 DEK 已换、哨兵还是旧的」这种永久失配。
    */
   const saltBuf = Buffer.from(salt, 'base64');
-  const oldKek = deriveKek(oldPassphrase, saltBuf);
-  const newKek = deriveKek(newPassphrase, saltBuf);
+  const oldKek = await deriveKek(oldPassphrase, saltBuf);
+  const newKek = await deriveKek(newPassphrase, saltBuf);
   let rewrapped = 0;
   try {
     if (!checkSentinel(oldKek, enc, sentinelDek)) return { ok: false, reason: '原口令不对' };
@@ -168,8 +202,10 @@ export function changePassphrase(oldPassphrase: string, newPassphrase: string): 
   }
 }
 
-export function lock(): void {
-  keyring.lock();
+export function lock(): Promise<void> {
+  return withPassphraseOp(() => {
+    keyring.lock();
+  });
 }
 
 /**

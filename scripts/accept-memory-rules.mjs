@@ -356,6 +356,43 @@ console.log('\n--- ⑦ 群聊机制两句：只进群聊、而且没顶穿 ---')
   await api(`/api/chats/${gid}`, { method: 'DELETE' });
 }
 
+// ================================================================ v1.9.1：成员段独立
+console.log('--- v1.9.1 成员名单独立成段 ---');
+{
+  const roster = [];
+  for (let i = 0; i < 8; i++) {
+    const a = await api('/api/agents', {
+      method: 'POST',
+      body: JSON.stringify({ name: `名单${i}号`, handle: uniqueHandle(`r${i}`), persona: '测试用。', provider_id: 'p_mock', model_id: 'mock-echo' }),
+    });
+    roster.push({ id: a.body.id, name: `名单${i}号`, handle: a.body.handle });
+  }
+  const g = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({ kind: 'group', title: '名单群', members: roster.map((r) => r.id), rules: { speak_policy: 'pooled', pool_size: 8, max_speakers_per_round: 8, gate_mode: 'off', agent_can_pass: false, auto_continue: false } }),
+  });
+  const gid = g.body.id;
+  await enqueue([{ text: '收到。' }, { text: '收到。' }, { text: '收到。' }]);
+  const sendRes = await api(`/api/chats/${gid}/messages`, { method: 'POST', body: JSON.stringify({ text: '点名一下' }) });
+  const rt = sendRes.body?.roundToken;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20000) {
+    const list = await msgs(gid);
+    const mine = list.filter((m) => m.roundToken === rt && m.senderKind === 'agent' && m.status === 'done');
+    if (mine.length > 0) break;
+    await sleep(150);
+  }
+  const dbg = await api(`/api/chats/${gid}/debug`);
+  const gText = String(dbg.body?.lastContext?.staticText ?? '');
+  const others = roster.filter((r) => gText.includes(r.name));
+  ok('★ 8 人群里其他 7 位成员都在静态段里', others.length >= 7, `${others.length}/8 个名字命中`);
+  ok('★ 成员独立成段（有「## 成员」）', gText.includes('## 成员'), '');
+  ok('★ 成员不再拼在 rules 行里（旧写法「成员：我（」已消失）', !gText.includes('成员：我（'), '');
+  ok('★ 8 人群骨架段没被截（skeletonDropped = 0）', dbg.body?.lastContext?.skeletonDropped === 0, String(dbg.body?.lastContext?.skeletonDropped));
+  ok('★ 私聊没有成员段', !(await api(`/api/chats/${chatId}/debug`)).body?.lastContext?.staticText?.includes?.('## 成员'), '');
+  await api(`/api/chats/${gid}`, { method: 'DELETE' });
+}
+
 // ================================================================ 收尾
 child.kill('SIGTERM');
 await sleep(400);

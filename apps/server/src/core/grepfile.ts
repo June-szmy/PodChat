@@ -238,6 +238,7 @@ const WORKER_CODE = String.raw`
     return false;
   }
   const hits = [];
+  let fileBatch = [];
   for (let i = startIndex; i < files.length; i++) {
     if (hits.length >= maxHits) {
       parentPort.postMessage({ type: 'result', hits, done: true, nextIndex: i });
@@ -272,9 +273,15 @@ const WORKER_CODE = String.raw`
         for (let k = ln + 1; k <= Math.min(lines.length - 1, ln + context); k++) hit.after.push({ line: k + 1, text: lines[k].slice(0, lineMax) });
       }
       hits.push(hit);
+      fileBatch.push(hit);
+      if (fileBatch.length >= 20) {
+        parentPort.postMessage({ type: 'file-hits', index: i, hits: fileBatch });
+        fileBatch = [];
+      }
       if (hits.length >= maxHits) break;
     }
-    parentPort.postMessage({ type: 'file-done', index: i, binary: false, hitCount: hits.length });
+    parentPort.postMessage({ type: 'file-done', index: i, binary: false, hitCount: hits.length, hits: fileBatch });
+    fileBatch = [];
   }
   parentPort.postMessage({ type: 'result', hits, done: true, nextIndex: files.length });
 })();
@@ -303,6 +310,21 @@ function runScan(files: GrepFile[], pattern: string, flags: string, maxHits: num
      *   （验收里就踩到：超时后同目录的其它文件再也搜不到，hits 是空的）。
      */
     let generation = 0;
+    /**
+     * ★ v1.9.1：worker 会**分批**回传命中（每 20 条一批 + 每个文件收尾一批）。
+     *   以前只在「文件读完 / 全部扫完」回传，单文件超时 terminate 就把该文件已匹配到的全丢。
+     *   这里按 `path:line` 去重，超时前已经到的部分留在 `out.hits` 里。
+     */
+    const seen = new Set<string>();
+    const merge = (list: unknown): void => {
+      if (!Array.isArray(list)) return;
+      for (const h of list as GrepHit[]) {
+        const key = `${h.path}:${h.line}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.hits.push(h);
+      }
+    };
 
     const finish = (done: boolean): void => {
       if (finished) return;
@@ -353,8 +375,13 @@ function runScan(files: GrepFile[], pattern: string, flags: string, maxHits: num
           arm();
           return;
         }
+        if (type === 'file-hits') {
+          merge(m.hits);
+          return;
+        }
         if (type === 'file-done') {
           if (m.binary === true) out.skippedBinary += 1;
+          merge(m.hits);
           current = null;
           if (perFileTimer) clearTimeout(perFileTimer);
           return;
@@ -365,8 +392,7 @@ function runScan(files: GrepFile[], pattern: string, flags: string, maxHits: num
           return;
         }
         if (type === 'result') {
-          const got = Array.isArray(m.hits) ? (m.hits as GrepHit[]) : [];
-          out.hits.push(...got);
+          merge(m.hits);
           startIndex = Number(m.nextIndex ?? files.length);
           finish(m.done === true);
         }
@@ -389,8 +415,13 @@ function runScan(files: GrepFile[], pattern: string, flags: string, maxHits: num
 let active = 0;
 const waiters: (() => void)[] = [];
 
-async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= GREP_CONCURRENCY) await new Promise<void>((r) => waiters.push(r));
+/**
+ * ★ v1.9.1：`while` + 唤醒后复查。
+ *   以前是 `if (active >= N) await ...`：三个等待者被同一个「退出」叫醒时会同时过去，
+ *   在狭小窗口里让实际并发超过 `GREP_CONCURRENCY`。
+ */
+export async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (active >= GREP_CONCURRENCY) await new Promise<void>((r) => waiters.push(r));
   active += 1;
   try {
     return await fn();

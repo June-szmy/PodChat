@@ -200,6 +200,7 @@ export const SUITES = [
   { name: 'v1.9.0 计费口径（门控放行记账 / 账本记实际档 / 多跳逐跳定档求和 / 预算闸与账本同值）', file: 'scripts/accept-cost-attribution.mjs', tsx: true },
   { name: 'v1.9.0 性能守卫（pickLines 一次截断 / glob 线性与分隔符 / sharedUsage 环与深度 / name_filter 上限）', file: 'scripts/accept-perf-guards.mjs', tsx: true },
   { name: 'v1.9.0 前端水合与草稿（chatLayout 三处接线 / 草稿首挂载先读后写 / 草稿 localStorage 行为）', file: 'scripts/accept-ui-hydrate.mjs', tsx: true },
+  { name: 'v1.9.1 口令口（失败限流共用计数 / 锁期不续期 / 异步 scrypt 不阻塞 / 改口令整段单飞）', file: 'scripts/accept-unlock-limit.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

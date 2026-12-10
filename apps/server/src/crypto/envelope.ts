@@ -25,9 +25,20 @@ export function randomBytes(n: number): Buffer {
   return crypto.randomBytes(n);
 }
 
-/** 口令 → KEK。★ maxmem 必传，否则 ERR_CRYPTO_INVALID_SCRYPT_PARAMS */
-export function deriveKek(passphrase: string, salt: Buffer): Buffer {
-  return crypto.scryptSync(passphrase, salt, KEY_LEN, { ...SCRYPT_OPTS });
+/**
+ * 口令 → KEK。★ maxmem 必传，否则 ERR_CRYPTO_INVALID_SCRYPT_PARAMS
+ *
+ * ★★ v1.9.1：改成**异步**（`crypto.scrypt` 走线程池）。同步 scrypt 派生（N=2^17, r=8）峰值约 128MB，
+ *   同步跑会把整个事件循环堵住数百毫秒 —— 解锁、改口令（两次派生）、首次设口令都会卡住全站。
+ *   参数与 key 长度不变，只是不再阻塞；并发由 vault 的单飞闸统一排队。
+ */
+export function deriveKek(passphrase: string, salt: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(passphrase, salt, KEY_LEN, { ...SCRYPT_OPTS }, (err, dk) => {
+      if (err) reject(err);
+      else resolve(dk);
+    });
+  });
 }
 
 export function newSalt(): Buffer {
