@@ -73,6 +73,7 @@ node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v
 
 ## 变更记录
 
+- **2026-12-10**：**v1.9.1**（口令口与检索的补丁：失败限流共用计数、scrypt 异步 + 整段单飞、grep 增量回传、成员独立段；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.1\`，zip **79,097,613 B（75.4 MB）/ 3037 文件**，sha256 `8a4ee5f6da8066b7ec191f89323a6356b5e738d9d0b938a59086ded42bfd115b`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-10 定：GitHub 不传）
 - **2026-12-10**：**v1.9.0**（账要对 / 性能别卡 / 静默降级收掉 11 条：门控放行记账、多跳逐跳定档、pickLines 线性、glob 线性、sharedUsage 防环、blob 白名单、FTS 逐词转义、chatLayout 水合、草稿首挂载、GBK 预览；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.0\`，zip **79,090,807 B（75.4 MB）/ 3035 文件**，sha256 `390346ac41584538249beb3ed56e5946efa97f108b8bc40d8f2594e0c5d2c3f8`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-10 定：GitHub 不传）
 - **2026-12-08**：**v1.8.0**（外部身份当自动化用：读路径分出「已定稿 / 还在写」、`wait` / `agents` / `me.files`；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.8.0\`，zip **79,076,051 B（75.4 MB）/ 3033 文件**，sha256 `52ad287d57b277af695ef53976c34fdd315f043f33bd7378f25d1818a350dfe5`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-08 定：先只打包不发）
 - **2026-12-08**：**v1.7.5**（「设置 → 外部」补外部 agent 的改名 / 改 handle / 删除；删除连带撤销钥匙、退群；schema 仍 v14，无迁移。修复类，按六月要求发）。发布目录 `backups\release\v1.7.5\`，zip **79,065,455 B（75.4 MB）/ 3033 文件**，sha256 `59b2e2da33b01fa3afa469581cbefd63b355abf63b3f38d5824b805dcdadb0f4`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.7.5`（只传 zip）**
