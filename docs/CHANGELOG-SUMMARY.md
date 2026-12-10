@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.8.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.9.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-10
+
+## v1.9.0 · 2026-12-10
+
+账要对、性能别卡、静默降级收掉（11 条）：摘要按每次调用现取 adapter、按实际档记账（以前用房间档的请求格式打用途档、账也记房间档）；门控**放行**那一次也记账（以前只记 pass，放行的 token 丢掉）；一轮多次请求改成「一轮一行账 + 内部逐跳定档求和」，同时 `finalUsage.cost` 改用同一函数（不然预算闸与账本是两套数），值不变 `message_id` 列、`calls` 不膨胀。`pickLines` 改成一次按字节截断（16MiB 单行不再 O(N²) 卡主线程）；`globMatch` 换 O(n×m) DP（不再有回溯），`name_filter >128` 报错；`sharedUsage` 改 `lstat` + 显式跳链接 + visited + 深度 64（GET 请求路径上的全树递归）。blob 下载补齐文本/代码后缀白名单（`.html/.xml/.svg` 不开放）；FTS 的 `MATCH` 参数改成 `ftsLiteral()` 逐词包引号（语法错不再静默降级）；前端补 `chatLayout` 三处水合、草稿首挂载先读后写；共享区预览截断按完整字符收口（不再误判 GBK）。新增 `accept-cost-attribution` 14 / `accept-perf-guards` 19 / `accept-ui-hydrate` 10，全量 133 套 4422 项。schema 不变 v14。
 
 ## v1.8.1 · 2026-12-10
 

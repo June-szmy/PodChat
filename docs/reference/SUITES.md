@@ -137,5 +137,8 @@
 | v1.4.0 温度不发送（纯函数语义 / 源码接线 / 端到端抓请求体无该键 / 温度 0 与 null 取证 / 两处变异必红） | 33 | `scripts/accept-temperature-unset.mjs` |
 | v1.4.0 文件索引维护（mtime 口径同源 / 扫完不重索引 / 追加路径 / 两个调用点接线 / 逃生脚本真跑回收） | 38 | `scripts/accept-fts-maintenance.mjs` |
 | v1.8.1 审查修复批（before 夹 floor / 占位过滤 / LAN 轮换 / .js 打开闸 / mention+权重 / 改口令事务 / 子轮收尾 / 回收站+发布区） | 43 | `scripts/accept-review-fixes.mjs` |
+| v1.9.0 计费口径（门控放行记账 / 账本记实际档 / 多跳逐跳定档求和 / 预算闸与账本同值） | 14 | `scripts/accept-cost-attribution.mjs` |
+| v1.9.0 性能守卫（pickLines 一次截断 / glob 线性与分隔符 / sharedUsage 环与深度 / name_filter 上限） | 19 | `scripts/accept-perf-guards.mjs` |
+| v1.9.0 前端水合与草稿（chatLayout 三处接线 / 草稿首挂载先读后写 / 草稿 localStorage 行为） | 10 | `scripts/accept-ui-hydrate.mjs` |
 
-**合计：130 套 / 4379 项**
+**合计：133 套 / 4422 项**
