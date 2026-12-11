@@ -28,7 +28,7 @@ export type TurnOutcome = NonNullable<MessageBody['turn_outcome']>;
 import { ulid } from './ulid.js';
 import { readTurnTimeoutMs } from './limits.js';
 import { realProducedText, CONTINUE_TAIL_CHARS } from './continuepoint.js';
-import { stripToolResidue } from './residue.js';
+import { RESIDUE_ALERT_STREAK, streakAfter, stripToolResidue } from './residue.js';
 import { readToolBudget, roundsWithBonus } from './budgets.js';
 import { MAX_INLINE_TOTAL_BYTES, readVisionConfig, visionReady } from './vision.js';
 import { resolveBlob } from '../media/blobs.js';
@@ -146,6 +146,12 @@ export interface TurnResult {
 }
 
 const activeTurns = new Map<string, AbortController>();
+
+/**
+ * ★★ v1.9.2：连续残渣计数（键 = `chatId:agentId`，值 = 连续次数）。
+ * 进程内、重启清零；正常回复会把该键删掉（见 `streakAfter` 的接线处）。
+ */
+const residueStreakMap = new Map<string, number>();
 
 export function abortTurn(msgId: string): boolean {
   const c = activeTurns.get(msgId);
@@ -1438,6 +1444,23 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const residue = stripToolResidue(text);
   if (residue.cut) text = residue.text;
 
+  /**
+   * ★★ v1.9.2：连续残渣计数（进程内，按 chat + agent 记）。
+   *
+   * 为什么按 chat+agent：同一个网关可能只对某个模型吐模板；跨群共用一份计数
+   * 会把「别的群偶发一次」也算进来，告警就变成噪音。
+   * 计数是**进程内**的（重启清零，与冷却/配额同一套口径，已登记 KNOWN-ISSUES）。
+   */
+  const residueKey = `${opts.chat.id}:${agent.id}`;
+  const residueStreak = streakAfter(residueStreakMap.get(residueKey) ?? 0, !!residue.cut);
+  if (residue.cut) residueStreakMap.set(residueKey, residueStreak);
+  else residueStreakMap.delete(residueKey);
+  if (residueStreak === RESIDUE_ALERT_STREAK) {
+    console.warn(
+      `[residue] 连续 ${residueStreak} 次把工具调用当正文 chat=${opts.chat.id} agent=${agent.name}(${agent.id}) marker=${residue.cut?.marker}`,
+    );
+  }
+
   // ★ 落库：即使 error/aborted 也保留已产出的部分
   const isPass = !opts.disablePass && spoken.length === 0 && passLast;
   /**
@@ -1611,7 +1634,14 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
      *     `turn_outcome` 会落到 `empty_completion`（有工具成功则 `noop_with_trace`），界面有重试入口。
      */
     tool_residue: residue.cut
-      ? { marker: residue.cut.marker, dropped: residue.cut.dropped, preview: residue.cut.preview }
+      ? {
+          marker: residue.cut.marker,
+          dropped: residue.cut.dropped,
+          preview: residue.cut.preview,
+          // ★ v1.9.2：连续第几次（跨阈值那响另带 alert，界面上可以据此给一次提示）
+          streak: residueStreak,
+          alert: residueStreak >= RESIDUE_ALERT_STREAK ? true : undefined,
+        }
       : undefined,
   };
   /**

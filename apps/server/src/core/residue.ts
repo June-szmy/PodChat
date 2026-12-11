@@ -31,6 +31,24 @@ export const RESIDUE_MARKERS: readonly string[] = [
 /** 句末标点：全角主用，半角补英文（小嘎第一轮要求；英文半句也要挡住） */
 const SENT_END = new Set(['。', '！', '？', '…', '~', '」', '』', '）', ')', '.', '!', '?']);
 
+/**
+ * ★★ v1.9.2：连续第几次吐残渣才算「系统性」。
+ *
+ * 一次残渣可能只是网关偶发；同一 chat + 同一 agent 连到 3 次，基本可以断定
+ * 「这条链路/这个模型把工具调用当正文吐」，界面上就不该再让人逐条猜。
+ */
+export const RESIDUE_ALERT_STREAK = 3;
+
+/**
+ * ★★ v1.9.2：连续残渣计数（纯函数，进程内状态由调用方存）。
+ *
+ * 命中 → 上一次 + 1；没命中 → 归零。**不做上限**：第 4、5 次比第 3 次更值得看，
+ * 只是告警只在跨过阈值那一响打一次（见 `turn.ts` 的接线）。
+ */
+export function streakAfter(prev: number, hit: boolean): number {
+  return hit ? Math.max(0, prev) + 1 : 0;
+}
+
 export type ResidueCut = {
   /** 命中的标记 */
   marker: string;
