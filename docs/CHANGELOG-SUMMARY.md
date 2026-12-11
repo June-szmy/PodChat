@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.9.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.9.2**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知理 · 2026-12-10
+> by 知理 · 2026-12-11
+
+## v1.9.2 · 2026-12-11
+
+结构整理，功能行为不变：`api/routes.ts`（3524 行 / 144 条路由）拆成 43 行编排 + 11 个域文件 + `routes/shared.ts`，域内顺序逐条保持、`/*` 静态兜底仍最后（跨域先后变了，find-my-way 静态优先，由 144 条快照逐条比对守着）；`Settings.tsx`（5029 行 / 47 个声明 / 11 页签）拆成 8 行入口壳 + `components/settings/` 16 个文件，CSS 与对外 import 都没动；15 套按路径读源码的断言改读目录树（`scripts/lib/source.mjs`）。补三件卫生：残渣连续计数（`streakAfter` + `RESIDUE_ALERT_STREAK=3`，`body.tool_residue` 带 `streak`/`alert`，`accept-tool-residue` 23→34）、`wait` 实测（1s→1.2s、3s→3.25s 逐档生效，240 上限在 `ext.ts`，DSH/zcode 两格待人工）、发布区跨进程锁只登记 `KNOWN-ISSUES`。新增 `accept-route-split` 44 / `accept-settings-split` 24，全量 136 套 4525 项。schema 不变 v14。
 
 ## v1.9.1 · 2026-12-10
 

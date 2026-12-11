@@ -57,9 +57,11 @@ podchat/
       schema_v5.sql     v5 识图缓存（vision_cache）
       schema_v6.sql     v6 成本单价快照（走 ensureColumn 加列）
       index.ts          migrate + ensureColumn + DESIGN_VERSION + turn_outcome 迁移
-    api/routes.ts       所有 REST 端点
+    api/routes.ts       路由总装（43 行：11 个域 register + ext 注册）
+    api/routes/*.ts     ★ v1.9.2 按域拆开：shared / system / chats / agents / providers / files / stickers / cost / vision / lan / misc / static
   apps/web/src/
-    components/Settings.tsx   十二个页签（含 VisionTab / SearchTab / CostTab / SharedTab / 局域网区块 / 界面偏好）
+    components/Settings.tsx   入口壳（8 行 re-export：Settings / ChatEditPanel）
+    components/settings/*.tsx ★ v1.9.2 按页签拆开：index / shared / ProfileTab / ProvidersTab / AgentsTab / UtilityModelCard / LimitsCards / ChatsTab / ChatEditPanel / UiTab / RulesTab / CostTab / VisionTab / SearchTab / DataTab / SecurityTab
     components/SharedTab.tsx  ★ v0.14.5 共享区页签（面包屑 / 列表 / 上传 / 文本预览 / 软删）
     components/AvatarPicker.tsx ★ v0.14.2 头像裁剪（用户 / agent / 会话三处共用）
     components/SessionBar.tsx v0.6.3 会话段切换器
