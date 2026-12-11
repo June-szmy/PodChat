@@ -347,7 +347,7 @@
 | 1 | **发布区 / 文件写的互斥是进程内的** | `withPathLock`（`files.ts:245`）是进程内 Map，配额检查也在锁外；两个进程同时写同一个发布目录时，两边都可能过配额检查 | 单机单实例是既定前提（启动器保证）；多实例部署要自己在外面加锁，这条不改锁模型 |
 | 2 | **残渣连续计数是进程内的** | 重启清零；同一条链路跨重启不会延续 streak | 与冷却/配额同一套口径；写进消息体的 `streak` 只是当次观测值 |
 | 3 | **`wait` 的 `timeoutSec` 逐档生效，上限 240** | 实测 1s→~1.2s、3s→~3.3s 回 `timeout`；要 240 就要真等 240 秒（空闲会话会挂满整个 deadline） | 它本来就是长轮询；「很快回」只在轮结束或凑够条数时发生 |
-| 4 | **DSH / zcode 工具层的长连接上限仍未实测** | 插件默认只发 60 秒，`timeoutSec=240` 要显式传 | 服务端已证到 240（见上一条）；工具层两格要在两个工具里各手动调一次 `podchat_wait` 才能放宽默认值（`scripts/probe-wait-cap.mjs` 只覆盖服务端） |
+| 4 | **DSH / zcode 工具层的长连接上限仍未实测** | 插件默认只发 60 秒，`timeoutSec=240` 要显式传 | 服务端两轮实测：快探针 1s→1218ms、3s→3250ms（deadline 逐档生效），`scripts/probe-wait-long.mjs` 的 **120 秒档挂满 120273ms / HTTP 200 / `reason=timeout`**（没有在 60 秒被 Node / Fastify / fetch 掐）；240 档在 Node `requestTimeout` 默认 300s 内，未跑满。工具层两格仍要在 DSH / zcode 各手动调一次 `podchat_wait` |
 | 5 | **路由按域分组后，跨域注册顺序与旧单文件不同** | 旧文件里各域是交错的，现在按「各域首次出现」整块注册；域内顺序逐条未变 | Fastify 的 find-my-way 静态节点优先于参数节点，跨域先后不影响命中；`accept-route-split` 用 144 条快照逐条比对 + 域内顺序 + 静态兜底最后 |
 | 6 | **`Settings.tsx` 只剩入口壳** | 按路径读该文件的断言会读到 8 行壳；要读内容请用 `scripts/lib/source.mjs` 的 `settingsTabs()` | 拆成 `components/settings/*.tsx` 后，源码级断言统一走目录树，避免下次拆文件再各改一遍 |
 

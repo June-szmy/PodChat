@@ -37,7 +37,7 @@ by 知理 · 生成于 2026-12-11 02:15
 | B3 | PodChat 里喊一下就在 DSH 起会话（插件 2.0） | `dsh-podchat-ext` 1.2.0 单文件 `index.js`（56 KB）、11 个工具，被调用才动；无唤醒通道 | R5 |
 | B4 | 外部 agent 发图 / 发文件 | `POST /api/ext/chats/:id/messages` 只收 `text` + `replyTo`，`ext.ts:185` 只带 attachments 的元数据（name/mime/size），无 blob；上传口是内部口 | R4 |
 | B5 | 外部通道「在线」心跳 | `/api/ext/chats` 已有 `lastRead` / `unread` / `windowStart`，缺「有没有人在听」 | R4（与 B4 同批） |
-| B6 | 私聊（`kind:'dm'`）独立一刀 | `findDmWithAgent`（`repo.ts:982`）；口径已在评审定死（TODO §三 有全文） | R7 |
+| B6 | 私聊（`kind:'dm'`）独立一刀 | `findDmWithAgent`（`repo.ts:982`）；口径已在评审定死（TODO §三 有全文） | R6 |
 | B7 | 外部把群切成「独立规则」 | 现在 `inherit` 群拒写；要开得把 `rules_mode` 加进 `EXT_RULE_KEYS`，等于外部能改群行为模式 | 等真需求 |
 
 ### 1.3 C 类：小功能 / 工程质量（插空池，按轮次拎着做）
@@ -45,12 +45,12 @@ by 知理 · 生成于 2026-12-11 02:15
 | # | 事 | 现状 | 落点 |
 |---|---|---|---|
 | C1 | L3 上限可调 | `CORE_BLOCKS`（`memory.ts:37-41`）800 / 2500 / 1500，`coreLimit()` 已单一真源；要变成设置项 | 插空 |
-| C2 | `memory_search` 切词策略 | 2~4 字滑窗（`memory.ts` 的 `extractKeys`），长串碎成一片、真命中被 RRF 稀释 | R7 |
-| C3 | 搜索工具结构化返回 | `site:` / 语言 / 镜像去重 / 表格保留都要改搜索后端契约（`websearch.ts` 360 行） | R7 |
-| C4 | 发布箱 / 未读游标 | `list_dir('shared/agents')` 的 mtime 排序只是兜底（`publish.ts` 424 行） | R8 |
-| C5 | 连聊断点续跑 | 现在重启即停；`continuepoint.ts` 是**手动续写**的两个纯函数，不是自动连聊恢复 | R8 |
-| C6 | 便携包首次启动引导 | 选数据目录 / 设口令两步现在靠手改配置 | R8 |
-| C7 | 便携版二期 | 退出 WAL checkpoint（要只认回环的 `POST /api/shutdown`）、托盘、更新检查 | R8 |
+| C2 | `memory_search` 切词策略 | 2~4 字滑窗（`memory.ts` 的 `extractKeys`），长串碎成一片、真命中被 RRF 稀释 | R6 |
+| C3 | 搜索工具结构化返回 | `site:` / 语言 / 镜像去重 / 表格保留都要改搜索后端契约（`websearch.ts` 360 行） | R6 |
+| C4 | 发布箱 / 未读游标 | `list_dir('shared/agents')` 的 mtime 排序只是兜底（`publish.ts` 424 行） | R7 |
+| C5 | 连聊断点续跑 | 现在重启即停；`continuepoint.ts` 是**手动续写**的两个纯函数，不是自动连聊恢复 | R7 |
+| C6 | 便携包首次启动引导 | 选数据目录 / 设口令两步现在靠手改配置 | R7 |
+| C7 | 便携版二期 | 退出 WAL checkpoint（要只认回环的 `POST /api/shutdown`）、托盘、更新检查 | R7 |
 | C8 | `extension` 合并丢 tags / importance | `replaceMemory()` 只更新 text（`KNOWN-ISSUES` §一 #4） | 插空 |
 | C9 | 导出的 html 不带头像 | 头像要内联 base64，体积涨几 MB（`KNOWN-ISSUES` #8） | 插空 |
 | C10 | 同端口双实例：health 报身份 | Windows 上两进程都能 bind 2333，靠 `.runtime.json` + `/api/health` 判单实例会判错 | 插空 |
@@ -107,7 +107,7 @@ by 知理 · 生成于 2026-12-11 02:15
   - 14 套按路径读源码的改成 `scripts/lib/source.mjs` 的 `readDir('apps/server/src/api/routes/')`（拼成一份文本再跑原正则）——**原正则不许放宽**，跑完这 14 套必须全绿。
   - 全量 134 套绿 + `tsc --noEmit` 0（server/web 双端）+ dist 冒烟 `/api/health`。
   - 反向断言：把某个 register 调用注释掉 → 快照断言必须红（证明快照真的在守）。
-- **风险**：注册顺序被改 → 参数路由与静态路由匹配颠倒（`/api/chats/order` vs `/api/chats/:id`）。这就是快照要连**顺序**一起比的原因。
+- **风险**：注册顺序被改 → **域内**相对顺序变（例如同域两条同形参数路由换了先后，快的先命中）。快照因此连「域内顺序」一起比。跨域先后不影响命中：Fastify 的 find-my-way 静态节点优先于参数节点（§8 实测记录）。
 
 ### 批 2 拆 `Settings.tsx`
 
@@ -249,7 +249,7 @@ by 知理 · 生成于 2026-12-11 02:15
 
 | # | 问题 | 我的建议 | 不拍就按这个跑 |
 |---|---|---|---|
-| 1 | 顺序 R1 还是 R2 先 | **R1 先**（结构让后面便宜） | 按 §4 顺序 |
+| 1 | ~~顺序 R1 还是 R2 先~~ | R1 已落地（v1.9.2，2026-12-11） | 现在只剩 R1.5 / R2 的先后，按 §4 顺序 |
 | 2 | 代理：只做全局 env 代理，还是也要按 provider | **先只做全局**（零依赖；按 provider 要加 `undici` 依赖） | 只做全局 |
 | 3 | 残渣解析的默认开关 | **默认关、按网关白名单默认开**（open-design 那条） | 默认关 |
 | 4 | 外部发图：只图片还是任意文件 | **只图片** | 只图片 |
@@ -273,6 +273,34 @@ by 知理 · 生成于 2026-12-11 02:15
 
 ## 8. R1 实施记录（v1.9.2 落地后回填）
 
+### 8.1 第三方评审（2026-12-12，`G:\Downloads\podchat.md`）核对结论
+
+逐条比对过源码与文档，结论：**结构性问题成立，技术判断基本成立，个别论据半对**。
+
+| 评审意见 | 核对 | 处理 |
+|---|---|---|
+| §1.2/§1.3 的 R7/R8 与 §4 总表错位 | **成立**（B6/C2/C3 标 R7、C4~C7 标 R8，§4 里分别是 R6/R7） | 已改：§1.2/§1.3 对齐 §4 |
+| §5 拍板项 #1 还在问「R1 还是 R2」 | **成立** | 已改：标 R1 已落地，剩余 R1.5 / R2 |
+| §2 的「注册顺序变了会错」与 §8「静态优先所以没关系」打架 | **半对**：域内顺序确实影响同形路由，跨域不影响（find-my-way 静态优先） | 已改：§2 风险改成「域内相对顺序」 |
+| A4 只测 1s/3s = 假结项 | **成立** | 补测 **120 秒档**（120273ms / HTTP 200 / reason=timeout），脚本 `scripts/probe-wait-long.mjs`；`KNOWN-ISSUES` 二·十九 #4 已更新 |
+| A3 残渣告警没写审计行 | **成立**（`turn.ts` 只有 `console.warn`） | 未改代码：`core/audit.ts` 只有读侧（`readAuditTail` / `queryAudit`），没有通用写入口 —— 方案里那句「记一行」本身不成立。审计行并入 R2 残渣线，先加 writer |
+| R1 没拆 `turn.ts`，而 R2/R3 都动它 | **成立** | R2 开工批的第一件就是抽 `turn.ts` 的「流式循环 / 工具回灌」段 |
+| 15 套正则读源码是隐形债务 | **成立** | 记录在案，按 R2/R6 逐步换成行为级断言 |
+| C17 摘要/反思模型可配「可能已部分完成」 | **成立且更具体**：`summarize.ts:374` 已用 `pickUtility('summary')`；**`reflect.ts` 没有** —— 只剩反思未接 | C17 描述改成「只剩 reflect 接 utility」 |
+| C13 底层已有 abort 能力，缺「红按钮主动 abort」 | **成立**：`abortTurn` 只被 `/api/messages/:id/stop` 与 WS `stop` 调，`safe.ts` 不遍历 | 采纳：C13 并入 R3 开工批（与出站 `AbortSignal` 一起理） |
+| `turn.ts:1123` 重复声明 `useNativeToolRole`、内层漏 `toolsForNative` | **成立**（外层 :695 是三条件，内层是两条件；text-protocol 模式会走错回灌路径） | 已核实；**未提交代码改动**（验完就回滚了）：留到 R1.5 修，连带补 2 条源码断言（全文件只声明一次、声明必须含 `toolsForNative`）—— 改了没断言等于假修 |
+| `turn.ts:83` `turnStart` 是模块级可变 | **成立**，但只影响 `PODCHAT_DEBUG_TIMING` 的计时日志 | 并入 R2 的 `turn.ts` 改造（改成按 turn 记 + 收尾清理） |
+| R2 残渣挂载点要前移到 `while(true)` 内、紧邻 `parseTextProtocol` | **成立**：`text += chunk.delta`（:737）在累积，`:746` 只是拦 `emit` | 采纳，写进 R2 的 DESIGN 输入 |
+| 每 chunk 全量 `stripToolResidue(text)` 是 O(N²) | **成立**（每个 chunk 都扫全量正文） | 采纳：R2 顺手改成「命中后本跳置位，不再重复扫」 |
+| R2 防误执行不能靠「正文末尾无解释性文字」 | **成立**（GLM 常带「我来查一下」前缀） | 采纳：改「`codeMask` 豁免 + 参数 schema 校验 + 只自动恢复只读/低危工具」三层 |
+| R3 纯 env 代理会打断本机 Ollama / 局域网，凭据可能泄露 | **成立**（`providers/ollama.ts` 也是 `fetch`；`HTTP_PROXY` 在进程 env 与报错日志里都裸着） | 采纳：统一出站 `fetch`（`ProxyAgent`，热生效）+ 回环与 Ollama 强制直连 + 凭据走信封加密 + 日志脱敏 |
+| R4 只挡非 `image/*` 挡不住 SVG | **成立**（`image/svg+xml` 可带脚本）；另 `media/upload.ts:75` 的 `sniffImageMime` 魔数判定可复用 | 采纳：位图白名单（png/jpeg/webp/gif）+ 魔数校验 + 孤儿 blob 回收 |
+| B5 独立心跳与长轮询割裂 | **成立** | 采纳：活跃 `wait` 连接即视为在线并续期，心跳只做兜底 |
+| R5 缺回声风暴保命闸 | **成立**（方案只写了「每日唤醒上限」） | 采纳：默认只认人类 `@`，或 `hop_count` 深度上限 |
+| R5 游标/绑定/每日计数必须落盘 | **成立** | 采纳，写进 DESIGN 的硬约束 |
+| 拍板 #6 C13 并入 R3、#7 C19 卡在 R4 前 | 同意 | 已写进 §4 备注 |
+
+
 六月 2026-12-11 10:29 回「按建议开工吧」→ 按 §4 的 R1 开工。**这一轮没拉群评审**（直接口头开工），记录在此备查。
 
 | 项 | 计划 | 实际 | 偏差与原因 |
@@ -283,5 +311,7 @@ by 知理 · 生成于 2026-12-11 02:15
 | 按路径读源码的断言 | 改成读目录树 | 15 套（7 读路由、8 读设置页）改 `scripts/lib/source.mjs`；其中 `accept-ui-tab` 的分块正则放宽到 `export (async) function` | 声明形式变了（加了 `export`），不是断言变弱 |
 | 残渣连续计数 | 计数 + 阈值告警 | `core/residue.ts` 加 `streakAfter` / `RESIDUE_ALERT_STREAK=3`；`turn.ts` 按 `chatId:agentId` 记进程内 Map；`body.tool_residue` 带 `streak` / `alert` | 断言从 23 项扩到 **34 项**（S1~S11），比原计划的多做了「正常回复后重置」与「纯函数不吃负数」 |
 | `wait` 实测 | 60/120/240 各测一次 | `scripts/probe-wait-cap.mjs`：实测 **1s→1.2s、3s→3.25s** 回 `timeout`（deadline 逐档生效）+ 源码确认 240 夹取 | 240 跑满要真等 4 分钟，不进快探针；DSH/zcode 工具层两格仍需人工，已写进 KNOWN-ISSUES 二·十九 #4 |
+| ★ 评审补测（2026-12-12） | — | 一次性实测 **timeoutSec=120**：挂满 **120273ms**、HTTP 200、`reason=timeout`（没在第 60 秒被掐）；脚本 `tmp/probe-wait-long.mjs` | 由第三方评审「只测到 3 秒 = 假结项」触发；Node 的 `requestTimeout` 默认 300s，240 档在结构上不会被它掐（没跑满 240） |
+| 残渣审计行 | 阈值那一响 `console.warn` + `core/audit.ts` 记一行 | 实际**只写了 `console.warn`** | `core/audit.ts` 只有读侧（`readAuditTail` / `queryAudit`），没有通用写入口；「记一行」要先加 writer。改成：本版只留 warn，审计行并入 R2 残渣线一起做 |
 | 新增套件 | `accept-route-split` / `accept-settings-split` | 44 项 / 24 项，均已登记 `scripts/lib/suites.mjs` | — |
 | 发布区跨进程锁 | 只登记 KNOWN-ISSUES | 已登记（二·十九 #1） | — |
