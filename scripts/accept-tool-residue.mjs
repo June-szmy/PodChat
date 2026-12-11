@@ -23,7 +23,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
 import { uniqueHandle } from './lib/unique.mjs';
-import { stripToolResidue } from '../apps/server/src/core/residue.ts';
+import { RESIDUE_ALERT_STREAK, streakAfter, stripToolResidue } from '../apps/server/src/core/residue.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const FAKE_PORT = await freePort(14761);
@@ -236,6 +236,24 @@ try {
   replyChunks = [codeReply];
   const m4 = await runTurn('行内代码这种呢。');
   ok('E7 行内代码里的模板不被切', m4.body?.text === codeReply && !m4.body?.tool_residue, JSON.stringify(m4.body?.text));
+
+  // ---------------------------------------------------------------- v1.9.2 连续残渣计数
+  // 到 E7 为止已经连过 3 次残渣（E1 / E5 / E6），E7 是正常回复 —— 计数应当在此归零。
+  console.log('\n--- 连续残渣计数（v1.9.2） ---');
+  ok('S1 第 1 次残渣 streak=1', m1.body?.tool_residue?.streak === 1, String(m1.body?.tool_residue?.streak));
+  ok('S2 第 2 次加到 2', m2.body?.tool_residue?.streak === 2, String(m2.body?.tool_residue?.streak));
+  ok('S3 第 3 次到阈值，streak=3', m3.body?.tool_residue?.streak === 3, String(m3.body?.tool_residue?.streak));
+  ok('S4 阈值那一响带 alert', m3.body?.tool_residue?.alert === true, JSON.stringify(m3.body?.tool_residue?.alert));
+  ok('S5 前两次不带 alert（没到阈值不吓人）', !m1.body?.tool_residue?.alert && !m2.body?.tool_residue?.alert, '');
+  ok('S6 正常回复不写 tool_residue（也就不会把 streak 带出去）', !m4.body?.tool_residue, JSON.stringify(m4.body?.tool_residue));
+  // 正常回复之后再来一次残渣 → 从 1 重新数（证明真的归零，不是一路累加）
+  replyChunks = ['memory_search', '<arg_key>query</arg_key>', '<arg_value>再查</arg_value>', '</tool_call>'];
+  const m5 = await runTurn('再来一次。');
+  ok('S7 正常回复之后重置：再来一次残渣 streak=1', m5.body?.tool_residue?.streak === 1, String(m5.body?.tool_residue?.streak));
+  ok('S8 重置之后不带 alert', !m5.body?.tool_residue?.alert, '');
+  ok('S9 纯函数 streakAfter：命中 +1 / 不命中归零', streakAfter(0, true) === 1 && streakAfter(2, true) === 3 && streakAfter(3, false) === 0, '');
+  ok('S10 streakAfter 不吃负数（脏状态不放大）', streakAfter(-5, true) === 1, String(streakAfter(-5, true)));
+  ok('S11 告警阈值常量是 3（改阈值要同改这里）', RESIDUE_ALERT_STREAK === 3, String(RESIDUE_ALERT_STREAK));
 } finally {
   child.kill();
   fake.close();

@@ -18,6 +18,7 @@
 // Created by Zhili
 // Executive Produced by June
 import path from 'node:path';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -220,7 +221,7 @@ write([entry(base - 3000, 'a1', 'read', 'self/1.md'), entry(base - 2000, 'a1', '
 
 console.log('\n--- ⑪ 界面接线（源码断言）---');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
-const st = read('apps', 'web', 'src', 'components', 'Settings.tsx');
+const st = settingsTabs();
 const apiSrc = read('apps', 'web', 'src', 'lib', 'api.ts');
 const auditSrc = read('apps', 'server', 'src', 'core', 'audit.ts');
 

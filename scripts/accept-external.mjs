@@ -11,6 +11,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { spawn } from 'node:child_process';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
@@ -319,7 +320,7 @@ try {
   // ---------------------------------------------------------------- ⑤c 设置页接线（源码断言）
   console.log('\n--- ⑤c 设置页 ---');
   {
-    const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8');
+    const settingsSrc = settingsTabs();
     const tabSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'ExternalTab.tsx'), 'utf8');
     const apiSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'lib', 'api.ts'), 'utf8');
     ok('★ 设置页有「外部」页签并渲染组件', /import \{ ExternalTab \}/.test(settingsSrc) && /tab === 'external' && <ExternalTab/.test(settingsSrc), '');

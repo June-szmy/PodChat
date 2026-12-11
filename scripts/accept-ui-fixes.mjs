@@ -23,6 +23,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { freePort } from './lib/port.mjs';
@@ -123,7 +124,7 @@ srv.kill('SIGTERM');
 await sleep(400);
 
 // 前端源码：省电档视觉下拉真的存在，而且绑的是 altModel 不是 draft.model_id
-const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/Settings.tsx'), 'utf8');
+const settingsSrc = settingsTabs();
 ok('★★ 设置页有「省电档视觉」下拉（修之前压根没有）', settingsSrc.includes('省电档视觉'), '');
 ok('★★ 它读的是 altModel（不是主档 model_id）', /const mid = altModel;/.test(settingsSrc) && /\[draft\?\.provider_id, altModel\]/.test(settingsSrc), '');
 ok('★ 只在配了省电档时才显示（没配就没有「省电模型」这回事）', settingsSrc.includes('{altModel && (') || settingsSrc.includes('{altModel &&'), '');

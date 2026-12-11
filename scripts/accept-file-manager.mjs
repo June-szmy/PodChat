@@ -19,6 +19,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { serverRoutes, settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -93,7 +94,7 @@ ok('★ http(s) 外链不动（图片按原样）', rewriteRelativeSrc('https://
 // ---------------------------------------------------------------- ④ 服务端接口
 
 console.log('\n--- ④ 服务端接口与安全 ---');
-const routes = read('apps/server/src/api/routes.ts');
+const routes = serverRoutes();
 ok('★ 有 open / reveal / entry / raw 四个口', ['/api/files/open', '/api/files/reveal', '/api/files/entry', '/api/files/raw'].every((p) => routes.includes(p)), '');
 ok('★★ open/reveal 只认 loopback，且拒绝代理头', /localOnlyReason/.test(routes) && /x-forwarded-for/.test(routes) && /cf-connecting-ip/.test(routes), '');
 ok('★★ 高危后缀只给定位（不给打开）', /HIGH_RISK_EXT/.test(routes) && /\.exe/.test(routes) && /\.bat/.test(routes), '');
@@ -116,7 +117,7 @@ ok('★★ /api/files/raw 只有一处定义、复用 resolveRawFile', (routes.m
 // ---------------------------------------------------------------- ⑤ 文案
 
 console.log('\n--- ⑤ 顺手删掉的例子 ---');
-const settings = read('apps/web/src/components/Settings.tsx');
+const settings = settingsTabs();
 ok('「我」页的示例 placeholder 已换掉', !settings.includes('例：我是六月，在北京'), '');
 
 const passed = results.filter((x) => x.pass).length;

@@ -15,6 +15,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -26,7 +27,7 @@ function ok(name, cond, detail = '') {
   console.log(`${cond ? '[OK]' : '[NG]'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-const settings = read('apps/web/src/components/Settings.tsx');
+const settings = settingsTabs();
 const settingsCss = read('apps/web/src/components/Settings.module.css');
 const sessionBar = read('apps/web/src/components/SessionBar.tsx');
 const sessionCss = read('apps/web/src/components/SessionBar.module.css');
@@ -39,7 +40,8 @@ const store = read('apps/web/src/lib/store.ts');
  */
 const chunks = new Map();
 {
-  const starts = [...settings.matchAll(/^function (\w+)\(/gm)].map((m) => ({ name: m[1], at: m.index }));
+  // ★ v1.9.2：设置页拆成 components/settings/ 后，声明带 `export`（甚至 `export async function`）
+  const starts = [...settings.matchAll(/^(?:export )?(?:async )?function (\w+)\(/gm)].map((m) => ({ name: m[1], at: m.index }));
   for (let i = 0; i < starts.length; i++) {
     const end = i + 1 < starts.length ? starts[i + 1].at : settings.length;
     chunks.set(starts[i].name, settings.slice(starts[i].at, end));

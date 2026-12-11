@@ -19,6 +19,7 @@ import './lib/isolate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertIsolated } from './lib/isolate.mjs';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'tmp', 'orphans-data');
@@ -267,7 +268,7 @@ console.log('\n--- ⑦ 标为已读：maxSeq + 路由先校验 chat 存在（别
    *   反过来的话，传一个已删的 chatId 会往 `cursors` 写一条孤儿 ——
    *   正是 v0.21.12 刚清掉的那类数据。
    */
-  const src = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/routes.ts'), 'utf8');
+  const src = serverRoutes();
   const iRoute = src.indexOf("'/api/chats/:id/read'");
   const seg = iRoute >= 0 ? src.slice(iRoute, iRoute + 1200) : '';
   ok('★ 路由存在（POST /api/chats/:id/read）', iRoute >= 0, '');

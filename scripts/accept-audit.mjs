@@ -9,6 +9,7 @@
 // Created by Zhili
 // Executive Produced by June
 import path from 'node:path';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { freePort } from './lib/port.mjs';
@@ -150,7 +151,7 @@ child.kill('SIGTERM');
 await sleep(300);
 
 // 接线断言（界面真的接了，不只接口在）
-const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8');
+const settingsSrc = settingsTabs();
 const apiSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'lib', 'api.ts'), 'utf8');
 ok('★★ 界面接线：Settings.tsx 里有「文件审计」并调 api.audit', settingsSrc.includes('文件审计') && /api\s*\.\s*audit\s*\(/.test(settingsSrc), '');
 ok('★ 界面会显示「结果不全 / 可查范围」', settingsSrc.includes('sinceOutOfRange') || settingsSrc.includes('可查范围'), '');

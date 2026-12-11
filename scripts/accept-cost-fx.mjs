@@ -13,6 +13,7 @@
 // Created by Zhili
 // Executive Produced by June
 import http from 'node:http';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -219,7 +220,7 @@ try {
   console.log('\n--- ⑪ 源码接线（纯函数 + 前端）---');
   const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
   const moneySrc = read('apps', 'web', 'src', 'lib', 'money.ts');
-  const settingsSrc = read('apps', 'web', 'src', 'components', 'Settings.tsx');
+  const settingsSrc = settingsTabs();
   const costSrc = read('apps', 'server', 'src', 'core', 'cost.ts');
   const dbSrc = read('apps', 'server', 'src', 'db', 'index.ts');
 

@@ -16,6 +16,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { useDataDir, assertIsolated } from './lib/isolate.mjs'; // ★ 必须在任何服务端模块之前
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -226,7 +227,7 @@ check('D9 提示里警告「清单外的名字要先确认再写」', /名字必
 
 // ================================================================ E. limits.listLimit → null
 console.log('\n=== E. limits.listLimit 变 null ===');
-const routesSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/routes.ts'), 'utf8');
+const routesSrc = serverRoutes();
 check('E1 routes 里 listLimit 已是 null', /listLimit:\s*null/.test(routesSrc));
 check('E2 routes 不再 import LIST_LIMIT', !/\bLIST_LIMIT\b/.test(routesSrc));
 const webApiSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/lib/api.ts'), 'utf8');

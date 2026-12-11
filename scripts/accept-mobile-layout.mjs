@@ -16,6 +16,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 import path from 'node:path';
 import { enterAction, isCoarsePointer } from '../apps/web/src/lib/enterkey.ts';
 
@@ -72,7 +73,7 @@ ok('★ 菜单限宽限高（别被视口裁掉）', /\.moreMenu \{[\s\S]{0,400}
 ok('★ 手机输入框 16px（低于 16 iOS 会放大整页）', /@media \(max-width: 720px\)[\s\S]{0,300}\.textarea \{[\s\S]{0,200}font-size: 16px/.test(composerCss), '');
 ok('★ viewport meta 有 viewport-fit=cover（不然 safe-area 恒为 0）', /viewport-fit=cover/.test(html), '');
 ok('★ viewport meta 有 interactive-widget=resizes-content（安卓软键盘缩视口）', /interactive-widget=resizes-content/.test(html), '');
-const vhCount = (read('apps/web/src/components/Settings.module.css').match(/100vh/g) ?? []).length + (read('apps/web/src/components/Settings.tsx').match(/100vh/g) ?? []).length;
+const vhCount = (read('apps/web/src/components/Settings.module.css').match(/100vh/g) ?? []).length + (settingsTabs().match(/100vh/g) ?? []).length;
 ok('★ 设置面板不再用裸 100vh（dvh 为主，vh 只作兜底）', /100dvh/.test(settingsCss) && vhCount <= 2, `100vh 出现 ${vhCount} 次`);
 
 console.log('\n--- ③ 接线 ---');
@@ -93,7 +94,7 @@ ok('★ 头部只剩：刹车 + 模型 + .desktopOnly 那排 + ···', /<SafeMo
 ok('★ SessionBar 收进 `.desktopOnly`（手机不在头部占位）', /styles\.desktopOnly[\s\S]{0,200}<SessionBar \/>/.test(view), '');
 
 console.log('\n--- ④ 设置页文案（去掉版本沿革）---');
-const settings = read('apps/web/src/components/Settings.tsx');
+const settings = settingsTabs();
 // ★ 只查**用户看得到的行**：* / // 开头的注释里保留版本号是给维护者看的，不算违规
 const settingsUserText = settings.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
 ok('★ 不再有「v0.14.9 起可配，以前是写死的」', !settings.includes('起可配，以前是写死的'), '');

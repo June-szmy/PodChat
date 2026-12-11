@@ -1,0 +1,289 @@
+{
+  "note": "v1.9.1 拆前基线：Settings.tsx（5029 行）的 47 个顶层声明。accept-settings-split 校验一个不少、kind 不变、只出现一次。",
+  "source": "apps/web/src/components/Settings.tsx @ v1.9.1（2026-12-11 拆分前）",
+  "total": 47,
+  "decls": [
+    {
+      "name": "Tab",
+      "kind": "type",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "PERSONA_LIMIT",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "PRESETS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "BASE_URL_PRESETS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "PROVIDER_KINDS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "SETTINGS_SIZE_KEY",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "SETTINGS_MIN_W",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "SETTINGS_MIN_H",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "readSettingsSize",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "Settings",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "refreshStore",
+      "kind": "function",
+      "exported": false,
+      "async": true
+    },
+    {
+      "name": "ProfileTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "utf8Bytes",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "ProviderDraft",
+      "kind": "interface",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "emptyProvider",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "ProvidersTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "AgentDraft",
+      "kind": "interface",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "REASONING_PRESETS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "isReasoningPreset",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "DEFAULT_AGENT_MAX_TOKENS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "toAgentDraft",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "UtilityModelCard",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "AgentsTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "GlobalLimitsCard",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "ToolBudgetCard",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "ChatsTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "ChatEditPanel",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "UiTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "RulesTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "CostData",
+      "kind": "type",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "KIND_LABEL",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "PURPOSE_LABEL",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "money",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "tokens",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "CostTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "DayBars",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "VisionTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "SearchTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "DataTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "fmtBytes",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "PdfCacheSection",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "AUDIT_OPS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "FileAuditSection",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "DIM_COLS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "AUDIT_COLS",
+      "kind": "const",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "SecurityTab",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    },
+    {
+      "name": "LanSection",
+      "kind": "function",
+      "exported": false,
+      "async": false
+    }
+  ]
+}

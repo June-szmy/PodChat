@@ -16,6 +16,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { spawn } from 'node:child_process';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
@@ -209,7 +210,7 @@ ok('★ 私聊的输入框说明是「备注」而不是改名', chatViewSrc.inc
 
 // ================================================================ ⑥ 接线
 console.log('\n--- ⑥ 接线断言 ---');
-const routesSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'api', 'routes.ts'), 'utf8');
+const routesSrc = serverRoutes();
 ok('POST /api/chats 里走了 findDmWithAgent', routesSrc.includes('findDmWithAgent('));
 const repoSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'repo.ts'), 'utf8');
 ok('repo 有 unarchiveSession（反向不是靠改 SQL 硬塞）', repoSrc.includes('export function unarchiveSession'));

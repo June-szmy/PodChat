@@ -11,6 +11,7 @@
 // Created by Zhili
 // Executive Produced by June
 import http from 'node:http';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import path from 'node:path';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -272,7 +273,7 @@ const pcd = await api('/api/pdf-cache', { method: 'DELETE' });
 ok('DELETE /api/pdf-cache 清空', pcd.status === 200 && pcd.body.deleted >= 1 && pcd.body.bytes > 0, JSON.stringify(pcd.body));
 
 // ④ 接线断言
-const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8');
+const settingsSrc = settingsTabs();
 const apiSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'lib', 'api.ts'), 'utf8');
 ok('★★ 界面接线：设置 → 数据 有「pdf 抽取缓存」并调 api.pdfCache', settingsSrc.includes('pdf 抽取缓存') && /api\s*\.\s*pdfCache\s*\(/.test(settingsSrc), '');
 ok('★ api.ts 里有 /api/pdf-cache', /\/api\/pdf-cache/.test(apiSrc), '');

@@ -18,6 +18,7 @@
 // Created by Zhili
 // Executive Produced by June
 import path from 'node:path';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -123,7 +124,7 @@ console.log('\n--- ⑦ 源码接线 ---');
 const read = (...p) => fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', ...p), 'utf8');
 const rp = read('components', 'RightPanel.tsx');
 const rpCss = read('components', 'RightPanel.module.css');
-const st = read('components', 'Settings.tsx');
+const st = settingsTabs();
 const stCss = read('components', 'Settings.module.css');
 const hook = read('lib', 'useFloatDrag.ts');
 
@@ -157,13 +158,14 @@ console.log('\n--- ⑧ 不记位置（尺寸可以记，位置不行） ---');
   const writes = keys.filter((f) => /localStorage\.(setItem|getItem)/.test(read(...f.split('/'))));
   ok('★ 档案卡 / 拖动 hook 完全不碰 localStorage', writes.length === 0, writes.join(','));
 
-  const st = read('components', 'Settings.tsx');
+  const st = settingsTabs();
   const onlySize = (st.match(/localStorage\.(setItem|getItem|removeItem)\(([A-Za-z_$]+)/g) ?? []).every((m) => /SETTINGS_SIZE_KEY/.test(m));
   ok('★ 设置页只存尺寸（SETTINGS_SIZE_KEY），不存位置', onlySize, '');
 
-  const all = ['components/RightPanel.tsx', 'components/Settings.tsx', 'components/RightPanel.module.css', 'lib/useFloatDrag.ts', 'lib/floatpos.ts'];
+  const all = ['components/RightPanel.tsx', 'components/RightPanel.module.css', 'lib/useFloatDrag.ts', 'lib/floatpos.ts'];
   const badKey = all.filter((f) => /podchat\.(float|cardpos|offset)/i.test(read(...f.split('/'))));
-  ok('★ 全仓没有 podchat.float* / cardpos* 这种位置 key', badKey.length === 0, badKey.join(','));
+  const badKeyTabs = /podchat\.(float|cardpos|offset)/i.test(settingsTabs());
+  ok('★ 全仓没有 podchat.float* / cardpos* 这种位置 key', badKey.length === 0 && !badKeyTabs, [...badKey, ...(badKeyTabs ? ['components/settings/'] : [])].join(','));
 }
 
 const pass = results.filter((r) => r.pass).length;

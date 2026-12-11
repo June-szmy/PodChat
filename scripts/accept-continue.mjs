@@ -21,6 +21,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { useDataDir, assertIsolated } from './lib/isolate.mjs'; // ★ v0.21.12：必须在任何服务端模块之前
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 
 import http from 'node:http';
 import path from 'node:path';
@@ -273,7 +274,7 @@ ok('★ 前端格式化成「约 x.xk tokens」', /约 .*(k )?tokens/.test(webEs
 
 // ================================================================ ⑤ 接线断言
 console.log('\n--- ⑤ 接线：路由在 / 前端真调了 / 气泡真画了 ---');
-const routes = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/routes.ts'), 'utf8');
+const routes = serverRoutes();
 ok('★ 路由 POST /api/messages/:id/continue 存在', routes.includes("'/api/messages/:id/continue'"), '');
 const bubble = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/MessageBubble.tsx'), 'utf8');
 ok('★★ 气泡上有「续写」按钮（且带估费）', bubble.includes('续写 · {formatTokenEstimate(est)}'), '');

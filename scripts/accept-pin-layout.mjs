@@ -18,6 +18,7 @@ import './lib/isolate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertIsolated } from './lib/isolate.mjs';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'tmp', 'pin-layout-data');
@@ -348,7 +349,7 @@ console.log('\n--- ⑧ 接线断言 ---');
 {
   const chatListSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/ChatList.tsx'), 'utf8');
   const chatGroupsSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/lib/chatgroups.ts'), 'utf8');
-  const routesSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/routes.ts'), 'utf8');
+  const routesSrc = serverRoutes();
   const apiSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/lib/api.ts'), 'utf8');
 
   ok('★★ 图钉读 DTO 的 `chat.pinned`（不是本地 state）', /chat\.pinned/.test(chatListSrc), '');
@@ -366,7 +367,7 @@ console.log('\n--- ⑧ 接线断言 ---');
   //    给 core/dto.ts 加了 pinned/muted，REST 那条路（/api/chats、/api/bootstrap）
   //    拿到的还是没有那两个字段 —— PUT /flags 返回 pinned:true，但列表里读不到。
   //    判据：routes.ts 里的 toChatDto 只能委托，不许再写一份对象字面量映射。
-  const routesSrc2 = fs.readFileSync(path.join(ROOT, "apps/server/src/api/routes.ts"), "utf8");
+  const routesSrc2 = serverRoutes();
   ok(
     '★★ routes.ts 的 toChatDto 委托给 core/dto（不许再写一份映射）',
     /function toChatDto\(c: Chat\) \{\s*\n\s*return dtoToChatDto\(c\);/.test(routesSrc2),

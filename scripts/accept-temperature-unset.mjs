@@ -19,6 +19,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import path from 'node:path';
 import http from 'node:http';
 
@@ -86,7 +87,7 @@ console.log('\n--- ① 纯函数：readTemperature / writeTemperature / parseTem
 // ================================================================ ② 源码接线
 console.log('\n--- ② 源码：Settings.tsx 的接法 ---');
 {
-  const src = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8');
+  const src = settingsTabs();
   const fnIdx = src.indexOf('function toAgentDraft');
   const body = fnIdx >= 0 ? src.slice(fnIdx, fnIdx + 1800) : '';
 

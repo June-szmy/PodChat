@@ -8,6 +8,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { spawn } from 'node:child_process';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -613,7 +614,7 @@ async function main() {
     ok('★ 不产描述的档不再画「识图中…」', src.includes('expectsDesc') && src.includes('if (!notes.length && !expectsDesc) return null'));
     const vs = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'lib', 'visionState.ts'), 'utf8');
     ok('纯函数：vlm/both 会产描述，self/off 不会', vs.includes("mode === 'vlm' || mode === 'both'"));
-    ok('设置页切档后作废缓存（否则气泡还按旧档显示）', fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8').includes('invalidateVisionMode(mode)'));
+    ok('设置页切档后作废缓存（否则气泡还按旧档显示）', settingsTabs().includes('invalidateVisionMode(mode)'));
   }
 
   // ---------------------------------------------------------------- 汇总

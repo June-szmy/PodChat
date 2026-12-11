@@ -16,6 +16,7 @@
 // Created by Zhili
 // Executive Produced by June
 import path from 'node:path';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { freePort } from './lib/port.mjs';
@@ -313,7 +314,7 @@ ok('★ turn.ts 走 allowRounds()（截断补偿真的接上了）', turnSrc.inc
 ok('turn.ts 不再写死 2 轮', !turnSrc.includes('opts.maxToolRounds ?? 2'), '');
 const orchSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'orchestrator.ts'), 'utf8');
 ok('★ 成本上界用 worstCaseRounds（否则 estCalls 又低估）', orchSrc.includes('worstCaseRounds('), '');
-const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8');
+const settingsSrc = settingsTabs();
 ok('设置页接了 api.setBudget', settingsSrc.includes('api.setBudget'));
 ok('设置页有「省钱模式」按钮', settingsSrc.includes('省钱模式'));
 const ftSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'filetools.ts'), 'utf8');

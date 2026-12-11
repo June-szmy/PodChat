@@ -16,6 +16,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { spawn } from 'node:child_process';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
@@ -143,7 +144,7 @@ console.log('\n--- ⑤ 接线断言 ---');
 const mainSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'main.ts'), 'utf8');
 ok('main.ts 走 readAutolockMinutes / shouldAutoLock', mainSrc.includes('readAutolockMinutes') && mainSrc.includes('shouldAutoLock'));
 ok('★ main.ts 里不再有写死的 30 分钟', !mainSrc.includes('30 * 60 * 1000'), 'grep: 30 * 60 * 1000');
-const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx'), 'utf8');
+const settingsSrc = settingsTabs();
 ok('★ 设置页接了 api.setAutolock（后端有、界面没接 = 用户用不到）', settingsSrc.includes('api.setAutolock'));
 ok('设置页有「从不上锁」这一项', settingsSrc.includes('从不上锁'));
 

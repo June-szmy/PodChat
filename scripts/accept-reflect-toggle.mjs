@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { assertIsolated } from './lib/isolate.mjs';
+import { serverRoutes, settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 import { freePort } from './lib/port.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -251,7 +252,7 @@ if (!(await ready())) {
 // ================================================================ ⑥ 源码级接线
 console.log('\n--- ⑥ 源码级接线（四个调用点都传了 source）---');
 {
-  const routesSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/routes.ts'), 'utf8');
+  const routesSrc = serverRoutes();
   const orchSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/core/orchestrator.ts'), 'utf8');
   ok('★★ 两条归档路由都传了 archive', (routesSrc.match(/source: 'archive'/g) ?? []).length === 2, `命中 ${(routesSrc.match(/source: 'archive'/g) ?? []).length} 处`);
   ok('★★ 手动路由传了 manual', /source: 'manual'/.test(routesSrc), '');
@@ -261,7 +262,7 @@ console.log('\n--- ⑥ 源码级接线（四个调用点都传了 source）---')
   ok('★★ RailTab 加了 reflect', /'members' \| 'files' \| 'reflect'/.test(railSrc), '');
   ok('★ 页签取值域有校验函数（坏值回落 members）', /export function normalizeRailTab/.test(railSrc), '');
   ok('★ 三个页签一处定义（RAIL_TABS）', /export const RAIL_TABS/.test(railSrc), '');
-  const settingsSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/Settings.tsx'), 'utf8');
+  const settingsSrc = settingsTabs();
   ok('★★ 全局开关在设置页（不在侧栏）', /api\.setReflectEnabled/.test(settingsSrc), '');
   /**
    * ★ 文案断言要盯**正确的位置**：`indexOf('反思')` 会先命中「长期记忆」那句，

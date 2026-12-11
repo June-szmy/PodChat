@@ -15,6 +15,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { useDataDir, assertIsolated } from './lib/isolate.mjs';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -197,7 +198,7 @@ ok('★ 删组后图还在（挪回默认组尾巴）', r.status === 200 && r.bo
 
 // ---------------------------------------------------------------- 源码断言
 console.log('\n--- ③ 源码断言（防止以后又改成「写一次就全站失效」） ---');
-const routesSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'api', 'routes.ts'), 'utf8');
+const routesSrc = serverRoutes();
 ok(
   '★★ 只有拍平顺序变了才 bumpStickersVersion（改个组名不该让全站缓存重来）',
   /if \(JSON\.stringify\(before\) !== JSON\.stringify\(after\)\) bumpStickersVersion\(\)/.test(routesSrc),

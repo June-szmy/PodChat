@@ -20,6 +20,7 @@
 // Created by Zhili
 // Executive Produced by June
 import './lib/isolate.mjs';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -174,7 +175,7 @@ const chatListSrc = readSrc('components', 'ChatList.tsx');
 const chatListCss = readSrc('components', 'ChatList.module.css');
 const storeSrc = readSrc('lib', 'store.ts');
 const apiSrc = readSrc('lib', 'api.ts');
-const routesSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'api', 'routes.ts'), 'utf8');
+const routesSrc = serverRoutes();
 
 /**
  * ★★ 源码断言一律**先剥注释再查**：说明「这功能为什么删了」的注释里必然会写到这些名字

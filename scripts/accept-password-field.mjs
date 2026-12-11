@@ -22,6 +22,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -42,7 +43,7 @@ console.log('\n=== v0.21.12 口令可见切换 ===\n');
 const src = read('apps/web/src/components/PasswordField.tsx');
 const css = read('apps/web/src/components/PasswordField.module.css');
 const app = read('apps/web/src/App.tsx');
-const settings = read('apps/web/src/components/Settings.tsx');
+const settings = settingsTabs();
 
 // ---------------------------------------------------------------- 打包组件（真渲染）
 // ★ 临时目录必须放在项目 tmp/ 下：bundle 把 react 标成 external，

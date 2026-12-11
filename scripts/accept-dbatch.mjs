@@ -10,6 +10,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { spawn } from 'node:child_process';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import fs from 'node:fs';
 import path from 'node:path';
 import { uniqueHandle } from './lib/unique.mjs';
@@ -120,9 +121,9 @@ console.log('--- ③ LIKE 不再把 % _ 当通配符 ---');
 // ---------------------------------------------------------------- ④⑤⑥ 源码闸
 console.log('--- ④⑤⑥ 源码闸 ---');
 {
-  const routesSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'api', 'routes.ts'), 'utf8');
+  const routesSrc = serverRoutes();
   ok('★ toAgentDto 只剩 core/dto.ts 一份（routes.ts 里没有本地定义）', !/function toAgentDto\s*\(/.test(routesSrc), '');
-  ok('★ routes.ts 从 core/dto.js 导入 toAgentDto', /import \{[^}]*toAgentDto[^}]*\} from '\.\.\/core\/dto\.js'/.test(routesSrc), '');
+  ok('★ routes.ts 从 core/dto.js 导入 toAgentDto', /import \{[^}]*toAgentDto[^}]*\} from '(?:\.\.\/)+core\/dto\.js'/.test(routesSrc), '');
   ok('★★ 头像不再用 latin1 回字节（Buffer.from(raw,\'binary\') 已清零）', !/Buffer\.from\(raw, 'binary'\)/.test(routesSrc), '');
   const turnSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'turn.ts'), 'utf8');
   ok('★ web 工具失败路径也走围栏（不再只对 o.ok 处理）', /if \(isWebTool\(o\.name\)\) \{/.test(turnSrc) && !/isWebTool\(o\.name\) && o\.ok/.test(turnSrc), '');

@@ -22,10 +22,11 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const WEB = path.join(ROOT, 'apps', 'web', 'src', 'components', 'Settings.tsx');
+const WEB = settingsTabs();
 const SERVER = path.join(ROOT, 'apps', 'server', 'src', 'core', 'repo.ts');
 
 const results = [];
@@ -34,7 +35,7 @@ const ok = (name, cond, detail = '') => {
   console.log(`  ${cond ? '✓' : '✗'} ${name}${detail && !cond ? `  —— ${detail}` : ''}`);
 };
 
-const webSrc = fs.readFileSync(WEB, 'utf8');
+const webSrc = WEB; // ★ v1.9.2：WEB 已是目录树拼接后的源码文本
 const serverSrc = fs.readFileSync(SERVER, 'utf8');
 
 console.log('\n--- ① 前端常量 ---');

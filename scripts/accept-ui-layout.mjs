@@ -20,6 +20,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { assertIsolated } from './lib/isolate.mjs'; // ★ v0.21.12：必须在任何服务端模块之前
+import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：设置页拆成目录后读整棵树
 assertIsolated(); // ★ v0.21.12：父进程的库必须落在 tmp/ 下
 
 import fs from 'node:fs';
@@ -106,7 +107,7 @@ ok('★ 只有 1 列时没有分隔条', R.showResizer([specs[0]], 0) === false,
 
 // ---------------------------------------------------------------- ② 表格接线
 console.log('\n--- ② 审计表 / 共享区列表都换成可拖列宽 ---');
-const dataTabSrc = read('apps/web/src/components/Settings.tsx');
+const dataTabSrc = settingsTabs();
 const sharedSrc = read('apps/web/src/components/SharedTab.tsx');
 const tableSrc = read('apps/web/src/components/DataTable.tsx');
 
@@ -201,7 +202,7 @@ ok('★ 工具卡模式是纯视图偏好（toolCards）', /toolCards/.test(stor
 ok('★ 数据页有自动摘要全局开关', dataTabSrc.includes('summaryAuto') && dataTabSrc.includes('setSummaryAuto'), '');
 ok('★ 单会话摘要三态（inherit/on/off）', dataTabSrc.includes('summary_mode') && dataTabSrc.includes("'inherit'"), '');
 ok('★ 每个会话有「立即摘要」入口', dataTabSrc.includes('立即摘要') && dataTabSrc.includes('api.summarize'), '');
-const settingsSrc3 = read('apps/web/src/components/Settings.tsx');
+const settingsSrc3 = settingsTabs();
 const apiSrc3 = read('apps/web/src/lib/api.ts');
 ok('★ 群规则页有「这个群 / 全局默认」切换', settingsSrc3.includes('这个群') && settingsSrc3.includes('全局默认'), '');
 ok('★ 每群可切跟随 / 独立配置', settingsSrc3.includes('rules_mode') && settingsSrc3.includes('改为独立配置'), '');

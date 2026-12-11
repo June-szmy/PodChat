@@ -19,6 +19,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { spawn } from 'node:child_process';
+import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -341,7 +342,7 @@ console.log('\n--- E 接线（后端有、界面没接 = 用户用不到）---')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const orch = read('apps/server/src/core/orchestrator.ts');
 const repo = read('apps/server/src/core/repo.ts');
-const routes = read('apps/server/src/api/routes.ts');
+const routes = serverRoutes();
 const ctx = read('apps/server/src/core/context.ts');
 const store = read('apps/web/src/lib/store.ts');
 const composer = read('apps/web/src/components/Composer.tsx');
