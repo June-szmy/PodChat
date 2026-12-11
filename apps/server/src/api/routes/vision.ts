@@ -1,0 +1,172 @@
+//
+// Created by Zhili
+// Executive Produced by June
+//
+// 识图面：识图请求与缓存
+// ★ 2026-12-11 v1.9.2：从 api/routes.ts 按域拆出（只搬未改）。
+
+import type { FastifyInstance } from 'fastify';
+import type { ServerDeps } from './shared.js';
+import {
+  addMember,
+  activeSession,
+  archiveSession,
+  appendMessage,
+  chatRules,
+  chatFlags,
+  countMessages,
+  deleteAgent,
+  deleteChat,
+  deleteProvider,
+  ExternalMemberLimitError,
+  getAgent,
+  getAgentByHandle,
+  getChat,
+  getMessage,
+  getProvider,
+  getSession,
+  insertAgent,
+  insertChat,
+  insertProvider,
+  listAgents,
+  listChats,
+  listMembers,
+  lastMessagePreviews,
+  listProviders,
+  readGlobalRules,
+  writeGlobalRules,
+  listSessions,
+  maxSeq,
+  reconcileStale,
+  recallMessage,
+  removeMember,
+  searchMessages,
+  SendTargetError,
+  setCursor,
+  setChatFlags,
+  setSetting,
+  startNewSession,
+  toProviderSafe,
+  touchChat,
+  unreadByChat,
+  updateAgent,
+  updateChat,
+  updateProvider,
+  visibleMessages,
+} from '../../core/repo.js';
+
+export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): void {
+  // ------------------------------------------------------------ 识图（DESIGN §22，v0.7）
+
+  /** 读识图配置 + 缓存概况（设置页那块用它渲染） */
+  app.get('/api/vision', async () => {
+    const { readVisionConfig, cacheStats, visionReady, DEFAULT_VISION_PROMPT, MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TOTAL_BYTES, MAX_DEGRADED_DESCRIBE_PER_TURN, INLINE_PER_TURN_MIN, INLINE_PER_TURN_MAX } = await import('../../core/vision.js');
+    const cfg = readVisionConfig();
+    return {
+      config: cfg,
+      ready: visionReady(cfg),
+      cache: cacheStats(),
+      defaultPrompt: DEFAULT_VISION_PROMPT,
+      limits: {
+        inlinePerTurnMin: INLINE_PER_TURN_MIN,
+        inlinePerTurnMax: INLINE_PER_TURN_MAX,
+        maxImageBytes: MAX_INLINE_IMAGE_BYTES,
+        maxTotalBytes: MAX_INLINE_TOTAL_BYTES,
+        degradedDescribe: MAX_DEGRADED_DESCRIBE_PER_TURN,
+      },
+      modes: ['off', 'vlm', 'self', 'both'],
+    };
+  });
+
+
+  /** 改识图配置（局部更新：只传要改的键） */
+  app.put<{ Body: Record<string, unknown> }>('/api/vision', async (req, reply) => {
+    const { writeVisionConfig, visionReady, cacheStats } = await import('../../core/vision.js');
+    const { isVisionMode } = await import('../../core/visionmode.js');
+    const b = req.body ?? {};
+    const patch: Record<string, unknown> = {};
+    // ★ v0.21：mode 是唯一真源；老字段 enabled 仍接受（映射成 vlm/off）
+    if (b.mode !== undefined) {
+      if (!isVisionMode(b.mode)) {
+        reply.code(400);
+        return { error: `mode 只能是 off / vlm / self / both，收到 ${String(b.mode)}` };
+      }
+      patch.mode = b.mode;
+    }
+    if (b.enabled !== undefined) patch.enabled = !!b.enabled;
+    if (b.inlinePerTurn !== undefined) patch.inlinePerTurn = Number(b.inlinePerTurn);
+    /**
+     * ★ v0.21.14：`windowTurns` 只在 0/1/2 里取值。
+     *   ★ 必须显式收下这个键 —— 漏在下面那个 `for` 白名单外面时，
+     *     设置页「三档下拉」会**静默保存不上**（请求 200、库没变），
+     *     和 v0.21.12「左栏右键菜单清单里有、代码没做」是同一类错。
+     */
+    if (b.windowTurns !== undefined) patch.windowTurns = Number(b.windowTurns);
+    if (b.provider_id !== undefined) patch.provider_id = b.provider_id ? String(b.provider_id) : null;
+    if (b.model_id !== undefined) patch.model_id = b.model_id ? String(b.model_id) : null;
+    if (b.prompt !== undefined) patch.prompt = String(b.prompt ?? '');
+    for (const k of ['maxPerTurn', 'maxTokens', 'timeoutMs', 'cacheLimit'] as const) {
+      if (b[k] !== undefined) patch[k] = Number(b[k]);
+    }
+    const cfg = writeVisionConfig(patch as never);
+    return { ok: true, config: cfg, ready: visionReady(cfg), cache: cacheStats() };
+  });
+
+  /**
+   * ★ v0.21 切档预检：切到 self/both 之前，列出「哪些 agent 会回退、回退到哪档」。
+   *   这是把「配置档 ≠ 生效档」在保存之前就说清楚。
+   */
+
+  app.get<{ Querystring: { mode?: string } }>('/api/vision/precheck', async (req) => {
+    const { readVisionConfig, visionReady } = await import('../../core/vision.js');
+    const { resolveVisionMode, isVisionMode } = await import('../../core/visionmode.js');
+    const { adapterSupportsImage } = await import('../../providers/index.js');
+    const { getModelMeta } = await import('../../core/modeltier.js');
+    const cfg = readVisionConfig();
+    const mode = isVisionMode(req.query.mode) ? req.query.mode : cfg.mode;
+    const vlmReady = visionReady(cfg);
+    const rows = listAgents().map((a) => {
+      const meta = a.provider_id ? getModelMeta(a.provider_id, a.model_id ?? '') : null;
+      const modelCapable = meta?.supports_vision === 1 ? 'yes' : meta?.supports_vision === 0 ? 'no' : 'unknown';
+      const adapterOk = a.provider_id ? adapterSupportsImage(getProvider(a.provider_id)?.kind ?? '', a.model_id) : false;
+      const d = resolveVisionMode({ mode, modelCapable, adapterSupportsImage: adapterOk, vlmReady });
+      return {
+        id: a.id,
+        name: a.name,
+        provider_id: a.provider_id,
+        model_id: a.model_id,
+        modelCapable,
+        adapterSupportsImage: adapterOk,
+        capable: d.capable,
+        effective: d.effective,
+        fallback: d.fallback ?? null,
+        /** 这个 agent 在目标档下会不会回退（预检表只列 true 的） */
+        willFallback: !!d.fallback,
+      };
+    });
+    return { mode, vlmReady, agents: rows.filter((r) => r.willFallback) };
+  });
+
+
+  /** 清空识图缓存（换模型 / 想重看时用） */
+  app.post('/api/vision/cache/clear', async () => {
+    const { cacheClear, cacheStats } = await import('../../core/vision.js');
+    return { ok: true, cleared: cacheClear(), cache: cacheStats() };
+  });
+
+
+  /** 缓存列表（设置页显示「看过哪些图」，能按命中排序） */
+  app.get<{ Querystring: { limit?: string } }>('/api/vision/cache', async (req) => {
+    const { getDb } = await import('../../db/index.js');
+    const limit = Math.min(Number(req.query.limit || 100), 500);
+    const rows = getDb()
+      .prepare('SELECT blob_hash, model_id, provider_id, text, tokens_in, cost, created_at, last_hit_at, hits FROM vision_cache ORDER BY created_at DESC LIMIT ?')
+      .all(limit);
+    return { entries: rows };
+  });
+
+  /**
+   * 手动重跑一条消息的识图（气泡上的「重试」按钮）。
+   * `force=true` 跳过缓存 —— 换成更强的模型之后想重看，就得有这条路。
+   */
+}
