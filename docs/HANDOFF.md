@@ -1,7 +1,8 @@
 # podchat 新会话接手清单
 
 > 更新于 2026-12-11 11:45 · by 知理
-> ★★★ **最新交接 → [handoff/HANDOFF-20261211-v1.9.2.md](handoff/HANDOFF-20261211-v1.9.2.md)**（v1.9.2：两个大文件拆开 / 残渣连续计数 / `wait` 实测 —— 路由 3524→43 行编排 + 11 域、设置页 5029→8 行壳 + 16 文件、`streakAfter` + 告警阈值 3、`timeoutSec` 逐档生效）。
+> ★★★ **最新交接 → [handoff/HANDOFF-20261212-方案定稿.md](handoff/HANDOFF-20261212-方案定稿.md)**（方案 v3 定稿：2 轮群评审 2/2「能」、阻塞项 0；下一轮从 R1.5 开工）。
+> 上一份：[handoff/HANDOFF-20261211-v1.9.2.md](handoff/HANDOFF-20261211-v1.9.2.md)（v1.9.2：两个大文件拆开 / 残渣连续计数 / `wait` 实测 —— 路由 3524→43 行编排 + 11 域、设置页 5029→8 行壳 + 16 文件、`streakAfter` + 告警阈值 3、`timeoutSec` 逐档生效）。
 > 上一版：[handoff/HANDOFF-20261210-v1.9.1.md](handoff/HANDOFF-20261210-v1.9.1.md)（v1.9.1：口令口有闸 / 解锁不卡站 / 搜索超时不丢命中 / 成员名单不再被截 —— 失败限流共用计数、scrypt 异步 + 整段单飞、grep 增量回传、`members` 独立段）。
 > 上一版：[handoff/HANDOFF-20261208-v1.8.0.md](handoff/HANDOFF-20261208-v1.8.0.md)（v1.8.0：外部身份当自动化用 —— 读路径分出「已定稿 / 还在写」，新增 `wait` / `agents` / `me.files`；插件 1.2.0）。
 > 上一版：[handoff/HANDOFF-20261208-v1.7.5.md](handoff/HANDOFF-20261208-v1.7.5.md)（v1.7.5：外部 agent 能改名 / 改 handle / 删除了 —— 服务端本来就能，补的是「外部」页签的入口）。
