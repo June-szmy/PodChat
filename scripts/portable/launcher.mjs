@@ -129,7 +129,30 @@ async function alreadyRunning() {
   if (!rt) return null;
   const healthy = rt.port ? await healthAt(rt.port) : null;
   if (healthy && pidAlive(rt.pid)) {
-    return { url: rt.url ?? `http://127.0.0.1:${rt.port}`, port: rt.port, pid: rt.pid, version: healthy.version, design: healthy.schema?.design };
+    /**
+     * ★★ v1.9.3（C10）：**比身份**，不只比「端口上有应答」。
+     *
+     *   实测（`tmp/probe-dualbind-wild.mjs`）：A 绑 `0.0.0.0:2333`、B 再绑 `127.0.0.1:2333`
+     *   两个都 bind 成功，而请求 127.0.0.1 只会打到 A —— 后起的 B 收不到请求，
+     *   却已经把 `.runtime.json` 覆盖成自己的 pid。老判据（文件里的 pid 活着 + 端口有应答）
+     *   于是「以为在跑」，`--stop` 杀的也是 B。
+     *   `/api/health` 现在回 `pid` / `instanceId`，可以直接问「回答我的是哪一个」。
+     */
+    const answeredBy = typeof healthy.pid === 'number' ? healthy.pid : null;
+    const sameInstance =
+      answeredBy === null
+        ? true // ★ 老版本服务端不报 pid：退回老口径（否则升级前的老包会被判成双实例）
+        : answeredBy === rt.pid && (!healthy.instanceId || !rt.instanceId || healthy.instanceId === rt.instanceId);
+    return {
+      url: rt.url ?? `http://127.0.0.1:${rt.port}`,
+      port: rt.port,
+      pid: rt.pid,
+      answeredBy,
+      instanceId: healthy.instanceId ?? rt.instanceId ?? null,
+      instanceMismatch: !sameInstance,
+      version: healthy.version,
+      design: healthy.schema?.design,
+    };
   }
   // 文件在、人不在 → 陈旧标记
   try {
@@ -176,6 +199,24 @@ function preflight() {
 
 // ---------------------------------------------------------------- --stop
 
+/**
+ * 收尸一个 pid（先确认活着，再 taskkill /T /F；非 Windows 走 SIGTERM）。
+ * 返回 true = 命令发出去了（不保证已经死透）。
+ */
+function killPid(pid) {
+  if (!pidAlive(pid)) return false;
+  if (process.platform === 'win32') {
+    const r = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true });
+    if (r.status === 0) return true;
+  }
+  try {
+    process.kill(pid, 'SIGTERM');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function stop() {
   const rt = readRuntime();
   if (!rt) {
@@ -195,26 +236,38 @@ async function stop() {
   /**
    * ★ 只按端口杀会误伤（端口可能是别的程序占的）。
    *   这里先确认这个端口上真的是 PodChat，再按 **pid** 杀，并校验 pid 还活着。
+   *
+   * ★★ v1.9.3（C10）：按**应答的那个 pid** 收，不是 `.runtime.json` 里的 pid。
+   *   双实例并存时文件可能记着 B，而应答的是 A —— 杀 B 之后端口还在响（老实现就报「没死透」），
+   *   用户以为停了，实际数据还被 A 开着。
    */
-  if (!pidAlive(rt.pid)) {
-    say(`端口 ${rt.port} 上有服务，但 pid ${rt.pid} 不在了 —— 可能有别的进程占着这个端口，我没动它。`);
+  let target = typeof healthy.pid === 'number' ? healthy.pid : rt.pid;
+  if (target !== rt.pid) {
+    say(`  ⚠ .runtime.json 记的是 pid ${rt.pid}，但端口 ${rt.port} 上应答的是 pid ${target}`);
+    say('    按应答的那个收尸（两个实例同时开着时，先收正在服务的这个）。');
+  }
+  if (!pidAlive(target)) {
+    say(`端口 ${rt.port} 上有服务，但 pid ${target} 不在了 —— 可能有别的进程占着这个端口，我没动它。`);
     process.exit(1);
   }
-  say(`正在停止 PodChat（pid ${rt.pid}，端口 ${rt.port}）…`);
-  const r = spawnSync('taskkill', ['/PID', String(rt.pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true });
-  if (r.status !== 0 && process.platform === 'win32') {
-    // 非 Windows 或者 taskkill 不在
-    try {
-      process.kill(rt.pid, 'SIGTERM');
-    } catch (e) {
-      say(`停止失败：${e.message}`);
-      process.exit(1);
+  say(`正在停止 PodChat（pid ${target}，端口 ${rt.port}）…`);
+  killPid(target);
+  // 等端口真的释放；★ 双实例：收完一个端口可能立刻被另一个接住，再收一次（最多 2 轮）
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r2) => setTimeout(r2, 250));
+      if (!(await healthAt(rt.port, 300))) {
+        try {
+          fs.rmSync(RUNTIME, { force: true });
+        } catch {
+          /* ignore */
+        }
+        say('已停止。');
+        process.exit(0);
+      }
     }
-  }
-  // 等端口真的释放
-  for (let i = 0; i < 20; i++) {
-    await new Promise((r2) => setTimeout(r2, 250));
-    if (!(await healthAt(rt.port, 300))) {
+    const left = await healthAt(rt.port, 400);
+    if (!left) {
       try {
         fs.rmSync(RUNTIME, { force: true });
       } catch {
@@ -223,6 +276,11 @@ async function stop() {
       say('已停止。');
       process.exit(0);
     }
+    const leftPid = typeof left.pid === 'number' ? left.pid : null;
+    if (!leftPid || leftPid === target || !pidAlive(leftPid)) break;
+    say(`端口上还有另一个实例在应答（pid ${leftPid}），一并收掉…`);
+    target = leftPid;
+    killPid(leftPid);
   }
   say('发过停止信号，但端口还在响应 —— 可能没死透，再执行一次 stop.cmd。');
   process.exit(1);
@@ -243,13 +301,33 @@ async function main() {
     const w = canWrite(DATA);
     say(`  可写检测：${w.ok ? '通过' : '失败 — ' + w.error}`);
     const running = await alreadyRunning();
-    say(`  运行状态：${running ? `在跑（端口 ${running.port}，pid ${running.pid}）` : '没在跑'}`);
+    if (!running) say('  运行状态：没在跑');
+    else if (running.instanceMismatch) {
+      say(`  运行状态：⚠ 双实例 —— 端口 ${running.port} 上应答的是 pid ${running.answeredBy}，`);
+      say(`            .runtime.json 记的是 pid ${running.pid}（两个进程都在，数据会被两边写）`);
+    } else say(`  运行状态：在跑（端口 ${running.port}，pid ${running.pid}）`);
     process.exit(w.ok ? 0 : 1);
   }
 
   // ② 已经在跑就只开浏览器（防止双开抢写 SQLite）
   const running = await alreadyRunning();
   if (running) {
+    /**
+     * ★★ v1.9.3（C10）：端口上应答的不是 `.runtime.json` 记的那个进程 → **两个实例并存**。
+     *   这时既不能当「在跑」开浏览器（用户会以为是同一个），也不能再起第三个进程。
+     *   （实测形态：0.0.0.0 模式的那个先绑，127.0.0.1 模式的后绑也成功，但收不到请求。）
+     */
+    if (running.instanceMismatch) {
+      bar();
+      say('  ✗ 检测到两个 PodChat 实例同时开着');
+      say(`    端口 ${running.port} 上应答的是 pid ${running.answeredBy}`);
+      say(`    而 .runtime.json 记的是 pid ${running.pid}`);
+      say('');
+      say('    同一个数据目录被两个进程写，SQLite 会出问题。先把它们收掉再起：');
+      say('      node.exe launcher.mjs --stop');
+      bar();
+      process.exit(1);
+    }
     say(`  已经在跑了（端口 ${running.port}，pid ${running.pid}，${running.design ?? ''}）`);
     say('  这次只把浏览器打开，不会再起一个进程。');
     openBrowser(running.url);
