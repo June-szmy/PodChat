@@ -237,37 +237,28 @@ async function stop() {
    * ★ 只按端口杀会误伤（端口可能是别的程序占的）。
    *   这里先确认这个端口上真的是 PodChat，再按 **pid** 杀，并校验 pid 还活着。
    *
-   * ★★ v1.9.3（C10）：按**应答的那个 pid** 收，不是 `.runtime.json` 里的 pid。
-   *   双实例并存时文件可能记着 B，而应答的是 A —— 杀 B 之后端口还在响（老实现就报「没死透」），
-   *   用户以为停了，实际数据还被 A 开着。
+   * ★★ v1.9.3（C10）：**只收这个数据目录记的那个实例**（`rt.pid`），不按「谁在应答」杀。
+   *
+   *   同端口并存时（`0.0.0.0` 一个、`127.0.0.1` 另一个），**新连接会打到后绑的那个、
+   *   老连接留在先绑的那个** —— 于是「端口上应答的」可能是**另一个包**的实例。
+   *   拿这个包的 `stop.cmd` 去杀它，等于把别人家的实例杀了（那边可能正在服务用户）。
+   *   所以只收自己的，并把「端口上还有谁」如实报出来，让用户自己决定。
    */
-  let target = typeof healthy.pid === 'number' ? healthy.pid : rt.pid;
-  if (target !== rt.pid) {
-    say(`  ⚠ .runtime.json 记的是 pid ${rt.pid}，但端口 ${rt.port} 上应答的是 pid ${target}`);
-    say('    按应答的那个收尸（两个实例同时开着时，先收正在服务的这个）。');
+  const answeredBy = typeof healthy.pid === 'number' ? healthy.pid : null;
+  if (answeredBy !== null && answeredBy !== rt.pid) {
+    say(`  ⚠ 端口 ${rt.port} 上应答的是 pid ${answeredBy}，不是这个实例记的 pid ${rt.pid}`);
+    say('    两个实例同时开着时，它们的**数据目录不是同一个**；我只收这个目录里的实例。');
   }
-  if (!pidAlive(target)) {
-    say(`端口 ${rt.port} 上有服务，但 pid ${target} 不在了 —— 可能有别的进程占着这个端口，我没动它。`);
+  if (!pidAlive(rt.pid)) {
+    say(`端口 ${rt.port} 上有服务，但 pid ${rt.pid} 不在了 —— 可能有别的进程占着这个端口，我没动它。`);
     process.exit(1);
   }
-  say(`正在停止 PodChat（pid ${target}，端口 ${rt.port}）…`);
-  killPid(target);
-  // 等端口真的释放；★ 双实例：收完一个端口可能立刻被另一个接住，再收一次（最多 2 轮）
-  for (let round = 0; round < 2; round++) {
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r2) => setTimeout(r2, 250));
-      if (!(await healthAt(rt.port, 300))) {
-        try {
-          fs.rmSync(RUNTIME, { force: true });
-        } catch {
-          /* ignore */
-        }
-        say('已停止。');
-        process.exit(0);
-      }
-    }
-    const left = await healthAt(rt.port, 400);
-    if (!left) {
+  say(`正在停止 PodChat（pid ${rt.pid}，端口 ${rt.port}）…`);
+  killPid(rt.pid);
+  // 等端口真的释放
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r2) => setTimeout(r2, 250));
+    if (!(await healthAt(rt.port, 300))) {
       try {
         fs.rmSync(RUNTIME, { force: true });
       } catch {
@@ -276,13 +267,19 @@ async function stop() {
       say('已停止。');
       process.exit(0);
     }
-    const leftPid = typeof left.pid === 'number' ? left.pid : null;
-    if (!leftPid || leftPid === target || !pidAlive(leftPid)) break;
-    say(`端口上还有另一个实例在应答（pid ${leftPid}），一并收掉…`);
-    target = leftPid;
-    killPid(leftPid);
   }
-  say('发过停止信号，但端口还在响应 —— 可能没死透，再执行一次 stop.cmd。');
+  /**
+   * ★ 还在响：多半是端口被**另一个实例**接着（不是我们这个）。只报名字，不动它 ——
+   *   那不是这个数据目录的实例，杀了会误伤。用户想收那个，得去它自己的包里执行 stop。
+   */
+  const left = await healthAt(rt.port, 400);
+  const leftPid = typeof left?.pid === 'number' ? left.pid : null;
+  if (leftPid && leftPid !== rt.pid) {
+    say(`这个目录里的实例已收掉，但端口 ${rt.port} 还在响应 —— 应答的是 pid ${leftPid}，不是这个包起的，我没动它。`);
+    say('  要收它，请到它自己的包里执行 stop.cmd；只想用这个包的话，换个端口起也行（端口被占会自动顺延）。');
+  } else {
+    say('发过停止信号，但端口还在响应 —— 可能没死透，再执行一次 stop.cmd。');
+  }
   process.exit(1);
 }
 

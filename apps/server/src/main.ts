@@ -5,6 +5,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { appRoot, DEFAULT_PORT, ensureDirs, HOST } from './config.js';
 import { APP_VERSION as VERSION } from './version.js';
@@ -36,12 +37,16 @@ function log(...args: unknown[]): void {
 }
 
 /**
- * ★★ v1.9.3（C10）：这里**没有**「启动时探自己端口」的判据 —— 实测证明它探不出来。
+ * ★★ v1.9.3（C10）：同端口双实例 —— 「启动时探自己端口」这条**不管用**，所以没写。
  *
  *   A 绑 `0.0.0.0:PORT`、B 再绑 `127.0.0.1:PORT`，两边都成功；而**B 自己 fetch 127.0.0.1
- *   打回的是 B 自己的 pid**（自己连自己的绑定点），别的进程去探才拿到 A。
+ *   打回的是 B 自己的 pid**（自己连自己的绑定点），别的进程去探才拿到真实应答方。
  *   所以进程内自探永远是「一切正常」，写进代码只会是死代码。
- *   判据放在启动器：`scripts/portable/launcher.mjs`（它是另一个进程，探得到真实应答方）。
+ *
+ *   真正的防线在**选端口**那一步：`portAnswers()` 先连一下再绑（见 `findFreePort`），
+ *   有人应答就顺延 —— 第二个实例根本不会和第一个并存。
+ *   另两道兜底：`/api/health` 报身份（启动器比「记录的那个」与「应答的那个」），
+ *   以及启动器 `--stop` 只收自己数据目录里的实例。
  */
 
 function bigBanner(url: string, extra: string[] = []): void {
@@ -50,9 +55,38 @@ function bigBanner(url: string, extra: string[] = []): void {
   console.log(lines.join('\n'));
 }
 
+/**
+ * ★★ v1.9.3（C10）：端口「有人应答吗」—— **先连一下**，再谈绑定。
+ *
+ *   只靠「试着 bind」判占用在 Windows 上会漏：`0.0.0.0:P` 与 `127.0.0.1:P` **能同时 bind 成功**
+ *   （`tmp/probe-dualbind-wild.mjs` / `probe-dualbind-third.mjs`）。于是第二个实例以为端口空着、
+ *   绑上去之后：**新连接**打到它（具体地址优先），**已建立的连接**继续留在原来那个 ——
+ *   同一个人两个页面能看到两份数据，谁都察觉不到。
+ *
+ *   连一下是唯一能把这种「通配 + 具体」形态算成「占用」的判据：有人应答就跳过这个端口，
+ *   第二个实例自然顺延到下一个（和端点手工指定端口时的行为一致）。
+ */
+function portAnswers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    let settled = false;
+    const done = (busy: boolean) => {
+      if (settled) return;
+      settled = true;
+      sock.removeAllListeners();
+      sock.destroy();
+      resolve(busy);
+    };
+    sock.setTimeout(300, () => done(false)); // 连上了但没人 accept / 超时：按「没人应答」处理
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false)); // ECONNREFUSED = 这个端口没人听
+  });
+}
+
 async function findFreePort(start: number, attempts = 20, host = HOST): Promise<number> {
   for (let i = 0; i < attempts; i++) {
     const port = start + i;
+    if (await portAnswers(port)) continue;
     const free = await new Promise<boolean>((resolve) => {
       const srv = http.createServer();
       srv.once('error', () => resolve(false));
