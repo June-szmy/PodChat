@@ -146,31 +146,42 @@ const instA = hA?.instanceId;
   );
 }
 
-console.log('\n--- ② 双实例并存：端口上应答的不是文件里记的那个 ---');
+console.log('\n--- ② 同端口再起一个：必须**顺延**，不许并存 ---');
+/**
+ * 实测背景（`tmp/probe-dualbind-third.mjs`、便携包那次真跑）：
+ *   只靠「试着 bind」判占用会被 Windows 骗 —— `0.0.0.0:P` 与 `127.0.0.1:P` 都能 bind 成功，
+ *   而且**新连接**会打到后绑的那个（具体地址优先）、**老连接**留在原来那个。
+ *   修法：`findFreePort()` 先 `portAnswers()`（连一下）再绑 —— 有人应答就跳过这个端口。
+ */
 const B = startServer('127.0.0.1');
 killed.add(B);
 const bStarted = await waitOut(B, '已启动');
-ok('B 也起来了（后绑的那个同样 bind 成功）', bStarted, bStarted ? '' : B.out().slice(-400));
+ok('B 也起来了', bStarted, bStarted ? '' : B.out().slice(-400));
 await sleep(400);
 {
+  const rt = readRuntime();
+  ok(
+    '★★ 后起的实例**顺延到下一个端口**，不跟先绑的那个并存（连一下判占用才挡得住）',
+    !!rt && Number(rt.port) !== PORT && Number(rt.port) > PORT,
+    `B 实际端口=${rt?.port}；A 占的=${PORT}`,
+  );
   const hNow = await healthAt(PORT);
   ok(
-    '★★ 127.0.0.1 上应答的仍是 A（后起的 B 收不到请求）',
+    '★★ 先绑的那个仍然独占 127.0.0.1:PORT（新连接也还是打到它）',
     !!hNow && hNow.pid === pidA,
     `应答 pid=${hNow?.pid}；A=${pidA}`,
   );
-  const rt = readRuntime();
   ok(
-    '★★ 而 `.runtime.json` 已经被 B 覆盖（pid 与 instanceId 都换了）',
+    '★ 文件记的是后起的那个（pid / instanceId 都换了）',
     !!rt && rt.pid !== pidA && rt.instanceId !== instA,
-    JSON.stringify({ rtPid: rt?.pid, rtInst: rt?.instanceId, aPid: pidA, aInst: instA }),
+    JSON.stringify({ rtPid: rt?.pid, aPid: pidA }),
   );
+  const hB = rt ? await healthAt(rt.port) : null;
   ok(
-    '★★ 于是「文件里的实例 ≠ 应答的实例」这个判据成立（老判据在这里判错）',
-    !!rt && !!hNow && rt.pid !== hNow.pid && rt.instanceId !== hNow.instanceId,
-    `${rt?.pid}/${rt?.instanceId} ≠ ${hNow?.pid}/${hNow?.instanceId}`,
+    '★★ 顺延之后两边各自自洽（B 的端口上应答的就是 B）—— 启动器比身份不会误判',
+    !!hB && hB.pid === rt?.pid,
+    `B 端口 ${rt?.port} 应答 pid=${hB?.pid}；文件 pid=${rt?.pid}`,
   );
-  const warned = await waitOut(B, '另一个 PodChat 实例', 4000);
   try {
     fs.mkdirSync(path.join(ROOT, 'tmp'), { recursive: true });
     fs.writeFileSync(path.join(ROOT, 'tmp', 'instance-b.out.log'), B.out(), 'utf8');
@@ -179,16 +190,16 @@ await sleep(400);
     /* ignore */
   }
   /**
-   * ★ 这里**故意不**断言「B 的启动日志里有没有告警」。
-   *   实测：B 自己 fetch 127.0.0.1 打回的是**自己**（自己连自己的绑定点），
-   *   别的进程去探才拿到 A —— 所以「进程内自探」这条路对双实例**永远探不出来**，
-   *   那一版探针已删（`main.ts` 里留了记录）。判据只在启动器那一侧成立。
+   * ★ 这里**故意不**断言「服务端有没有自探告警」。
+   *   实测：进程自己 fetch 127.0.0.1 打回的是**自己**（自己连自己的绑定点），
+   *   别的进程去探才拿到真实应答方 —— 「进程内自探」这条路对并存**永远探不出来**，
+   *   所以判据放在选端口（连一下）与启动器（比身份）。
    */
-  ok('★ 服务端不做「进程内自探」（实测探不出双实例，判据留给启动器）', !/probeOwnPort/.test(fs.readFileSync('apps/server/src/main.ts', 'utf8')));
-  void warned;
+  ok('★ 服务端不做「进程内自探」（实测探不出来，判据留给选端口与启动器）', !/probeOwnPort/.test(fs.readFileSync('apps/server/src/main.ts', 'utf8')));
+  ok('★★ 选端口前先「连一下」再「试着绑」（只靠 bind 挡不住通配+具体并存）', /if \(await portAnswers\(port\)\) continue;/.test(fs.readFileSync('apps/server/src/main.ts', 'utf8')));
 }
 
-console.log('\n--- ③ 启动器：判据与收尸都换成了「应答方」---');
+console.log('\n--- ③ 启动器：起之前比身份，收只收自己的 ---');
 {
   const src = fs.readFileSync('scripts/portable/launcher.mjs', 'utf8');
   const code = src
@@ -207,17 +218,30 @@ console.log('\n--- ③ 启动器：判据与收尸都换成了「应答方」---
     '★ 比了 instanceId（两边都有才比，老服务端降级为「就当同一个」）',
     /healthy\.instanceId/.test(code) && /!healthy\.instanceId\s*\|\|\s*!rt\.instanceId/.test(code),
   );
+  /**
+   * ★★ 收尸的边界（这一条是写错了又改回来的）：
+   *   双实例并存时，文件里的 B 与应答的 A 用的是**不同的数据目录** ——
+   *   拿这个包的 stop.cmd 去杀 A 等于把别人家的实例杀了。
+   *   所以 `--stop` **只收 rt.pid**；应答方只报名字。
+   */
   ok(
-    '★★ `--stop` 收的是**应答的那个 pid**（不是文件里的 pid）',
-    /typeof healthy\.pid === 'number' \? healthy\.pid : rt\.pid/.test(code),
-    (code.match(/typeof healthy\.pid === 'number' \? healthy\.pid : rt\.pid/) ?? ['没找到'])[0],
+    '★★ `--stop` 只收这个目录里的实例（`rt.pid`），不按「谁在应答」杀',
+    /killPid\(rt\.pid\)/.test(code) && /if \(!pidAlive\(rt\.pid\)\)/.test(code),
+    (code.match(/killPid\(rt\.pid\)/) ?? ['没找到'])[0],
+  );
+  ok(
+    '★★ 双实例时**点名应答方**、明确不动它',
+    /answeredBy !== rt\.pid/.test(code) && /不是这个包起的，我没动它/.test(code),
+  );
+  ok(
+    '★ 收完之后还在响 → 只报剩余 pid，不再接着杀（误伤别人家实例）',
+    /leftPid !== rt\.pid/.test(code) && !/for \(let round = 0; round < 2; round\+\+\)/.test(code),
   );
   ok(
     '★★ 双实例时**拒绝再起一个**（instanceMismatch 在 main 里有出口）',
     (code.match(/instanceMismatch/g) ?? []).length >= 2,
     `${(code.match(/instanceMismatch/g) ?? []).length} 处`,
   );
-  ok('★ 收完一个还会再看一眼有没有另一个接住（最多两轮）', /for \(let round = 0; round < 2; round\+\+\)/.test(code));
 }
 
 killAll();

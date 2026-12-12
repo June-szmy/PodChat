@@ -206,7 +206,7 @@ export const SUITES = [
   // ★ v1.9.3（R1.5 插空池）新增四套
   { name: 'v1.9.3 turn.ts 声明瑕疵（useNativeToolRole 只声明一次且含 toolsForNative / turnStart 按 msgId 记 Map 三件套）', file: 'scripts/accept-turn-role.mjs', tsx: false },
   { name: 'v1.9.3 记忆扩展合并（标签并集去重 / 重要度取 max 不压低 / FTS 跟着重建 / 三个 extension 调用点真传下去）', file: 'scripts/accept-memory-extend.mjs', tsx: true },
-  { name: 'v1.9.3 双实例身份（health 报 pid·port·instanceId / 文件与应答方比对 / 启动器拒绝再起与按应答方收尸）', file: 'scripts/accept-instance-id.mjs', tsx: true },
+  { name: 'v1.9.3 双实例（选端口先连一下·第二个实例顺延 / health 报 pid·port·instanceId / 启动器拒再起与收尸只收自己）', file: 'scripts/accept-instance-id.mjs', tsx: true },
   { name: 'v1.9.3 配置项真源表（重生成逐字节一致 / 28 规则键 / clamp 实测 / 19 环境变量三边相等 / 格式）', file: 'scripts/accept-config-doc.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
