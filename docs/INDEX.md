@@ -50,7 +50,7 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261212-v1.9.3.md`** | ★★ **最新交接**：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / health 报身份 + 启动器比身份 / 配置真源表 / zcode 桥 diff）；含本轮六条坑 |
+| **`handoff/HANDOFF-20261212-v1.9.3.md`** | ★★ **最新交接**：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / 双实例（选端口先连一下 + health 报身份 + 收尸只收自己）/ 配置真源表 / zcode 桥 diff）；含本轮十一条坑 |
 | **`changelogs/CHANGELOG-v1.9.3.md`** | v1.9.3 逐项说明（5 件的病灶·改法·边界 / 能红的断言 / 5 条新边界 / 升级提示） |
 | **`plans/20261212/PLAN-20261212-R1.5.md`** | v1.9.3 施工单（W1~W5 病灶指到行号 + 改法 + 17 条断言方向 + 验收计划；含「双绑」与「进程内自探无效」两次实测修正） |
 | **`reference/CONFIG.md`** | ★ **配置项唯一真源表**（生成物）：28 个群规则键 / 24 个全局设置键 / 19 个环境变量，含默认值、夹取范围、真源行号；`accept-config-doc` 守着它不许与代码漂 |

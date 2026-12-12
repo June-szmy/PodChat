@@ -33,19 +33,22 @@ R1.5 插空池的五件小刀：**修两个声明级 bug**（工具回灌走错�
 - **边界**：合并语义只增不减（标签不会被清掉、重要度不会被调低）；判重判据（`dedupe`）一字未动；`memory_replace` 行为不变。
 - **断言**：`accept-memory-extend` 20 项 —— 并集去重、重要度 `max` 与「更低不压低」、夹取、**FTS 按新标签真能搜到**（trigram 分词，用 ≥3 字标签查）、`memory_replace` 不动标签、三个调用点的源码接线各一条。变异取证：把 `tools.ts` 的 `addTags` 去掉 → 对应那条红。
 
-### 2.3 W3 双实例时 `/api/health` 报身份（C10）
+### 2.3 W3 双实例：选端口先连一下 + `/api/health` 报身份 + 收尸只收自己的（C10）
 
 - **病灶**（实测校正，原方案那句「两进程都能 bind 2333」不准确）
-  - A 绑 `127.0.0.1:P`、B 再绑同一地址 → **`EADDRINUSE`**；能并存的是 **A 绑 `0.0.0.0:P`、B 绑 `127.0.0.1:P`**，而且请求只打到先绑的 A —— B 收不到任何请求，却已经把 `.runtime.json` 覆盖成自己的 pid。
-  - 启动器的判据「文件里的 pid 活着 + 端口上有应答」于是判错：以为在跑、打开的是 A，`--stop` 杀的却是 B（杀完端口还在响）。
+  - A 绑 `127.0.0.1:P`、B 再绑同一地址 → **`EADDRINUSE`**；能并存的是 **A 绑 `0.0.0.0:P`、B 绑 `127.0.0.1:P`**。
+  - 并存之后**新连接**打到**后绑的具体地址那个**（`probe-dualbind-third.mjs` 实测、便携包真跑复现），**已建立的连接**留在原来那个 —— 同一个人两个页面能看到两份数据。
+  - `findFreePort()` 只「试着 bind」判占用，于是第二个实例以为端口空着就绑上去（它 bind 得成功）。
+  - 启动器判据是「文件里的 pid 活着 + 端口上有应答」，分不清「应答的是不是我记录的那个」；`--stop` 按 `rt.pid` 收，杀完端口还在响。
   - health 只回 version / startedAt / uptimeMs / db / schema / local，**没有任何身份**。
 - **改法**
+  - ★★ **选端口先连一下**：`findFreePort()` 加 `portAnswers(port)`（`net.connect` 到 `127.0.0.1:port`、300ms 超时；连通＝有人应答 → 跳过）。第二个实例因此**顺延**，不会再抢同一个端口。
   - `/api/health` 加 `pid` / `port` / `instanceId`（原有字段一字未改）；`.runtime.json` 同步加 `instanceId`。
   - 启动器 `alreadyRunning()` 比「应答方 pid」与「文件里记的 pid」（`instanceId` 两边都有也比）；不一致 → **不许再起一个**、也不假装在跑；`--check` 把两个进程号列出来。
-  - `--stop` 改成按**正在应答的那个 pid** 收（先校验它活着），收完再看一眼有没有另一个接住（最多两轮）。
-  - ★ 服务端**不做**「启动时探自己端口」：实测进程自己连自己的绑定点会打回自己（`answeredPid=35908 me=35908`），那版探针永远探不出双实例，已删除并留注释记这个结论。
-- **边界**：健康接口是**加字段**，老客户端无感；不新增请求路径、不改 `--stop` 的端口判定。
-- **断言**：`accept-instance-id` 15 项 —— 真起两个进程（A `0.0.0.0` + B `127.0.0.1` 同端口同数据目录），断言「应答的实例 ≠ 文件里的实例」成立、启动器源码三条判据都在、服务端不自探。变异取证：health 去掉 `pid` → 2 条红。
+  - ★★ `--stop` **只收 `rt.pid`**（这个包自己的实例）。并存时「应答的那个」可能属于**另一个数据目录**，杀它等于杀了别人家的实例；收完只报剩余 pid、不再接着杀。
+  - ★ 服务端**不做**「启动时探自己端口」：实测进程自己连自己的绑定点会打回自己（`answeredPid=35908 me=35908`），那版探针永远探不出并存，已删除并留注释记这个结论。
+- **边界**：健康接口是**加字段**，老客户端无感；**不新增 OS 级互斥**（`SO_EXCLUSIVEADDRUSE`（`listen({exclusive:true})`）实测挡不住「通配 + 具体」并存，`probe-exclusive-bind.mjs`）；端口被占时顺延（与以前一致）。
+- **断言**：`accept-instance-id` 18 项 —— 真起两个进程（A `0.0.0.0` + B `127.0.0.1`），断言 **B 顺延到下一个端口**（实测 7656→7657）、A 仍独占原端口、两边各自自洽、选端口前确实先 `portAnswers()`、启动器四条源码判据（比 pid / 比 instanceId / 双实例拒起 / `--stop` 只收自己的）。变异取证：health 去掉 `pid` → 2 条红。
 
 ### 2.4 W4 配置项唯一真源表（C15）
 
@@ -67,17 +70,21 @@ R1.5 插空池的五件小刀：**修两个声明级 bug**（工具回灌走错�
 
 ## 3. 验收数字
 
-- 全量 **140 套 / 4583 项全绿**，对账 0（`node scripts/accept-parallel.mjs`，424 秒；本轮新建 4 套 58 项）。
-- 新增：`accept-turn-role` 13 / `accept-memory-extend` 20 / `accept-instance-id` 15 / `accept-config-doc` 10。
+- 全量 **140 套 / 4586 项全绿**，对账 0（`node scripts/accept-parallel.mjs`；本轮新建 4 套 61 项）。
+- 新增：`accept-turn-role` 13 / `accept-memory-extend` 20 / `accept-instance-id` 18 / `accept-config-doc` 10。
 - 变异取证：三处刻意改坏各红一次（`toolsForNative` 缺项 / `addTags` 不传 / health 无 `pid`），复原后全绿。
 - 双端 `tsc --noEmit` 0；`npm run build` 后 `node dist/server.js` 冒烟：`/api/health` = `1.9.3` / schema 14 / 新字段在。
 - 便携包验收 **33/33**（重建 `tmp/portable/` 组装目录之后）。
+- **便携包真跑（双实例形态）**：常驻实例占 `0.0.0.0:2333` 时起便携包 → 它**顺延到 2334**；`--check` 报「在跑（端口 2334）」；再双击只开浏览器不起第二个进程；`--stop` 只收自己那个（2334 释放、2333 仍在跑）。
 - 专项：`accept-portable` 33/33、`accept-tool-residue` 34/34、`accept-reason-seg`、`accept-truncation` 全绿（后三套都按路径读 `turn.ts`，本轮改过它）。
 
 ## 4. 升级提示
 
 - **接口**：`/api/health` 多了 `pid` / `port` / `instanceId` 三个字段（只增不改）。外部客户端如按字段集合做严格校验，要把这三个认进去。
 - **行为**：`extension` 合并现在会更新标签与重要度；已有记忆不会被追溯修改，只有**新发生**的合并才带上。
-- **便携版**：启动器判据变了 —— `.runtime.json` 的 pid 与「端口上应答的 pid」不一致时**拒绝启动**（以前会当「已经在跑」直接开浏览器）。遇到这个提示，先 `stop.cmd` 收掉再起。
+- **便携版**：
+  - 端口被占时现在会**顺延**（以前在「`0.0.0.0` 已被占」的情况下还能 bind 同一个端口，新连接会打到后起的那个）—— 如果之前遇到过「同一个地址两个页面数据不一样」，原因就是这个。
+  - `.runtime.json` 的 pid 与「端口上应答的 pid」不一致时**拒绝启动**（以前会当「已经在跑」直接开浏览器）。
+  - `stop.cmd` **只收这个包自己的实例**；如果端口上还有别人的实例，它会报出那个 pid 但不替你杀。
 - **开发**：`docs/reference/CONFIG.md` 是生成物；改过 `core/` 里的默认值/夹取/环境变量读取后，跑一次 `node node_modules/tsx/dist/cli.mjs scripts/gen-config-doc.mjs --write`，否则 `accept-config-doc` 会红（这是有意的）。
 - **数据库**：schema 不变（v14），老库直接开。
