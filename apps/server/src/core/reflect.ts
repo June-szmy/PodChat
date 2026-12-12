@@ -381,7 +381,11 @@ export async function reflect(chatId: string, opts: { source: ReflectSource; age
     const prov = becauseNums.length ? { ...provBase, because: becauseNums } : provBase;
 
     if (verdict.kind === 'extension') {
-      replaceMemory(verdict.existing.id, withRef, `反思扩展：${verdict.reason}`);
+      // ★★ v1.9.3（C8）：反思带的标签与权重也并进去（以前只改正文，`reflection` 这个标签会丢）
+      replaceMemory(verdict.existing.id, withRef, `反思扩展：${verdict.reason}`, {
+        addTags: ['reflection', ...(parsed.questions ?? []).slice(0, 3)],
+        importance: ins.importance ?? 0.5,
+      });
       written++;
       insights.push(withRef);
       continue;

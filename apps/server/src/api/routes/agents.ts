@@ -507,7 +507,11 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
         };
       }
       if (verdict.kind === 'extension') {
-        replaceMemory(verdict.existing.id, text, `扩展：${verdict.reason}`);
+        // ★★ v1.9.3（C8）：补录时带的 tags / importance 并进旧条（以前只改正文）
+        replaceMemory(verdict.existing.id, text, `扩展：${verdict.reason}`, {
+          addTags: tags0,
+          importance: typeof req.body?.importance === 'number' ? req.body.importance : undefined,
+        });
         return { ok: true, action: 'extended', existing: { id: verdict.existing.id, text }, reason: verdict.reason };
       }
       const mem = insertMemory({

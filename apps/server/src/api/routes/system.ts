@@ -74,6 +74,17 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
     version: deps.version,
     startedAt: deps.startedAt,
     uptimeMs: Date.now() - deps.startedAt,
+    /**
+     * ★★ v1.9.3（C10）：**报身份** —— 端口上应答的到底是哪一个进程。
+     *
+     *   同端口双实例能并存（A 绑 `0.0.0.0`、B 绑 `127.0.0.1` 都能 bind），
+     *   而请求只会打到先绑的那个；`.runtime.json` 却可能被后起的那个覆盖。
+     *   启动器（`scripts/portable/launcher.mjs`）靠 `pid` / `instanceId` 与文件比对，
+     *   才分得清「我记录的那个实例在跑」还是「端口上回答的是另一个实例」。
+     */
+    pid: process.pid,
+    port: deps.port,
+    instanceId: deps.instanceId,
     db: mainDbPath(),
     schema: migrationStatus(),
     /**

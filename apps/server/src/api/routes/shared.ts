@@ -20,6 +20,15 @@ export interface ServerDeps {
   startedAt: number;
   /** ★ v1.8.1（F3）：`/api/lan` 下发的地址必须用**实际监听端口**（2333 被占时 main 会顺延） */
   port: number;
+  /**
+   * ★★ v1.9.3（C10）：这一轮进程实例的随机标识（启动时生成一次，写进 `.runtime.json`，也出现在 `/api/health`）。
+   *
+   *   为什么要它：**同端口双实例能并存**（实测：A 绑 `0.0.0.0:2333`、B 绑 `127.0.0.1:2333`
+   *   两边都 bind 成功，而请求只会打到 A）。那时 `.runtime.json` 被后起的 B 覆盖，
+   *   客户端拿「文件里的 pid + 端口上有应答」判单实例就会判错 —— 有 pid 和 instanceId 才能说清
+   *   「端口上应答的是哪一个」。
+   */
+  instanceId: string;
 }
 
 /**

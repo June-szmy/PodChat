@@ -226,7 +226,13 @@ export function runMemoryTool(name: string, args: Record<string, unknown>, ctx: 
 
       if (verdict.kind === 'extension') {
         // 新串包含旧串（加尾巴 / 补一句）→ 并进旧条，旧文本留在版本链里
-        const m = replaceMemory(verdict.existing.id, text, `扩展：${verdict.reason}`);
+        // ★★ v1.9.3（C8）：新内容带的 tags / importance 也要并进去 ——
+        //   以前只改正文，于是「这次新加的信息」对应的标签与权重直接丢了（KNOWN-ISSUES §一 #4）。
+        const mergedTags = Array.isArray(args.tags) ? (args.tags as string[]).map(String) : [];
+        const m = replaceMemory(verdict.existing.id, text, `扩展：${verdict.reason}`, {
+          addTags: mergedTags,
+          importance: typeof args.importance === 'number' ? args.importance : undefined,
+        });
         return {
           name,
           ok: true,

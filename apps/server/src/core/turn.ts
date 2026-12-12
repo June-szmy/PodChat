@@ -74,13 +74,22 @@ const REASONING_KEEP_CHARS = 2000;
  */
 const OUT_OF_CONTEXT_RESERVE_TOKENS = 120;
 
-/** 排障用时间线：PODCHAT_DEBUG_TIMING=1 打开（超时/卡队列这类问题没有它只能靠猜） */
+/**
+ * 排障用时间线：PODCHAT_DEBUG_TIMING=1 打开（超时/卡队列这类问题没有它只能靠猜）。
+ *
+ * ★★ 2026-12-12（v1.9.3）：起点按**消息 id**记，不再是模块级变量。
+ *   以前这里是 `let turnStart = Date.now()`（模块级），一轮开始就把它覆盖 ——
+ *   两个轮次并发时，先起的那一轮后面每个 markTurn 都在拿**另一轮**的起点算差值。
+ *   `markTurn` 本来就收 msgId，所以换成 Map 之后调用点一个都不用改。
+ *   `accept-turn-role` 守着「不许退回模块级 + 三件套齐全」（set / get / delete）。
+ */
+const turnStarts = new Map<string, number>();
 function markTurn(msgId: string, label: string, extra: Record<string, unknown> = {}): void {
   if (!process.env.PODCHAT_DEBUG_TIMING) return;
+  const t0 = turnStarts.get(msgId) ?? Date.now();
   // eslint-disable-next-line no-console
-  console.log(`[turn ${msgId.slice(-6)} +${Date.now() - turnStart}ms] ${label} ${JSON.stringify(extra)}`);
+  console.log(`[turn ${msgId.slice(-6)} +${Date.now() - t0}ms] ${label} ${JSON.stringify(extra)}`);
 }
-let turnStart = Date.now();
 
 export interface TurnOptions {
   chat: Chat;
@@ -470,7 +479,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const onOuterAbort = () => controller.abort();
   opts.signal?.addEventListener('abort', onOuterAbort, { once: true });
 
-  turnStart = Date.now();
+  turnStarts.set(msgId, Date.now());
   let timer: NodeJS.Timeout | null = null;
   let timedOut = false;
   /** 本轮的超时（毫秒）；0 = 不设。每轮现读，改设置不用重启。 */
@@ -1107,7 +1116,8 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
          *
          * ★★ 2026-11-26（六月拍板「原生 tool role 可以做」）：**两条路**。
          *
-         *   ① **原生**（`caps.nativeToolRole` 为真时）：
+         *   ① **原生**（`useNativeToolRole` 为真时 —— 三条件见本函数开头那处声明：
+         *      adapter 认 + 本轮**真有**原生工具（`toolsForNative`）+ provider 没在 extra 里关掉）：
          *      `assistant { tool_calls: [...] }` + 每个调用一条 `{ role:'tool', toolCallId, content }`。
          *      这是 OpenAI 协议的标准形态，模型看到的就是「我确实调了工具、这是结果」，
          *      不会再有人把「（调用工具）」这种占位当正文照抄。
@@ -1119,8 +1129,13 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
          *
          *   ★ 为什么做成能力位（`Capabilities.nativeToolRole`）而不是全局切换：
          *     逐 provider 决定，认的走标准协议、不认的走文本 —— 行为只增量、不替换。
+         *
+         *   ★★ 2026-12-12（v1.9.3）：这里**不再重新声明** `useNativeToolRole`。
+         *      以前这行影子化的版本只判 `caps.nativeToolRole && !provRowsNativeDisabled`，
+         *      漏掉了 `toolsForNative` —— 于是 text-protocol 模式（本轮根本没有原生
+         *      `tool_calls`）也会走原生回灌分支，伪造 `assistant{tool_calls}` + `role:'tool'`。
+         *      统一用本函数开头那个三条件的（`accept-turn-role` 守着「全文件只声明一次」）。
          */
-        const useNativeToolRole = caps.nativeToolRole && !provRowsNativeDisabled;
         /**
          * ★★ v0.21.14：这一跳里 `view_image` 真的要求带原图的那些。
          *   两条回灌路径的注入位置不同，这是评审里最容易 400 的一处：
@@ -1385,6 +1400,8 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
      *   旧 turn 的 finally 就不会把新 turn 的条目删掉（今天两条路都是新建 newId，属保险）。
      */
     if (activeTurns.get(msgId) === controller) activeTurns.delete(msgId);
+    /** ★ v1.9.3：计时起点也摘掉 —— 同上，Map 只进不出就是泄漏；这里不需要身份比对（每轮一个新 msgId） */
+    turnStarts.delete(msgId);
     emit({ t: 'typing', chatId: chat.id, agentId: agent.id, on: false });
     emit({ t: 'presence', agentId: agent.id, state: status === 'error' ? 'error' : 'idle' });
   }

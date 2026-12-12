@@ -5,6 +5,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { appRoot, DEFAULT_PORT, ensureDirs, HOST } from './config.js';
 import { APP_VERSION as VERSION } from './version.js';
 import { closeDb, getDb, migrate } from './db/index.js';
@@ -22,11 +23,26 @@ import { activateLan, lanUrls, localIPv4, readLanConfig } from './core/lan.js';
 /** ★ v0.21.21：版本号必须和 package.json 的 ersion 一致（发布脚本读它写 SHA256SUMS 旁边的说明） */
 
 const startedAt = Date.now();
+/**
+ * ★★ v1.9.3（C10）：进程实例标识。写进 `.runtime.json`、随 `/api/health` 下发。
+ *   用来回答「这个端口上应答的到底是哪一个进程」—— 同端口双实例（0.0.0.0 + 127.0.0.1）
+ *   能并存，光靠 pid 之外的「端口有应答」会把两个实例当成一个。
+ */
+const instanceId = randomUUID();
 
 function log(...args: unknown[]): void {
   // eslint-disable-next-line no-console
   console.log(...args);
 }
+
+/**
+ * ★★ v1.9.3（C10）：这里**没有**「启动时探自己端口」的判据 —— 实测证明它探不出来。
+ *
+ *   A 绑 `0.0.0.0:PORT`、B 再绑 `127.0.0.1:PORT`，两边都成功；而**B 自己 fetch 127.0.0.1
+ *   打回的是 B 自己的 pid**（自己连自己的绑定点），别的进程去探才拿到 A。
+ *   所以进程内自探永远是「一切正常」，写进代码只会是死代码。
+ *   判据放在启动器：`scripts/portable/launcher.mjs`（它是另一个进程，探得到真实应答方）。
+ */
 
 function bigBanner(url: string, extra: string[] = []): void {
   const lines = ['', '='.repeat(64), `  PodChat v${VERSION} 已启动`, `  →  ${url}`, ...extra.map((e) => `     ${e}`), '='.repeat(64), ''];
@@ -158,7 +174,7 @@ async function main(): Promise<void> {
 
   const port = await findFreePort(DEFAULT_PORT, 20, bindHost);
   const app = buildFastify(port);
-  registerRoutes(app, { version: VERSION, startedAt, port });
+  registerRoutes(app, { version: VERSION, startedAt, port, instanceId });
 
   await app.listen({ port, host: bindHost });
   const raw = app.server as http.Server;
@@ -191,12 +207,20 @@ async function main(): Promise<void> {
     fs.rmSync(runtimeFile, { force: true });
     fs.writeFileSync(
       runtimeFile,
-      JSON.stringify({ port, pid: process.pid, startedAt, url, appRoot: appRoot(), version: VERSION }, null, 2),
+      JSON.stringify({ port, pid: process.pid, instanceId, startedAt, url, appRoot: appRoot(), version: VERSION }, null, 2),
       'utf8',
     );
   } catch (e) {
     log(`[boot] 写 .runtime.json 失败（不影响使用）：${(e as Error).message}`);
   }
+  /**
+   * ★★ v1.9.3（C10）：同端口双实例的判据在这里**不做**（见下面的实测记录）。
+   *
+   *   实测（`accept-instance-id`）：A 绑 `0.0.0.0:PORT`、B 再绑 `127.0.0.1:PORT`，两边都成功；
+   *   而 **B 自己 fetch 127.0.0.1 打回自己的 pid**（自己连自己的绑定点），别的进程去探才拿到 A。
+   *   所以「启动时探一下自己端口」这条路**永远探不出双实例**，写进代码只会是死代码；
+   *   判据放在启动器（它是**另一个进程**，探得到真实应答方），见 `scripts/portable/launcher.mjs`。
+   */
   if (keyring.locked) log('[crypto] 当前锁定（口令模式）：请在页面输入口令解锁，provider key 才能解密使用');
 
   // 空闲自动锁（v0.14.9：分钟级设置项，0 = 从不上锁）

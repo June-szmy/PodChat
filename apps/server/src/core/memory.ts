@@ -401,11 +401,41 @@ export function findMemoryByShortId(
   return { ok: true, id: rows[0]!.id };
 }
 
+/**
+ * ★ v1.9.3（C8）：合并标签 —— 旧标签在前、新标签追加，`trim` 后去重，空串丢掉。
+ *
+ *   纯函数，不经数据库（`accept-memory-extend` 直接 import 跑它）。
+ *   ★ 不设上限：截断会把旧条已有的标签切掉，那是**丢数据**；数量由调用方（模型给的 tags）控制。
+ */
+export function mergeMemoryTags(oldTags: string[], addTags: string[]): string[] {
+  const out: string[] = [];
+  for (const t of [...oldTags, ...addTags]) {
+    const s = String(t ?? '').trim();
+    if (!s) continue;
+    if (!out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
 export function replaceMemory(
   memoryId: string,
   newText: string,
   reason = '',
-  opts: { requireOwner?: { kind: OwnerKind; id: string } } = {},
+  opts: {
+    requireOwner?: { kind: OwnerKind; id: string };
+    /**
+     * ★★ v1.9.3（C8）：**把新内容带的标签并进旧条**（extension 合并用）。不传＝标签一个字节不动。
+     *
+     *   以前这里只 `UPDATE memories SET text=?`，标签与重要度原样留着 ——
+     *   于是「这次新加的信息」对应的标签消失，检索还按旧标签命中（KNOWN-ISSUES §一 #4）。
+     */
+    addTags?: string[];
+    /**
+     * ★★ v1.9.3（C8）：新内容带的重要度。**取 `max(旧, 新)`** —— extension 是「加信息」，
+     *   不该因为一次顺带的提及，把一条重要的记忆压低。不传＝保留旧值。
+     */
+    importance?: number;
+  } = {},
 ): { ok: boolean; error?: string; memory?: Memory } {
   const db = getDb();
   const row = db.prepare('SELECT * FROM memories WHERE id=?').get(memoryId) as unknown as MemoryRow | undefined;
@@ -428,13 +458,31 @@ export function replaceMemory(
     return { ok: false, error: '这条记忆不属于我（只能改自己的）' };
   }
   const now = Date.now();
+  /**
+   * ★ v1.9.3（C8）：标签与重要度的合并。
+   *   · 不传 `addTags` → 两者都保持原样（`memory_replace` 那条显式改写路照旧）；
+   *   · 传了 → 标签取并集、重要度取 max（新值先夹到 [0,1]，不污染旧值）。
+   */
+  const hasAddTags = Array.isArray(opts.addTags) && opts.addTags.length > 0;
+  const oldTags = row.tags_json ? (JSON.parse(row.tags_json) as string[]) : [];
+  const mergedTags = hasAddTags ? mergeMemoryTags(oldTags, opts.addTags!) : oldTags;
+  const tagsJson = hasAddTags ? JSON.stringify(mergedTags) : row.tags_json;
+  const nextImportance =
+    typeof opts.importance === 'number' && Number.isFinite(opts.importance)
+      ? Math.min(1, Math.max(row.importance, opts.importance))
+      : row.importance;
   db.prepare('INSERT INTO memory_revisions (memory_id,before,after,reason,at) VALUES (?,?,?,?,?)').run(memoryId, row.text, newText, reason, now);
-  db.prepare('UPDATE memories SET text=?, updated_at=? WHERE id=?').run(newText, now, memoryId);
+  db.prepare('UPDATE memories SET text=?, tags_json=?, importance=?, updated_at=? WHERE id=?').run(newText, tagsJson, nextImportance, now, memoryId);
   db.prepare('DELETE FROM memories_fts WHERE rowid=(SELECT rowid FROM memories WHERE id=?)').run(memoryId);
   db.prepare('INSERT INTO memories_fts (rowid, text, tags) VALUES ((SELECT rowid FROM memories WHERE id=?), ?, ?)').run(
     memoryId,
     newText,
-    row.tags_json ?? '',
+    /**
+     * ★ v1.9.3（C8）：FTS 的 tags 列统一写**空格分隔**（与 `insertMemory` 一致）。
+     *   以前这里写 `row.tags_json` 的原始 JSON 串 —— 两种形态混着进同一列，
+     *   平时靠分词器都能命中，但「这条到底带了哪些标签」从 FTS 里读出来是两种样子。
+     */
+    (hasAddTags ? mergedTags : oldTags).join(' '),
   );
   return { ok: true, memory: toMemory(db.prepare('SELECT * FROM memories WHERE id=?').get(memoryId) as unknown as MemoryRow) };
 }
