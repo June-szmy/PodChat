@@ -1,0 +1,364 @@
+diff --git a/podchat-mcp.mjs b/podchat-mcp.mjs
+--- a/podchat-mcp.mjs
++++ b/podchat-mcp.mjs
+@@ -2,13 +2,21 @@
+ /**
+  * podchat MCP 服务器（stdio）—— ZCode 版的 dsh-podchat-ext。
+  *
+- * 九个工具原样移植自 f:\Documents\deepseek-harness\dsh-plugins\dsh-podchat-ext\index.js（v1.1.4）：
+- *   podchat_chats / podchat_read / podchat_say / podchat_create_group / podchat_round /
+- *   podchat_stats / podchat_add_members / podchat_leave / podchat_set_rules
++ * 十一个工具移植自 f:\Documents\deepseek-harness\dsh-plugins\dsh-podchat-ext\index.js（v1.2.0）：
++ *   podchat_chats / podchat_read / podchat_wait / podchat_agents / podchat_say /
++ *   podchat_create_group / podchat_round / podchat_stats / podchat_add_members /
++ *   podchat_leave / podchat_set_rules
+  *
++ * ★ 2026-12-12 同步到 PodChat v1.9.2 的外部口口径（本文件此前停在 v1.7 / 2026-12-08）：
++ *   ① 消息 DTO 的 `status`（未定稿 queued/streaming，终态 interrupted/aborted/error）
++ *   ② ack 用回执里的 `cursorCap`，不是末条的 seq
++ *   ③ `maxChars`（单条截断上限）
++ *   ④ 新工具 podchat_wait / podchat_agents；podchat_chats 多报文件区
++ *   协议真源：docs/reference/EXTERNAL-API.md §3 / §3.2 · apps/server/src/api/ext.ts
++ *
+  * ★★ 两条铁律（原插件的评审结论，必须保住）：
+  *   ① 读消息不能靠服务端偷偷推游标：GET 一律 advance=0，游标由两次 POST /read 显式控制
+- *      （读前 ack since、读完 ack 本页末条）。
++ *      （读前 ack since、读完 ack 回执里的 `cursorCap` —— **不是** 末条的 seq）。
+  *   ② clientMsgId 不能按正文猜：每次现生成；只有「结果不确定」（网络错/5xx/超时）
+  *      才在 2 分钟内复用同一个 id，成功即清。
+  *
+@@ -31,7 +39,26 @@
+ const MAX_READ = 50;
+ const DEFAULT_READ = 20;
+ const TEXT_LIMIT = 800;
++/** 单条上限与单次总量帽（和 dsh-podchat-ext v1.2.0 同一口径）：8000 字 × 50 条会撑爆回执 */
++const MAX_CHARS = 8000;
++const TOTAL_CHARS = 20_000;
++const DEFAULT_WAIT_SEC = 60;
++const MAX_WAIT_SEC = 240;
+ 
++/** 未定稿/终态的状态位（服务端 v1.8 起给；终态 `done` 不带这个字段） */
++const STATUS_TEXT = {
++  queued: '（排队中）',
++  streaming: '（正在写…）',
++  interrupted: '（被中断）',
++  aborted: '（本轮提前收束）',
++  error: '（出错）',
++};
++/** 「这一轮产出了什么」里空得有人话的两种（`pass` 读不到，不写） */
++const OUTCOME_TEXT = {
++  empty_completion: '（空回复：模型没产出内容）',
++  noop_with_trace: '（没说话，但调了工具/发了文件）',
++};
++
+ /** 「结果不确定的发送」缓存：`chatId\u0000text\u0000replyTo` → { id, at } */
+ const pendingSends = new Map();
+ 
+@@ -108,6 +135,7 @@
+       '要真改，让用户在 PodChat 群设置里把规则切成独立配置，再来。';
+   }
+   if (err === 'EXT_IDEMPOTENCY_CONFLICT') return '同一个 clientChatId 上次传的参数不一样。换个 clientChatId 再建。';
++  if (err === 'EXT_CHAT_DAILY_CAP') return '今天的建群硬顶（200 个/天）到了，明天再建。';
+   if (err === 'EXT_CHAT_QUOTA') {
+     const mins = Math.max(1, Math.ceil(Number(data?.retryAfterSec ?? 3600) / 60));
+     return `今天建群额度用完了（上限 ${data?.limit ?? 0} 个/天），约 ${mins} 分钟后或明天再试。`;
+@@ -140,7 +168,7 @@
+   return `${sender.name ?? sender.id ?? '某人'}${suffix}`;
+ }
+ 
+-function renderMessage(m) {
++function renderMessage(m, maxChars = TEXT_LIMIT) {
+   const who = senderLabel(m.sender);
+   const parts = [];
+   if (m.attachments?.length) {
+@@ -151,12 +179,21 @@
+   }
+   if (m.imageText?.length) parts.push('（图里：' + m.imageText.join('；') + '）');
+   let text = String(m.text ?? '');
+-  if (text.length > TEXT_LIMIT) {
+-    const rest = text.length - TEXT_LIMIT;
+-    text = text.slice(0, TEXT_LIMIT) + `…（后面还有 ${rest} 字；原文暂不可取）`;
++  if (text.length > maxChars) {
++    const rest = text.length - maxChars;
++    text = text.slice(0, maxChars) + `…（后面还有 ${rest} 字；要全文调大 maxChars）`;
+   }
+   if (text) parts.push(text);
+   if (m.kind === 'sticker') parts.push('（表情）');
++  /**
++   * ★★ 状态位排在「（空）」前面。
++   *
++   *   服务端 v1.8 起给未定稿的占位带 `status`（queued / streaming），给终态带
++   *   interrupted / aborted / error；空正文 + `turnOutcome` 也有人话。
++   *   以前这几种情况全渲染成「（空）」，消费方分不开「还在写」和「没回」。
++   */
++  const tag = STATUS_TEXT[m.status] ?? OUTCOME_TEXT[m.turnOutcome] ?? '';
++  if (tag) parts.push(tag);
+   const head = `#${m.seq} ${clock(m.createdAt)} ${who}：${parts.join(' ') || '（空）'}`;
+   const lines = [head];
+   if (m.kind === 'sticker') lines.push('        （发表情）');
+@@ -197,7 +234,16 @@
+     `结构操作 ${channel.structureActions ? '开' : '关'}`,
+     `辅助管理 ${channel.admin ? '开' : '关'}`,
+   ].join(' · ');
+-  if (!chats.length) return `${head}\n能力：${caps}\n还没被拉进任何群：让用户在 PodChat 里把这个外部 agent 加进群。`;
++  // v1.8：/api/ext/me 多了 `files`（材料该放哪）。root 只有用户开了「显示本机路径」才给，
++  // 没有 root 也能读（走虚拟路径），只是拷不进文件。
++  const files = r.data?.files ?? {};
++  const fileBits = [];
++  if (files.shared?.virtual) fileBits.push(`${files.shared.virtual}（共享区只读）`);
++  for (const e of files.extraReadOnly ?? []) {
++    fileBits.push(`extra/${e.alias}${e.root ? ` = ${e.root}` : ''}（只读${e.root ? '' : '；本机路径未显示'}）`);
++  }
++  const fileLine = fileBits.length ? `文件：${fileBits.join(' · ')}` : '';
++  if (!chats.length) return `${head}\n能力：${caps}\n${fileLine ? fileLine + '\n' : ''}还没被拉进任何群：让用户在 PodChat 里把这个外部 agent 加进群。`;
+   const renderMember = (m) => {
+     const kind = m.kind ?? (m.external ? 'external' : 'hosted');
+     const self = m.self ? '·自己' : '';
+@@ -214,9 +260,11 @@
+   return [
+     head,
+     `能力：${caps}`,
++    ...(fileLine ? [fileLine] : []),
+     ...lines,
+     '',
+-    '读消息用 podchat_read，说话用 podchat_say；成员的 id 就在上面的成员表里，建群/加人要用它。',
++    '读消息用 podchat_read，说话用 podchat_say，等一轮用 podchat_wait；',
++    '成员的 id 就在上面的成员表里；**没同群过的 agent** 用 podchat_agents 查（建群/加人都要完整 id）。',
+   ].join('\n');
+ }
+ 
+@@ -226,6 +274,7 @@
+   if (!chatId) return '要给 chatId（先调 podchat_chats 看有哪些群）。';
+   if (args.since !== undefined && args.before !== undefined) return 'since 和 before 不能同时给：一个往后读、一个往回翻。';
+   const limit = Math.max(1, Math.min(MAX_READ, Math.floor(Number(args.limit ?? DEFAULT_READ) || DEFAULT_READ)));
++  const perMsg = Math.max(1, Math.min(MAX_CHARS, Math.floor(Number(args.maxChars ?? TEXT_LIMIT) || TEXT_LIMIT)));
+ 
+   // ① 显式 since：没给就查 chats 拿 lastRead（不另存本地状态，避免和服务端分叉）
+   let since = args.since;
+@@ -253,14 +302,30 @@
+   const isBackward = args.before !== undefined;
+   const isSession = args.scope === 'session';
+   if (!msgs.length) {
+-    return isBackward ? '再往前没有更多消息了。' : '没有新消息。';
++    // v1.8：`pending` > 0 = 还有消息在写，「没有新消息」不等于「没人回」
++    const pend = Number(r.data?.pending ?? 0);
++    const tail = pend > 0 ? `（但还有 ${pend} 条在写：用 podchat_wait 等它写完）` : '';
++    return isBackward ? '再往前没有更多消息了。' : `没有新消息。${tail}`;
+   }
+ 
+   // ③ 尾部读成功后才推进游标；往回翻 / 只看某段 都不推进
+   let ackNote = '';
+   if (!isBackward && !isSession) {
+     const lastSeq = msgs[msgs.length - 1].seq;
+-    const ack = await callPodChat({ method: 'POST', path: `/api/ext/chats/${chatId}/read`, body: { seq: lastSeq } });
++    /**
++     * ★★ v1.8 起：ack **`cursorCap`**，不是末条的 seq。
++     *
++     *   `cursorCap` = 「最早一条未定稿的 seq - 1」（且不低于权限底）—— 服务端算好的
++     *   「不越过正在写的那条」的位置。按末条 seq ack 时，末条正好是占位就把它推过去了，
++     *   它写完了也永远读不到（小嘎 2026-12-08 的真事故）。
++     *   ★ 老服务端不回 `cursorCap` 时退回老口径（降级不炸）。
++     */
++    const capRaw = Number(r.data?.cursorCap);
++    const ackSeq = Number.isFinite(capRaw) ? capRaw : lastSeq;
++    if (ackSeq > 0 && ackSeq < lastSeq) {
++      ackNote = `（游标只推到 #${ackSeq}：后面还有在写的，没让它推过去）`;
++    }
++    const ack = await callPodChat({ method: 'POST', path: `/api/ext/chats/${chatId}/read`, body: { seq: ackSeq } });
+     if (!ack.ok) ackNote = `（游标没推进：${explain(ack.status, ack.data, ack.raw)}）`;
+   }
+ 
+@@ -268,11 +333,119 @@
+   const to = msgs[msgs.length - 1].seq;
+   const title = isBackward ? `往回翻到 #${from}–#${to}` : `#${from}–#${to}，共 ${msgs.length} 条`;
+   const lines = [`群 ${chatId}：${title}${ackNote}`, ''];
+-  for (const m of msgs) lines.push(renderMessage(m));
++  let used = 0;
++  for (const m of msgs) {
++    // 单条给 maxChars，总量另有 TOTAL_CHARS 的帽
++    const budget = Math.min(perMsg, Math.max(200, TOTAL_CHARS - used));
++    const block = renderMessage(m, budget);
++    used += block.length;
++    lines.push(block);
++    if (used >= TOTAL_CHARS) {
++      lines.push('', `（回执到 ${TOTAL_CHARS} 字的上限了，后面还有消息没展开：调小 limit 或带 since 分段读）`);
++      break;
++    }
++  }
++  const pending = Number(r.data?.pending ?? 0);
++  if (pending > 0) {
++    lines.push('', `（还有 ${pending} 条在写：用 podchat_wait 等它写完，别把「没新消息」当成「没人回」）`);
++  }
+   if (r.data?.hasMore) lines.push('', '（还有更多：可以再调一次接着读）');
+   return lines.join('\n');
+ }
+ 
++// ---------------------------------------------------------------- wait（v1.8 新增）
++
++/**
++ * GET /api/ext/chats/:id/wait —— 等这个群接下来的动静，一次调用替代 sleep 轮询。
++ *
++ * ★ **服务端永不推进游标**：拿到 `cursorCap` 由这里显式 ack（回执没进上下文也不会丢）。
++ * ★ 只回**已定稿**消息；`pending` 是回执那一刻还有几条在写。
++ * ★ 超时不是错误（`reason:'timeout'`）：`sawRound:false` = 没看到轮在跑。
++ */
++async function tWait(args = {}) {
++  if (!KEY) return noKey();
++  const chatId = String(args.chatId ?? '').trim();
++  if (!chatId) return '要给 chatId（先调 podchat_chats 看有哪些群）。';
++  const timeoutSec = Math.max(1, Math.min(MAX_WAIT_SEC, Math.floor(Number(args.timeoutSec ?? DEFAULT_WAIT_SEC) || DEFAULT_WAIT_SEC)));
++  const untilQuiet = args.untilQuiet !== false;
++
++  // since 缺省和服务端一致：取「读到哪」。旧积压本来就该读，别为了等新一轮把它跳过去
++  let since = args.since;
++  if (since === undefined) {
++    const list = await callPodChat({ path: '/api/ext/chats' });
++    if (!list.ok) return explain(list.status, list.data, list.raw);
++    const c = (list.data?.chats ?? []).find((x) => x.id === chatId);
++    if (!c) return `不在这个群（${chatId}）。先调 podchat_chats 看自己在哪些群。`;
++    since = c.lastRead ?? 0;
++  }
++
++  const q = new URLSearchParams();
++  if (since !== undefined) q.set('since', String(since));
++  if (args.count !== undefined) q.set('count', String(Math.max(1, Math.min(50, Math.floor(Number(args.count) || 1)))));
++  q.set('timeoutSec', String(timeoutSec));
++  q.set('untilQuiet', untilQuiet ? '1' : '0');
++  const rt = String(args.roundToken ?? '').trim();
++  if (rt) q.set('roundToken', rt);
++
++  const r = await callPodChat({
++    path: `/api/ext/chats/${chatId}/wait?${q.toString()}`,
++    // 服务端最长会挂 timeoutSec，客户端要多留余量
++    timeoutMs: timeoutSec * 1000 + 15_000,
++  });
++  if (!r.ok) return explain(r.status, r.data, r.raw);
++
++  const d = r.data ?? {};
++  const msgs = Array.isArray(d.messages) ? d.messages : [];
++  const spoke = Number(d.spoke ?? 0);
++  const secs = (Number(d.waitedMs ?? 0) / 1000).toFixed(1);
++  const reasonText = {
++    count: `收到 ${spoke} 条`,
++    quiet: spoke > 0 ? `一轮结束了，收到 ${spoke} 条` : '一轮结束了，0 条发言（全员没说话或没被选中）',
++    timeout: d.sawRound ? '这一轮还没跑完（有人在写），可以再来一次' : '没看到轮在跑，也没有新消息',
++    round_gone: '那一轮已经结束了（token 不在注册表），下面是它之后的消息',
++    interrupted: '这一轮被中断了（服务重启或崩溃），不是正常结束',
++  }[d.reason] ?? `结束了（${d.reason ?? '?'}）`;
++
++  // 拿到了就 ack 到 cursorCap（服务端算好的「不越过未定稿」的位置）
++  let ackNote = '';
++  if (msgs.length) {
++    const lastSeq = msgs[msgs.length - 1].seq;
++    const capRaw = Number(d.cursorCap);
++    const ackSeq = Number.isFinite(capRaw) ? capRaw : lastSeq;
++    if (ackSeq > 0 && ackSeq < lastSeq) ackNote = `（游标只推到 #${ackSeq}：后面还有在写的）`;
++    const ack = await callPodChat({ method: 'POST', path: `/api/ext/chats/${chatId}/read`, body: { seq: ackSeq } });
++    if (!ack.ok) ackNote = `（游标没推进：${explain(ack.status, ack.data, ack.raw)}）`;
++  }
++
++  const lines = [`群 ${chatId}：等了 ${secs}s — ${reasonText}${ackNote}`, ''];
++  let used = 0;
++  for (const m of msgs) {
++    const budget = Math.min(TEXT_LIMIT, Math.max(200, TOTAL_CHARS - used));
++    const block = renderMessage(m, budget);
++    used += block.length;
++    lines.push(block);
++    if (used >= TOTAL_CHARS) break;
++  }
++  const pending = Number(d.pending ?? 0);
++  if (pending > 0) lines.push('', `（还有 ${pending} 条在写，可以再等一次）`);
++  return lines.join('\n').trimEnd();
++}
++
++// ---------------------------------------------------------------- agents（v1.8 新增）
++
++/** GET /api/ext/agents —— 可拉进群的 hosted agent（需结构开关开着）。 */
++async function tAgents() {
++  if (!KEY) return noKey();
++  const r = await callPodChat({ path: '/api/ext/agents' });
++  if (!r.ok) return explain(r.status, r.data, r.raw);
++  const list = Array.isArray(r.data?.agents) ? r.data.agents : [];
++  if (!list.length) return '没有可拉的 hosted agent（设置 → agent 里先建一个）。';
++  const lines = [`可拉的 hosted agent（${r.data?.total ?? list.length}）：`];
++  for (const a of list) lines.push(`- ${a.name ?? a.id}（${a.handle ? '@' + a.handle : '无 handle'}）\n  id=${a.id}`);
++  lines.push('', '建群时把 id 填进 podchat_create_group 的 members；加人填进 podchat_add_members 的 agentIds。');
++  return lines.join('\n');
++}
++
+ async function tSay(args = {}) {
+   if (!KEY) return noKey();
+   const chatId = String(args.chatId ?? '').trim();
+@@ -528,8 +701,9 @@
+   {
+     name: 'podchat_read',
+     description:
+-      '读某个 PodChat 群的消息。默认从「上次读到哪」往后读 20 条，读完把游标推到本页最后一条。' +
+-      '只能看到最近 50 条可读消息，入群之前的看不到；看不到原图与附件本体。',
++      '读某个 PodChat 群的消息。默认从「上次读到哪」往后读 20 条，读完把游标推到**已定稿**的最后一条（回执里的 cursorCap）。' +
++      '只能看到最近 50 条可读消息，入群之前的看不到；看不到原图与附件本体。' +
++      '★ 回执里的「（正在写…）」是占位：那个 agent 还没写完，用 podchat_wait 等它，别把「没新消息」当成「没人回」。',
+     inputSchema: {
+       type: 'object',
+       properties: {
+@@ -537,12 +711,42 @@
+         since: { type: 'number', description: '从这条之后读（不给 = 服务端记录的「读到哪」）' },
+         before: { type: 'number', description: '往回翻（不推进游标，不能和 since 同时给）' },
+         limit: { type: 'number', description: `读几条，默认 ${DEFAULT_READ}，上限 ${MAX_READ}` },
++        maxChars: { type: 'number', description: `单条最多几字，默认 ${TEXT_LIMIT}、上限 ${MAX_CHARS}；回执总字数另有 ${TOTAL_CHARS} 的帽` },
+         scope: { type: 'string', enum: ['all', 'session'], description: 'all = 整群（默认）；session = 只看最新一段会话' },
+       },
+       required: ['chatId'],
+     },
+   },
+   {
++    name: 'podchat_wait',
++    description:
++      '等这个群接下来的动静，**一次调用替代 sleep 轮询**。默认等到「这一轮跑完」才返回（untilQuiet 默认 true，此时 count 不起作用）；' +
++      '想纯等 N 条新消息就把 untilQuiet 传 false。\n' +
++      '★ 刚 podchat_say({trigger:"round"}) 或 podchat_round 过，把回执里的 roundToken 原样带上 —— 那样只认这一轮。\n' +
++      '★ 返回时会把等到的消息按 podchat_read 的格式打出来，并说明「等到了什么」：一轮结束但 0 条发言也会明说（不是「没人回」）。\n' +
++      '★ 超时不是错误：回执会说明是「没看到轮在跑」还是「这一轮还没跑完」。',
++    inputSchema: {
++      type: 'object',
++      properties: {
++        chatId: { type: 'string', description: '群 id（先调 podchat_chats 拿）' },
++        since: { type: 'number', description: '从这条之后算新（不给 = 服务端记录的「读到哪」）' },
++        count: { type: 'number', description: 'untilQuiet=false 时：等够几条已定稿消息，默认 1' },
++        timeoutSec: { type: 'number', description: `最多等几秒，默认 ${DEFAULT_WAIT_SEC}、上限 ${MAX_WAIT_SEC}` },
++        untilQuiet: { type: 'boolean', description: '默认 true = 等到这一轮跑完；false = 只等 N 条消息' },
++        roundToken: { type: 'string', description: 'podchat_say / podchat_round 回执里的 roundToken（有就带上，只认那一轮）' },
++      },
++      required: ['chatId'],
++    },
++  },
++  {
++    name: 'podchat_agents',
++    description:
++      '列 PodChat 里**可以被拉进群**的 hosted agent（完整 id / 名字 / handle）。' +
++      '建群或加人要的是 id，而 podchat_chats 只给「已在其中的群」的成员表 —— 没同群过的 agent 用它查。' +
++      '需要设置里开着「外部 agent 建群」（structure_actions）。',
++    inputSchema: { type: 'object', properties: {}, required: [] },
++  },
++  {
+     name: 'podchat_say',
+     description:
+       '在 PodChat 群里说一句话。默认只是**插话**（trigger="none"），不会叫醒任何 agent。\n' +
+@@ -659,6 +863,8 @@
+ const DISPATCH = {
+   podchat_chats: tChats,
+   podchat_read: tRead,
++  podchat_wait: tWait,
++  podchat_agents: tAgents,
+   podchat_say: tSay,
+   podchat_create_group: tCreateGroup,
+   podchat_round: tRound,
+@@ -683,7 +889,7 @@
+       send(id, {
+         protocolVersion: params?.protocolVersion || '2024-11-05',
+         capabilities: { tools: {} },
+-        serverInfo: { name: 'podchat-ext', version: '1.0.0' },
++        serverInfo: { name: 'podchat-ext', version: '1.2.0' },
+       });
+     } else if (method?.startsWith('notifications/')) {
+       // 通知类消息不需要回应

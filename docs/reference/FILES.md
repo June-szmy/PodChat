@@ -266,9 +266,9 @@
 
 | 路径 | 是什么 |
 |---|---|
-| `scripts/accept-parallel.mjs` | 全量验收（并行，默认；136 套） |
+| `scripts/accept-parallel.mjs` | 全量验收（并行，默认；140 套） |
 | `scripts/accept-all.mjs` | 全量验收（串行版） |
-| `scripts/accept-*.mjs` | **136 套验收脚本**；清单唯一真源是 `scripts/lib/suites.mjs`，逐套项数见 `docs/reference/SUITES.md` |
+| `scripts/accept-*.mjs` | **140 套验收脚本**；清单唯一真源是 `scripts/lib/suites.mjs`，逐套项数见 `docs/reference/SUITES.md` |
 | `scripts/lib/suites.mjs` | 验收清单（两个 runner 都读它）+ 必须串行的三套 |
 | `scripts/lib/isolate.mjs` | 验收隔离（必须是每个套件的第一条 import） |
 | `scripts/lib/port.mjs` / `unique.mjs` | 取空闲端口 / 唯一 handle |
@@ -277,6 +277,7 @@
 | `scripts/fixtures/routes-snapshot.json` | 144 条路由快照（v1.9.1 拆前基线） |
 | `scripts/fixtures/settings-decls.json` | 47 个设置页声明基线 |
 | `scripts/accept-count.mjs` / `accept-counts.mjs` | 文档里的「N 套 / M 项」对账（`--write` 自动改） |
+| `scripts/gen-config-doc.mjs` | 生成 `docs/reference/CONFIG.md`（import 真实模块取默认值 + 扫 `process.env`；`--write` 才落盘） |
 | `scripts/check-promises.mjs` | 「承诺了但没断言」检查 |
 | `scripts/build-dist.mjs` | 构建 `dist/`（server + web + schema + 预设素材） |
 | `scripts/pack-portable.mjs` | 打便携包（zip） |
@@ -313,7 +314,7 @@
 | `docs/handoff/` | 历史交接 `HANDOFF-YYYYMMDD-v*.md`（`README.md` 是索引） |
 | `docs/plans/YYYYMMDD/` | 施工单 `PLAN-*.md` / 开工报告 |
 | `docs/reviews/YYYYMMDD/` | 评审采纳表 `REVIEW-*.md` |
-| `docs/reference/` | 速查：`ENVIRONMENT.md`（环境）/ `SUITES.md`（生成物，每套几项）/ `TERMS.md` / `RISK-ASSERTIONS.md` / `REMAINING.md` / `EXTERNAL-API.md` |
+| `docs/reference/` | 速查：`ENVIRONMENT.md`（环境）/ `CONFIG.md`（生成物，配置项默认值与夹取）/ `SUITES.md`（生成物，每套几项）/ `TERMS.md` / `RISK-ASSERTIONS.md` / `REMAINING.md` / `EXTERNAL-API.md` / `c19/`（zcode MCP 桥的同步 diff 与说明） |
 | `docs/release/` | 发布记录与校验说明 |
 | `docs/reports/` / `docs/research/` | 专项报告 / 根因研究留档 |
 | `docs/promises-baseline.json` | 「承诺 vs 断言」检查的基线 |

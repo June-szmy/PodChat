@@ -15,7 +15,7 @@
 | 1 | **2 字近义词命中不了** | 问「文风」查不到「说话风格」那条记忆 | 关键词检索的固有边界。要治必须接向量检索（DESIGN §8.4 的四条触发条件没到），不是调参能解决的 |
 | 2 | **纯数字/日期片段会带噪** | 搜「11-16」会把含「11-19」的也捞回来（`11` 被切成 2 字词走 LIKE） | 同上：2 字 LIKE 没有语义，只有字面。黄金集里那条断言改成「旧条不回来」而不是「0 命中」，就是承认这条边界 |
 | 3 | **含入率对「加尾巴」很敏感** | 一条记忆后面加 20 个字会被判成 extension 并进旧条 | 这是 DESIGN §8.3 定的口径（加信息就并进去），不是 bug。但如果**加的是新信息**而非补充，用户可能希望它独立成条——现在没有「强制新条」的开关 |
-| 4 | **`extension` 会丢 tags / importance** | 合并时只用新文本覆盖旧条正文，新写入的 tags/importance 不生效 | `replaceMemory()` 只更新 text。属实现取舍（合并语义下「沿用旧条元数据」也算合理），但没在文档里写清 |
+| ~~4~~ | ~~**`extension` 会丢 tags / importance**~~ | ✅ **已修（2026-12-12 v1.9.3）**：并进旧条时 tags 取并集（去重）、importance 取 `max(旧, 新)`，FTS 用合并后的标签重建；三个 extension 调用点（`memory_insert` 工具 / 手动补录 API / 反思）都真的传下去了 | 根因：`replaceMemory()` 只 `UPDATE memories SET text=?`，FTS 还拿旧 `tags_json` 重建。修法与边界见 `docs/changelogs/CHANGELOG-v1.9.3.md`；`accept-memory-extend` 20 项守着（含「重要度更低时不压低」「FTS 真按新标签能搜到」） |
 | ~~5~~ | ~~**`duplicate` 说 bump 但没 bump**~~ | ✅ **已修（2026-11-20）**：`hits` / `importance` / `last_hit_at` 现在真的动 | 根因是两条路（`memory_insert` 工具 + 手动补录 API）都只 return 了 `action:'bumped'` 的字面量，压根没调 `bumpMemory`。顺手挖出同族的第二个洞：`retrieve()` 只 UPDATE 库、返回记分**前**的快照，`memory_search` 的 `hits` 恒少 1。两处都补了能失败的断言（`accept-dedupe` 27 → 36 项），回归 20 套 464 项全绿 |
 | 6 | **反思/摘要用的是同一个模型** | 贵模型当摘要器会很贵 | DESIGN §16 第 6 条建议「摘要用便宜模型」，但现在是「本会话第一个有 provider 的成员」。要做成可配得给 session 加字段 |
 | ~~7~~ | ~~**局域网模式没做**~~ | ✅ **已做（2026-11-20）**：设置页开关 + 强制访问令牌 + 爆破限流 + DNS rebinding 挡板；局域网模式下 `/api/__mock__/*` 自动 404 | 见 DESIGN §25 / `docs/changelogs/CHANGELOG-v0.10.md`。**只防到「同一个局域网」这一层**，别把端口映射到公网；跑的还是 HTTP，同 Wi-Fi 被动嗅探看得到流量（§25.7） |
@@ -26,7 +26,7 @@
 
 ---
 
-| **同一端口能同时起两个 PodChat**（2026-11-30 发现） | Windows 上两个进程都能 bind `127.0.0.1:2333`（SO_REUSEADDR 语义和 Linux 不同），单实例判断靠 `.runtime.json` + `/api/health`，而 health 可能是**另一个实例**答的 —— 于是「已经在跑」「停不掉」都会判断错 | 只在开发机同时跑「常驻实例 + 打包验收」时踩到；验收已给打包套件钉专用端口。真要治得让 health 回报身份（appRoot / 实例 id）并比对上 |
+| ~~**同一端口能同时起两个 PodChat**~~（2026-11-30 发现） | ✅ **v1.9.3 已给判据（2026-12-12）**：`/api/health` 现在回 `pid` / `port` / `instanceId`，启动器 `alreadyRunning()` 比「文件里的实例」与「应答的实例」，不一致就**拒绝再起一个**、`--stop` 按**应答方 pid** 收尸。★ 机制也校正了：不是「两个进程都能 bind `127.0.0.1:2333`」（实测同地址是 `EADDRINUSE`），能并存的是 **`0.0.0.0:2333`（局域网模式）+ `127.0.0.1:2333`（回环模式）**，且请求只打到先绑的那个 | 只在开发机同时跑「常驻实例 + 打包验收」时踩到。`accept-instance-id` 15 项（真起两个进程）；另外**进程内自探无效**（自己连自己打回自己），所以判据只能放启动器 |
 
 ---
 
@@ -353,11 +353,24 @@
 
 ---
 
+## 二·二十、v1.9.3 新增的边界（2026-12-12）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **双实例的判据只在启动器生效** | 直接用 `node dist/server.js` 起第二个实例时，没有谁去比对身份；`/api/health` 只是**报**身份，不阻止第二个实例 | 服务端自己判不了：实测进程内自探永远打回自己（`answeredPid=35908 me=35908`）。启动器是另一个进程，探得到真实应答方；手起实例的人要自己比对 `health.pid` 与 `.runtime.json` |
+| 2 | **同端口并存的形态是 `0.0.0.0` + `127.0.0.1`** | 两个都是回环（`127.0.0.1`）时第二个 `EADDRINUSE` 直接失败；只有「局域网模式 + 回环模式」能并存 | Windows 允许具体地址与通配地址同时 bind，请求只打到先绑的那个；`accept-instance-id` 用真进程复现 |
+| 3 | **`extension` 合并只增不减** | tags 取并集、importance 取 max —— 合并**不会**删掉旧标签，也**不会**把重要度调低 | 合并语义是「旧条 + 新信息」；要删标签只能 `memory_replace` 整条改写（那条路不合并）。想降重要度也没有入口 |
+| 4 | **`CONFIG.md` 是生成物，代码一动行号就可能漂** | 改了 `core/*` 里任何带默认值的文件后，`accept-config-doc` 会因为「行号/值」对不上而红，直到重跑 `gen-config-doc --write` | 有意的：文档要么与代码同源，要么就会撒谎。代价是每次改完配置相关代码要重生成一次（一条命令） |
+| 5 | **`turnStart` 计时只在 `PODCHAT_DEBUG_TIMING=1` 时有意义** | 关掉时 `turnStarts` 这张 Map 只做登记与清理，不输出任何东西 | 它是排障用的时间线，不是业务状态；按 msgId 记只是为了让并发轮次不串 |
+| 6 | **`EXTERNAL-API.md` 与 `api/ext.ts` 有出入（2026-12-12 核对）** | 抬头写着 v1.8.0；`wait` 的第六个 `reason:'closed'` 漏写；`/messages` 的 `limit` 上限实际是 **200**（文档写 50）；`chat.roundActive` 是硬编码 `false` 却被当状态字段写；`maxChars` 是桥自己的渲染参数，服务端没有这个字段 | 逐条对照记录在 [`reference/c19/C19-zcode-mcp-notes.md`](reference/c19/C19-zcode-mcp-notes.md) §6；这一轮只交 diff 给 zcode 桥，文档正文的回写与 `mask` 留给下一轮 |
+
+---
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 136 套 / 4525 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「136 套 / 4525 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 140 套 / 4583 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「140 套 / 4583 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
