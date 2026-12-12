@@ -8,7 +8,7 @@
 
 ## v1.9.3 · 2026-12-12
 
-R1.5 插空池五件：`core/turn.ts` 两处声明瑕疵（`useNativeToolRole` 影子声明漏 `toolsForNative`（text-protocol 模式会走错回灌分支）、`turnStart` 从模块级变量改成按 `msgId` 的进程内 Map，`finally` 摘除）；`extension` 合并补 tags 并集与 importance 取 `max`（`replaceMemory` 的两个可选入参 + 三个调用点接线 + FTS 用合并标签重建，`memory_replace` 不受影响）；`/api/health` 加 `pid`/`port`/`instanceId`，`.runtime.json` 同步加 instanceId，便携启动器改比「应答方身份」、双实例拒绝启动、`--stop` 按应答方收尸（★ 实测校正：同地址双绑是 EADDRINUSE，能并存的是 `0.0.0.0` + `127.0.0.1`；进程内自探永远打回自己，判据只能放启动器）；新增生成物 `docs/reference/CONFIG.md`（28 群规则键 + 24 全局设置键 + 19 环境变量，`gen-config-doc.mjs` 从真实模块取值，`accept-config-doc` 逐字节比对）；zcode MCP 桥交同步 diff（`docs/reference/c19/`，未改对方工作区）。新增 `accept-turn-role` 13 / `accept-memory-extend` 20 / `accept-instance-id` 15 / `accept-config-doc` 10，全量 140 套 4583 项。schema 不变 v14。
+R1.5 插空池五件：`core/turn.ts` 两处声明瑕疵（`useNativeToolRole` 影子声明漏 `toolsForNative`（text-protocol 模式会走错回灌分支）、`turnStart` 从模块级变量改成按 `msgId` 的进程内 Map，`finally` 摘除）；`extension` 合并补 tags 并集与 importance 取 `max`（`replaceMemory` 的两个可选入参 + 三个调用点接线 + FTS 用合并标签重建，`memory_replace` 不受影响）；`/api/health` 加 `pid`/`port`/`instanceId`，`.runtime.json` 同步加 instanceId，便携启动器改比「应答方身份」、双实例拒绝启动、`--stop` 按应答方收尸（★ 实测校正：同地址双绑是 EADDRINUSE，能并存的是 `0.0.0.0` + `127.0.0.1`；进程内自探永远打回自己，判据只能放启动器）；新增生成物 `docs/reference/CONFIG.md`（28 群规则键 + 24 全局设置键 + 19 环境变量，`gen-config-doc.mjs` 从真实模块取值，`accept-config-doc` 逐字节比对）；zcode MCP 桥交同步 diff（`docs/reference/c19/`，未改对方工作区）。新增 `accept-turn-role` 13 / `accept-memory-extend` 20 / `accept-instance-id` 18 / `accept-config-doc` 10，全量 140 套 4586 项。schema 不变 v14。**已打包签名并发布**（`releases/tag/v1.9.3`，只挂 zip；发布目录 `backups\release\v1.9.3\`，便携包验收 33/33）。
 
 ## v1.9.2 · 2026-12-11
 

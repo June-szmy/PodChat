@@ -88,3 +88,14 @@ R1.5 插空池的五件小刀：**修两个声明级 bug**（工具回灌走错�
   - `stop.cmd` **只收这个包自己的实例**；如果端口上还有别人的实例，它会报出那个 pid 但不替你杀。
 - **开发**：`docs/reference/CONFIG.md` 是生成物；改过 `core/` 里的默认值/夹取/环境变量读取后，跑一次 `node node_modules/tsx/dist/cli.mjs scripts/gen-config-doc.mjs --write`，否则 `accept-config-doc` 会红（这是有意的）。
 - **数据库**：schema 不变（v14），老库直接开。
+
+## 5. 打包与发布（2026-12-12）
+
+| 项 | 值 |
+|---|---|
+| 便携包 | `backups\podchat-portable-v1.9.3-win-x64.zip` · **79,126,560 B（75.5 MB）/ 3061 文件** · 解压后 169.7 MB |
+| sha256 | `45eb302c4828a928ecd7524b538ca750d38cdf6a24a9aba527c8b4d9c39714c8` |
+| 发布目录 | `backups\release\v1.9.3\`（zip 副本 + `SHA256SUMS.txt` + `.sig` + `allowed_signers` / 公钥 / `RELEASE-NOTES.txt` / `verify-release.cmd`·`.ps1`）；签名 + 哈希**校验通过** |
+| 便携包验收 | **33/33** |
+| GitHub release | [`releases/tag/v1.9.3`](https://github.com/June-szmy/PodChat/releases/tag/v1.9.3) —— **只挂 zip 一个附件**（79,126,560 B），签名与哈希留本地发布目录 |
+| tag | `v1.9.3`（annotated，指向 `d603b80`） |

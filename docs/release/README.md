@@ -73,6 +73,8 @@ node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v
 
 ## 变更记录
 
+- **2026-12-12**：**v1.9.3**（R1.5 插空池五件：`turn.ts` 两处声明瑕疵、`extension` 合并补 tags/importance、端口占用改成「先连一下」（第二个实例顺延）并让 `/api/health` 报身份、配置真源表 `docs/reference/CONFIG.md`、zcode 桥 diff；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.3\`，zip **79,126,560 B（75.5 MB）/ 3061 文件**，sha256 `45eb302c4828a928ecd7524b538ca750d38cdf6a24a9aba527c8b4d9c39714c8`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.9.3`（只传 zip）**
+- **2026-12-12**：**v1.9.2**（结构整理：路由 3524→43 行编排 + 11 域、设置页 5029→8 行壳 + 16 文件、残渣连续计数、`wait` 实测；schema 仍 v14）。**没打包、没传 release**（六月 2026-12-12 定：发版才打）
 - **2026-12-10**：**v1.9.1**（口令口与检索的补丁：失败限流共用计数、scrypt 异步 + 整段单飞、grep 增量回传、成员独立段；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.1\`，zip **79,097,613 B（75.4 MB）/ 3037 文件**，sha256 `8a4ee5f6da8066b7ec191f89323a6356b5e738d9d0b938a59086ded42bfd115b`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-10 定：GitHub 不传）
 - **2026-12-10**：**v1.9.0**（账要对 / 性能别卡 / 静默降级收掉 11 条：门控放行记账、多跳逐跳定档、pickLines 线性、glob 线性、sharedUsage 防环、blob 白名单、FTS 逐词转义、chatLayout 水合、草稿首挂载、GBK 预览；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.0\`，zip **79,090,807 B（75.4 MB）/ 3035 文件**，sha256 `390346ac41584538249beb3ed56e5946efa97f108b8bc40d8f2594e0c5d2c3f8`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-10 定：GitHub 不传）
 - **2026-12-08**：**v1.8.0**（外部身份当自动化用：读路径分出「已定稿 / 还在写」、`wait` / `agents` / `me.files`；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.8.0\`，zip **79,076,051 B（75.4 MB）/ 3033 文件**，sha256 `52ad287d57b277af695ef53976c34fdd315f043f33bd7378f25d1818a350dfe5`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-08 定：先只打包不发）

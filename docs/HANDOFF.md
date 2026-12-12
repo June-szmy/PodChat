@@ -161,8 +161,11 @@
   `tool_residue` 为空；同一群静态段 `skeletonChars = 1095`、`skeletonDropped = 0`、「群聊机制」两句都在、会话标题也在。
   临时群已删。**外部通道仍只有 API 级验收**（`accept-external` 49 项），没做「真人拿 DSH 接入对话」的手测；
   交互层 39 条 2026-11-29 已过（`docs/reference/MANUAL-CHECK-20261126.md` §12）。
-- **发布**：**v1.9.3 未打包、未发 release**（dist 已 build + 重启，140 套 / 4586 项全绿；要不要发等六月）。
-  v1.9.2 / v1.9.1 / v1.9.0 均未打包（六个月 2026-12-06 定：要不要传 GitHub 先问，没点头只留本地）。
+- **发布**：**v1.9.3 已打包签名并发布**（dist 已 build + 重启，140 套 / 4586 项全绿）。
+  本地 `backups\release\v1.9.3\`：zip **79,126,560 B / 75.5 MB / 3061 文件**，解压 169.7 MB；
+  sha256 `45eb302c4828a928ecd7524b538ca750d38cdf6a24a9aba527c8b4d9c39714c8`，签名与哈希校验通过，便携包验收 **33/33**。
+  **GitHub release `v1.9.3` 只挂 zip 一个附件**（`releases/tag/v1.9.3`），tag = `d603b80`。
+  v1.9.2 / v1.9.1 / v1.9.0 均未打包（仅 v1.9.1 打过本地包，不传）。
   **v1.8.0 已打包签名，但没传 GitHub release**（六月 2026-12-08 定：先只打包不发）。
   本地 `backups\release\v1.8.0\`：zip **79,076,051 B / 75.4 MB / 3033 文件**，
   sha256 `52ad287d57b277af695ef53976c34fdd315f043f33bd7378f25d1818a350dfe5`，
