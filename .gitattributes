@@ -1,0 +1,7 @@
+# 换行口径（2026-12-12 / v1.9.3 加）
+#
+# 仓库里绝大多数文件是 LF（本机 core.autocrlf=true 只在检出时转 CRLF）。
+# 补丁文件例外：`git apply` 认的是**逐字节**的上下文，CRLF 化会让它套不上，
+# 所以这些文件固定成 LF、不参与 text 归一化。
+docs/reference/c19/*.diff text eol=lf
+*.diff          text eol=lf
