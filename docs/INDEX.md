@@ -1,6 +1,6 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-12 13:45**（v1.9.3：新增 `handoff/HANDOFF-20261212-v1.9.3.md` / `changelogs/CHANGELOG-v1.9.3.md` / `plans/20261212/PLAN-20261212-R1.5.md` / `reference/CONFIG.md`（生成物）/ `reference/c19/`；R1.5 插空池五件）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-13 14:45**（v1.9.3：新增 `handoff/HANDOFF-20261212-v1.9.3.md` / `changelogs/CHANGELOG-v1.9.3.md` / `plans/20261212/PLAN-20261212-R1.5.md` / `reference/CONFIG.md`（生成物）/ `reference/c19/`；R1.5 插空池五件）
 > 上一轮（**v1.9.2**）：新增 `plans/20261211/PLAN-20261211-remaining-roadmap.md`（v3 定稿）/ `reviews/20261212/REVIEW-20261212-roadmap.md` / `handoff/HANDOFF-20261212-方案定稿.md` / `changelogs/CHANGELOG-v1.9.2.md` / `handoff/HANDOFF-20261211-v1.9.2.md`；路由与设置页拆文件、残渣连续计数
 > 文档按用途分文件夹。**接手第一分钟先读 [`HANDOFF.md`](HANDOFF.md)**（当前现状），再按需点 `handoff/` 里最新那一份；这里只是地图。
 
@@ -50,7 +50,7 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261212-v1.9.3.md`** | ★★ **最新交接**：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / 双实例（选端口先连一下 + health 报身份 + 收尸只收自己）/ 配置真源表 / zcode 桥 diff）；含本轮十一条坑 |
+| **`handoff/HANDOFF-20261212-v1.9.3.md`** | ★★ **最新交接**：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / 双实例（选端口先连一下 + health 报身份 + 收尸只收自己）/ 配置真源表 / zcode 桥 diff）；含本轮十一条坑。**2026-12-13 补**：发版、`check-closeout.mjs` 收了尾断言、两份 skill 改版与采纳表 |
 | **`changelogs/CHANGELOG-v1.9.3.md`** | v1.9.3 逐项说明（5 件的病灶·改法·边界 / 能红的断言 / 5 条新边界 / 升级提示） |
 | **`plans/20261212/PLAN-20261212-R1.5.md`** | v1.9.3 施工单（W1~W5 病灶指到行号 + 改法 + 17 条断言方向 + 验收计划；含「双绑」与「进程内自探无效」两次实测修正） |
 | **`reference/CONFIG.md`** | ★ **配置项唯一真源表**（生成物）：28 个群规则键 / 24 个全局设置键 / 19 个环境变量，含默认值、夹取范围、真源行号；`accept-config-doc` 守着它不许与代码漂 |
@@ -58,6 +58,7 @@ docs/
 | **`reference/c19/podchat-mcp-v1.7-to-v1.9.diff`** | 那份同步 diff（222 增 / 16 删，`git apply -p1` 可直接套；未改对方工作区） |
 | **`handoff/HANDOFF-20261212-方案定稿.md`** | 上一份交接：剩余工作方案 **v3 定稿**（2 轮群评审 2/2「能」、阻塞项 0），R1.5 的出处；含那轮六条坑 |
 | **`reviews/20261212/REVIEW-20261212-roadmap.md`** | 改稿群评审采纳表（猫猫 / 小嘎，2 轮）：14 条意见 14 收 / 1 半收 / 0 不收 + 定稿结论 |
+| **`reviews/20261213/REVIEW-20261213-skills.md`** | 两份开发 skill 的改版采纳表（猫猫，2026-12-13）：10 组建议全收或半收、无驳回；口令规则统一 / commit 口径改写 / §9.5 脚本化 / 小修快车道 |
 | **`handoff/HANDOFF-20261211-v1.9.2.md`** | 上一份交接（v1.9.2）：两个大文件拆开（路由 3524→43 行编排 + 11 域、设置页 5029→8 行壳 + 16 文件）/ 残渣连续计数 / `wait` 实测；新增 2 套 68 项，全量 136 套 4525 项；schema 不变 v14 |
 | **`changelogs/CHANGELOG-v1.9.2.md`** | v1.9.2 逐项说明（3 批 / 拆分边界与偏差 / 6 条新边界 / 升级提示） |
 | **`handoff/HANDOFF-20261210-v1.9.1.md`** | 上一轮交接（v1.9.1）：口令口有闸 / 解锁不卡站 / 搜索超时不丢命中 / 成员名单不再被截；新增 1 套 15 项，全量 134 套 4446 项；schema 不变 v14 |

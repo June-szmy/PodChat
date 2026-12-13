@@ -166,7 +166,7 @@
   sha256 `45eb302c4828a928ecd7524b538ca750d38cdf6a24a9aba527c8b4d9c39714c8`，签名与哈希校验通过，便携包验收 **33/33**。
   **GitHub release `v1.9.3` 只挂 zip 一个附件**（`releases/tag/v1.9.3`），tag = `d603b80`。
   v1.9.2 / v1.9.1 / v1.9.0 均未打包（仅 v1.9.1 打过本地包，不传）。
-  **v1.8.0 已打包签名，但没传 GitHub release**（六月 2026-12-08 定：先只打包不发）。
+  **v1.8.0 已打包签名、不补发**（六月 2026-12-08 定先只打包；2026-12-13 定「v1.8 不发」，包留 `backups\release\v1.8.0\` 存档）。
   本地 `backups\release\v1.8.0\`：zip **79,076,051 B / 75.4 MB / 3033 文件**，
   sha256 `52ad287d57b277af695ef53976c34fdd315f043f33bd7378f25d1818a350dfe5`，
   签名与哈希校验通过，便携包验收 **33/33**。
@@ -180,7 +180,9 @@
   上一版 v12 是外部通道（`external_keys` + `chat_members.joined_seq` + `cost_ledger.trigger_source`），老库自动迁移、`joined_seq` 回填 0。
 - **现场**：live provider 6 个；回复超时 180000；vault 口令模式；外部通道默认关。
 - **文档**：`docs/CHANGELOG-SUMMARY.md` 是版本摘要；逐版更新说明在 `docs/changelogs/`；历史交接在 `docs/handoff/`；
-  外部接口在 `docs/reference/EXTERNAL-API.md`。
+  外部接口在 `docs/reference/EXTERNAL-API.md`；配置默认值看生成物 `docs/reference/CONFIG.md`；
+  两份开发 skill 的改版采纳表在 [`reviews/20261213/REVIEW-20261213-skills.md`](reviews/20261213/REVIEW-20261213-skills.md)。
+- **收尾**：`node scripts/check-closeout.mjs` 一条命令（14 条断言：版本三处一致 / 必更文档命中 / CHANGELOG 与交接文件存在 / 新套件已登记 / `SUITES.md` 是 LF / `accept-count` + `check-promises`）。
 
 ## 1. 先做三件事（照抄就能跑）
 
