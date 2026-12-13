@@ -48,10 +48,11 @@
 ## 收尾清单（4 组）
 
 - **代码与版本**：`apps/server/src/version.ts` 的 `APP_VERSION` → `package.json` / `package-lock.json`（lock **只改顶层两处**）；新套件登记 `scripts/lib/suites.mjs` + `accept-count --write`。
-- **☆ 重启 dist（必做）**：`npm run build` → 停 2333 旧进程 → `Start-Process node dist/server.js` → `/api/health` 的 `version` 必须是这一版 → **用初始口令 `podchat-smoke` 解锁**（重启会让 vault 重新上锁）。**DSH 宿主不许自己重启。**
+- **☆ 重启 dist（必做）**：`npm run build` → 停 2333 旧进程 → `Start-Process node -ArgumentList 'dist/server.js'` → `/api/health` 的 `version` 必须是这一版 → **用初始口令 `podchat-smoke` 解锁**（重启会让 vault 重新上锁）。**DSH 宿主不许自己重启。**
 - **文档**：`changelogs/CHANGELOG-v*.md`、`CHANGELOG-SUMMARY.md`、`HANDOFF.md` §0、`handoff/HANDOFF-*.md` + `handoff/README.md`、`INDEX.md`、`todo/TODO.md`、`KNOWN-ISSUES.md`、`DESIGN.md` 版本表 + `design/spec/0X`（**被推翻的旧决定标「vX.Y 修正」别偷删**）、`reviews/REVIEW-*.md` + `reviews/README.md`。
-- **打包**（等点头）：`pack-portable.mjs` → `release-sign.mjs` → `verify-release.ps1` → 便携包验收 → `release/README.md` 加一行。
-- **通知与自检**：QQ 报六月；`accept-count.mjs` 0 漂（`--write` 后紧接着那次可能报 1 条，**单独重跑为准**）；grep 旧版本号；查文档路径引用；历史陈述标时间。
+- **打包**（等点头）：`pack-portable.mjs` → `release-sign.mjs` → `verify-release.ps1` → 便携包验收 `accept-portable.mjs`（33/33）→ `release/README.md` 加一行。
+- **收尾断言（一条命令）**：`node scripts/check-closeout.mjs` —— 版本三处一致 / 必更文档命中 / CHANGELOG 与交接文件存在 / 新套件已登记 / `SUITES.md` 是 LF / `accept-count` + `check-promises` 两道闸；最后一行 `收尾断言：14/14 通过` 才收工。
+- **通知与自检**：QQ 报六月；`accept-count.mjs` 0 漂（`--write` 后紧接着那次可能报 1 条，**单独重跑为准**）；`Select-String` 旧版本号；查文档路径引用；历史陈述标时间。
 
 > **开发期间 vault 锁着就用初始口令 `podchat-smoke` 解锁**（README 里写明的测试口令），别停下来等人；解不开才是口令被改过，那时再找六月。
 

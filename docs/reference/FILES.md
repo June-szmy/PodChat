@@ -279,6 +279,7 @@
 | `scripts/accept-count.mjs` / `accept-counts.mjs` | 文档里的「N 套 / M 项」对账（`--write` 自动改） |
 | `scripts/gen-config-doc.mjs` | 生成 `docs/reference/CONFIG.md`（import 真实模块取默认值 + 扫 `process.env`；`--write` 才落盘） |
 | `scripts/check-promises.mjs` | 「承诺了但没断言」检查 |
+| `scripts/check-closeout.mjs` | 收尾断言一条命令：版本三处一致 / 必更文档命中 / 新套件已登记 / SUITES.md 行尾 / 两道闸（v1.9.3 新增） |
 | `scripts/build-dist.mjs` | 构建 `dist/`（server + web + schema + 预设素材） |
 | `scripts/pack-portable.mjs` | 打便携包（zip） |
 | `scripts/release-sign.mjs` | 哈希 + 签名 |
