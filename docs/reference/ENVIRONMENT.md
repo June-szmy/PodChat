@@ -9,7 +9,7 @@
 
 ```
 podchat/
-  docs/DESIGN.md             设计入口 v1.5.0（状态 / 版本沿革表 / 章节地图；正文在 docs/design/spec/ 9 篇）
+  docs/DESIGN.md             设计入口 v1.9.3（状态 / 版本沿革表 / 章节地图；正文在 docs/design/spec/ 9 篇）
   docs/design/spec/     设计正文 9 篇（§0–§29，节号沿用原编号；01 架构 / 02 数据 / 03 群聊上下文 / 04 记忆 / 05 识图联网 / 06 运行态 / 07 文件共享区 / 08 界面配置 / 09 历史评审）
   docs/KNOWN-ISSUES.md       已知缺陷 / 能力边界 / 部署前须知
   README.md             三步启动 + 已能用的功能表
@@ -77,8 +77,9 @@ podchat/
   components/FilePreview.tsx  ★ v0.18.0 右侧预览浮层（文本 / pdf 抽文 / 图片 / 二进制给下载）
   components/FilesPanel.tsx   ★ v0.18.1 工作区抽屉（只读树 + 配额 + 复制/插入）
   scripts/
-    accept-all.mjs      115 套入口（跑完写 tmp/accept-count.json 计数账本）
+    accept-all.mjs      140 套入口（套数/项数以 scripts/lib/suites.mjs 与 accept-count 为准）
     accept-count.mjs    ★ 改完套件跑它：对账文档里的「N 套 / M 项」，--write 自动改
+    check-closeout.mjs ★ 收尾一条命令：版本三处一致 / 必更文档 / 新套件登记 / SUITES 行尾 / 两道闸（14 条）
     accept-goldset.mjs  ★ 改检索前后必跑
     accept-soak.mjs     ★ 改上下文/摘要后必跑
     accept-restore.mjs  ★ 改备份/密钥/迁移后必跑
@@ -145,8 +146,8 @@ podchat/
 | Node | ≥ 24（实测 26.13.0），**零原生编译** |
 | 构建 | `npm run build`（走 node_modules 里的 tsc/vite，不依赖全局） |
 | 服务形态 | `node dist/server.js` 常驻，**不占会话后台任务** |
-| schema | v12 |
-| 设计版本 | v1.5.0（`/api/health` 的 `schema.design`） |
+| schema | v14（v1.6 分档计价 / v1.7 外部通道；迁移自动，老库直接开） |
+| 设计版本 | v1.9.3（`/api/health` 的 `schema.design`） |
 | 库血统 | `schema.lineage`（报 bug 先看这个） |
 | 识图 | 设置页「识图」；没配 = 只给占位，不报错 |
 | 联网搜索 | 设置页「联网搜索」；必须选 DeepSeek 的 provider（`/v1/tools/search` 只有它有） |
@@ -175,6 +176,6 @@ podchat/
 | **共享区** | v0.14.5：设置 →「共享区」能上传 / 浏览 / 预览 / 下载 / 软删（删了进 `data\.trash\shared`）。聊天里勾「放共享区」→ **发送成功后**才公开（上传 ≠ 公开）。传进去的文件 agent 当场就能 `list_dir`/`read_file`/`search_files` 到。`.html` 下载回来是 `text/plain`（防 XSS），不是 bug。★ v0.15.0 起 `shared/agents/<发布名>/` 那一层是**可写**的（agent 自己那层） |
 | **发布区** | v0.15.0：agent 往 `shared/agents/<它自己的冻结发布名>/` 写，别人**只读**。发布名在创建 agent 时分配、存量启动回填（`settings.files.publish_dirs`）；配额按 agent 单算，默认 **50MB / 500 文件**（设置 → 共享区 可改），不占 `self/` 的 100MB。写别人的目录 `publish_forbidden`、写 2 段路径/大小写变体 `publish_dir_conflict`、超配额 `publish_quota`、删用户拖进来的文件 `publish_not_owned`。发布区删除是**真删**（不进回收站） |
 | **占位消息三态** | agent 这轮没说话时分三种：`pass`（自己不说，淡字）／`noop_with_trace`（调了工具没说话，可点开看）／`empty_completion`（**故障**，红色提示 + 重试）。★ 重试上限：同一轮每人 3 次；它不算 chain、不算 speaker |
-| 验收计数 | 跑完 `npm test` 会写 `tmp/accept-count.json`；`node scripts/accept-count.mjs` 对账文档，`--write` 自动改 |
+| 验收计数 | 跑完 `npm test` 会写 `tmp/accept-count.json`；`node scripts/accept-count.mjs` 对账文档（`--write` 自动改）；收尾再跑 `node scripts/check-closeout.mjs`（版本三处一致 + 必更文档 + 新套件登记 + 行尾 + 两道闸，14 条） |
 
-by 知理 · 生成于 2026-11-20 11:10 · 末次更新 2026-12-06（schema v12 / 设计版本 v1.5.0 / 122 套 4109 项 / 口令口径与 README 对齐；目录速查的文件清单没逐版补，待下轮刷新）
+by 知理 · 生成于 2026-11-20 11:10 · 末次更新 2026-12-13（schema v14 / 设计版本 v1.9.3 / 140 套 4586 项 / 加了 check-closeout；目录速查的文件清单没逐版补，待下轮刷新）
