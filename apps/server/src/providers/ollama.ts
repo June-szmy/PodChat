@@ -5,6 +5,7 @@
 // Executive Produced by June
 import { ProviderError } from './types.js';
 import type { Adapter, Capabilities, ChatMessage, ProviderConfig, StreamChunk, StreamRequest, ToolSchema } from './types.js';
+import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, sanitizeUrlForLog, type UndiciResponse } from '../core/outbound.js';
 
 const NATIVE_TOOL_FAMILIES = [/qwen2?\.?5/i, /qwen3/i, /llama3\.[123]/i, /mistral/i, /deepseek/i, /devstral/i, /command-r/i];
 
@@ -101,24 +102,38 @@ export class OllamaAdapter implements Adapter {
       if (tools) body.tools = tools;
     }
 
-    let res: Response;
+    let res: UndiciResponse;
     try {
-      res = await fetch(`${this.base(cfg)}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: req.signal,
-      });
+      res = await outboundFetch(
+        `${this.base(cfg)}/api/chat`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: req.signal,
+        },
+        {
+          purpose: 'llm_stream',
+          providerId: cfg.id,
+          providerKind: 'ollama',
+        },
+      );
     } catch (e) {
+      const safeBase = sanitizeUrlForLog(this.base(cfg));
+      if (e instanceof OutboundError) {
+        if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+        const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
+        throw new ProviderError(mappedCode, `连不上 Ollama（${safeBase}）：${e.message}`, { retryable: e.retryable });
+      }
       const err = e as Error & { name?: string };
-      if (err.name === 'AbortError') throw new ProviderError('ABORTED', '用户中断');
-      throw new ProviderError('NETWORK', `连不上 Ollama（${this.base(cfg)}）：${err.message}`);
+      if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+      throw new ProviderError('NETWORK', `连不上 Ollama（${safeBase}）：${sanitizeErrorText(err.message)}`);
     }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => '');
       throw new ProviderError(res.status === 404 ? 'NO_MODEL' : 'HTTP', `Ollama 返回 ${res.status}`, {
         status: res.status,
-        detail: text.slice(0, 400),
+        detail: sanitizeErrorText(text.slice(0, 400)),
       });
     }
 
@@ -127,59 +142,92 @@ export class OllamaAdapter implements Adapter {
     let buf = '';
     let tokensIn = 0;
     let tokensOut = 0;
+    let completed = false;
 
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      buf += decoder.decode(chunk.value, { stream: true });
-      let idx: number;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (!line) continue;
-        let json: any;
+    try {
+      while (true) {
+        let chunk: { done: boolean; value?: Uint8Array };
         try {
-          json = JSON.parse(line);
-        } catch {
-          continue;
+          chunk = await reader.read();
+        } catch (e) {
+          const err = e as Error & { name?: string };
+          if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          throw new ProviderError('STREAM', `读 Ollama 流失败：${sanitizeErrorText(err.message)}`);
         }
-        const msg = json.message ?? {};
-        // ★ 推理模型（deepseek-r1 等）把思维链放在 message.thinking 里，
-        //   不收就把「思考完的正文」当成空回复；这里转成 reasoning 通道（DESIGN §10.4 可折叠思考块）
-        if (msg.thinking) yield { reasoning: String(msg.thinking) };
-        if (msg.content) yield { delta: String(msg.content) };
-        if (msg.tool_calls?.length) {
-          for (let i = 0; i < msg.tool_calls.length; i++) {
-            const tc = msg.tool_calls[i];
-            yield {
-              toolCallDelta: {
-                index: i,
-                id: `ollama_${Date.now()}_${i}`,
-                name: tc.function?.name,
-                argsText: JSON.stringify(tc.function?.arguments ?? {}),
-              },
-            };
+        if (chunk.done) break;
+        buf += decoder.decode(chunk.value, { stream: true });
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          let json: any;
+          try {
+            json = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          const msg = json.message ?? {};
+          // ★ 推理模型（deepseek-r1 等）把思维链放在 message.thinking 里，
+          //   不收就把「思考完的正文」当成空回复；这里转成 reasoning 通道（DESIGN §10.4 可折叠思考块）
+          if (msg.thinking) yield { reasoning: String(msg.thinking) };
+          if (msg.content) yield { delta: String(msg.content) };
+          if (msg.tool_calls?.length) {
+            for (let i = 0; i < msg.tool_calls.length; i++) {
+              const tc = msg.tool_calls[i];
+              yield {
+                toolCallDelta: {
+                  index: i,
+                  id: `ollama_${Date.now()}_${i}`,
+                  name: tc.function?.name,
+                  argsText: JSON.stringify(tc.function?.arguments ?? {}),
+                },
+              };
+            }
+          }
+          if (typeof json.prompt_eval_count === 'number') tokensIn = json.prompt_eval_count;
+          if (typeof json.eval_count === 'number') tokensOut = json.eval_count;
+          if (json.done) {
+            completed = true;
+            yield { usage: { tokens_in: tokensIn, tokens_out: tokensOut, model: req.model } };
+            yield { done: true, finishReason: json.done_reason || 'stop' };
+            return;
           }
         }
-        if (typeof json.prompt_eval_count === 'number') tokensIn = json.prompt_eval_count;
-        if (typeof json.eval_count === 'number') tokensOut = json.eval_count;
-        if (json.done) {
-          yield { usage: { tokens_in: tokensIn, tokens_out: tokensOut, model: req.model } };
-          yield { done: true, finishReason: json.done_reason || 'stop' };
-          return;
-        }
+      }
+      completed = true;
+    } finally {
+      if (!completed) {
+        await reader.cancel().catch(() => undefined);
       }
     }
     yield { usage: { tokens_in: tokensIn, tokens_out: tokensOut, model: req.model } };
     yield { done: true, finishReason: 'stop' };
   }
 
-  async listModels(cfg: ProviderConfig): Promise<string[]> {
-    const res = await fetch(`${this.base(cfg)}/api/tags`).catch((e: Error) => {
-      throw new ProviderError('NETWORK', `连不上 Ollama：${e.message}`);
-    });
+  async listModels(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]> {
+    let res: Awaited<ReturnType<typeof outboundJson<{ models?: { name: string }[] }>>>;
+    try {
+      res = await outboundJson<{ models?: { name: string }[] }>(
+        `${this.base(cfg)}/api/tags`,
+        signal ? { signal } : undefined,
+        {
+          purpose: 'llm_models',
+          providerId: cfg.id,
+          providerKind: 'ollama',
+          timeoutMs: 10_000,
+        },
+      );
+    } catch (e) {
+      if (e instanceof OutboundError) {
+        if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+        const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
+        throw new ProviderError(mappedCode, `连不上 Ollama：${e.message}`, { retryable: e.retryable });
+      }
+      throw new ProviderError('NETWORK', `连不上 Ollama：${sanitizeErrorText((e as Error).message)}`);
+    }
     if (!res.ok) throw new ProviderError('HTTP', `Ollama 返回 ${res.status}`);
-    const json = (await res.json()) as { models?: { name: string }[] };
+    const json = res.json ?? {};
     return (json.models ?? []).map((m) => m.name).filter(Boolean);
   }
 

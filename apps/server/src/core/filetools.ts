@@ -321,7 +321,9 @@ viewImage?: {
     inContext: Set<string>;
     state: import('./viewimage.js').ViewImageState;
     maxPerTurn: number;
-  };}
+  };
+  /** ★ v1.11.0（R3a C13）：透传给 view_image 等联网工具的中止信号 */
+  signal?: AbortSignal;}
 export interface FileToolOutcome {
   name: string;
   ok: boolean;
@@ -920,6 +922,7 @@ const r = await viewImage({
         inContext: ctx.viewImage.inContext,
         state: ctx.viewImage.state,
         maxPerTurn: ctx.viewImage.maxPerTurn,
+        signal: ctx.signal,
       });
       /**    
    * ★ 审计：谁、什么时候、看了哪张、花没花钱。    

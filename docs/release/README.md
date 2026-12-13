@@ -73,6 +73,7 @@ node scripts\release-sign.mjs       # 哈希 + 签名 + 凑好 backups\release\v
 
 ## 变更记录
 
+- **2026-12-14**：**v1.11.0**（R3a 出站请求统一收口 + C13 刹车第三道闸在途断流：6 处出站收口 `core/outbound.ts` / 5 层代理状态机 / 三环棘轮防 SSRF / AST C1~C6 守卫 / `engageChatBrake` + `BrakeEpoch` 6 准入点 Dekker 协议 / 在途 `<1s` 断流 / `vision.ts` 单飞引用计数；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.11.0\`，zip **79,858,887 B（76.2 MB）/ 3291 文件**，sha256 `23ff7900aea3c255fdc945fd20419883231a232f1f196b823e86f970900d5e6e`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.11.0`（只传 zip）**
 - **2026-12-12**：**v1.9.3**（R1.5 插空池五件：`turn.ts` 两处声明瑕疵、`extension` 合并补 tags/importance、端口占用改成「先连一下」（第二个实例顺延）并让 `/api/health` 报身份、配置真源表 `docs/reference/CONFIG.md`、zcode 桥 diff；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.3\`，zip **79,126,560 B（75.5 MB）/ 3061 文件**，sha256 `45eb302c4828a928ecd7524b538ca750d38cdf6a24a9aba527c8b4d9c39714c8`，签名 + 哈希校验通过，便携包验收 33/33。**已传 GitHub release `v1.9.3`（只传 zip）**
 - **2026-12-12**：**v1.9.2**（结构整理：路由 3524→43 行编排 + 11 域、设置页 5029→8 行壳 + 16 文件、残渣连续计数、`wait` 实测；schema 仍 v14）。**没打包、没传 release**（六月 2026-12-12 定：发版才打）
 - **2026-12-10**：**v1.9.1**（口令口与检索的补丁：失败限流共用计数、scrypt 异步 + 整段单飞、grep 增量回传、成员独立段；schema 仍 v14，无迁移）。发布目录 `backups\release\v1.9.1\`，zip **79,097,613 B（75.4 MB）/ 3037 文件**，sha256 `8a4ee5f6da8066b7ec191f89323a6356b5e738d9d0b938a59086ded42bfd115b`，签名 + 哈希校验通过，便携包验收 33/33。**只打了本地包，没传 GitHub release**（六月 2026-12-10 定：GitHub 不传）

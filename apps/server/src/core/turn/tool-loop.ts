@@ -240,7 +240,18 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           visionPlan.images = [];
           visionPlan.bytes = 0;
           visionPlan.base64Bytes = 0;
-          const prep = await prepareVisionForTurn({ picked: ctx.picked, plan: visionPlan, decision: visionDecision, effective: 'self' });
+          const prep = await prepareVisionForTurn({
+            picked: ctx.picked,
+            plan: visionPlan,
+            decision: visionDecision,
+            effective: 'self',
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) {
+            const abortErr = new Error('用户中断');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+          }
           visionPrepareFailed += prep.failed;
           ctx = buildCtx(new Map(visionPlan.status));
           rawToolAcc.clear();
@@ -324,6 +335,11 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         const outcomes: ToolOutcome[] = [];
         const filesToSend: SentFile[] = [];
         for (const c of toolCalls) {
+          if (controller.signal.aborted) {
+            const abortErr = new Error('用户中断');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+          }
           if (!c.argsOk) {
             badArgCalls.push({ name: c.name, chars: c.argsChars });
             pushOutcome(outcomes, badArgumentsOutcome(c.name, c.argsChars), c.id);
@@ -338,6 +354,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               turnId: msgId,
               handoff,
               viewImage: { capable: visionDecision.capable, inContext: inContextImages, state: viewState, maxPerTurn: visionCfg.inlinePerTurn },
+              signal: controller.signal,
             });
             pushOutcome(outcomes, { name: o.name, ok: o.ok, brief: o.brief, result: o.result }, c.id);
             if (c.name === 'view_image' && o.ok) {
@@ -353,10 +370,15 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
             continue;
           }
           if (isWebTool(c.name)) {
-            pushOutcome(outcomes, await runWebTool(c.name, c.args, searchBudget), c.id);
+            pushOutcome(outcomes, await runWebTool(c.name, c.args, searchBudget, controller.signal), c.id);
           } else {
             pushOutcome(outcomes, runMemoryTool(c.name, c.args, { agent, chatId: chat.id, sessionId, fromImageTurn: hasImageTurn }), c.id);
           }
+        }
+        if (controller.signal.aborted) {
+          const abortErr = new Error('用户中断');
+          abortErr.name = 'AbortError';
+          throw abortErr;
         }
         for (const o of outcomes) toolEffects.push({ name: o.name, ok: o.ok });
         if (!sawTruncated && outcomes.some((o) => hasTruncationSignal(o.result))) {

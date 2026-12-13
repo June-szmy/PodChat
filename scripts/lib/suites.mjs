@@ -212,6 +212,9 @@ export const SUITES = [
   { name: 'v1.9.4 turn.ts 拆分与流式残渣守卫（目录结构 / re-export / 相对路径 / createStreamResidueGuard 边界与 O(N)）', file: 'scripts/accept-turn-split.mjs', tsx: true },
   // ★ v1.10.0（R2b 残渣解析恢复执行 + 通用审计写入器）新增一套
   { name: 'v1.10.0 残渣解析恢复执行（线性扫描器 / 仅 L0 零费只读 / 强制文本回灌 / 400·422 降级 / 通用审计写入器）', file: 'scripts/accept-residue-recover.mjs', tsx: true },
+  // ★ v1.10.0（R3a 出站收口与刹车断流）新增两套
+  { name: 'v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫）', file: 'scripts/accept-outbound.mjs', tsx: true },
+  { name: 'v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数）', file: 'scripts/accept-brake-abort.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

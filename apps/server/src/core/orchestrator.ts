@@ -2,9 +2,18 @@
 //
 // Created by Zhili
 // Executive Produced by June
+import path from 'node:path';
+import { appRoot, dataDir } from '../config.js';
 import { emit } from './bus.js';
 import { toMessageDtoForWire } from './dto.js';
-import { runTurn, startsWithPass, type TurnResult } from './turn.js';
+import { abortTurnsForChat, runTurn, startsWithPass, type TurnResult } from './turn.js';
+import {
+  bumpBrakeEpoch,
+  currentBrakeEpoch,
+  dropBrakeEpoch,
+  isChatBraked,
+  type BrakeEpoch,
+} from './brake-control.js';
 import { BUDGET_DEFAULTS, readToolBudget, worstCaseRounds } from './budgets.js';
 import { pickSpeakers, trigramJaccard, localRelevance, matchMentions, isSpeakingAgent, ownProse } from './strategy.js';
 import {
@@ -20,7 +29,7 @@ import {
   type RoundState,
 } from './brakes.js';
 import { enqueue } from './writer.js';
-import { safeModePolicy } from './safe.js';
+import { safeModeActive, safeModePolicy, setSafeMode } from './safe.js';
 import { gateSpeaker } from './speaker.js';
 import { bumpStickerUse, findStickerRefsInText, getSticker, listStickers, readStickerOrder } from './stickers.js';
 import { ensureWindow } from './stickerwindow.js';
@@ -45,6 +54,7 @@ import {
   lastN,
   lastAgentMessage,
   nextAttemptIdx,
+  updateChat,
   updateMessageBody,
   updateMessageStatus,
   updatePickMeta,
@@ -54,7 +64,133 @@ import { ulid } from './ulid.js';
 import { registerRound, touchRound, unregisterRound } from './roundreg.js';
 import { sendBackgroundTemperature } from './limits.js';
 import { estimateContinueTokens, realProducedText } from './continuepoint.js';
-import { providerConfig } from '../providers/index.js';
+import { adapterFor, providerConfig } from '../providers/index.js';
+
+// ---------------------------------------------------------------- ★ v1.11.0（R3a C13）群级刹车控制与活跃表
+
+export type AdmitPoint = 'sendUserMessage' | 'visionEntry' | 'dequeue' | 'runGate' | 'runTurn' | 'forcedSpeaker';
+
+export interface OrchestratorTestHooks {
+  beforeAdmit?: (point: AdmitPoint, chatId: string) => void | Promise<void>;
+}
+
+let orchTestHooks: OrchestratorTestHooks | null = null;
+
+function assertOrchTestGate(): void {
+  const tmpRoot = path.resolve(appRoot(), 'tmp');
+  const resolvedData = path.resolve(dataDir());
+  const rel = path.relative(tmpRoot, resolvedData);
+  const inTmp = !rel.startsWith('..') && !path.isAbsolute(rel);
+  if (process.env.PODCHAT_TEST !== '1' || !inTmp) {
+    throw new Error('test hooks disabled outside isolated test');
+  }
+}
+
+export function setOrchestratorTestHooks(hooks: OrchestratorTestHooks | null): void {
+  if (hooks === null) {
+    orchTestHooks = null;
+    return;
+  }
+  assertOrchTestGate();
+  orchTestHooks = { ...hooks };
+}
+
+async function runBeforeAdmitHook(point: AdmitPoint, chatId: string): Promise<void> {
+  if (orchTestHooks?.beforeAdmit) {
+    await orchTestHooks.beforeAdmit(point, chatId);
+  }
+}
+
+const roundControllers = new Map<string, Set<AbortController>>();
+const activeEntryVisions = new Map<string, Set<AbortController>>();
+const activeGates = new Map<string, Set<{ controller: AbortController; onBrake: () => void }>>();
+
+function addToChatSet<T>(map: Map<string, Set<T>>, chatId: string, item: T): void {
+  let set = map.get(chatId);
+  if (!set) {
+    set = new Set();
+    map.set(chatId, set);
+  }
+  set.add(item);
+}
+
+function removeFromChatSet<T>(map: Map<string, Set<T>>, chatId: string, item: T): void {
+  const set = map.get(chatId);
+  if (!set) return;
+  set.delete(item);
+  if (set.size === 0) map.delete(chatId);
+}
+
+/**
+ * ★ v1.11.0（R3a C13）：同步中止指定群的全部在途活动（零 await）。
+ * 仅计本次首次触发中止的条目，绝不删除已落库的用户消息。
+ */
+export function abortChatActivity(chatId: string): { turns: number; gates: number; queued: number } {
+  // ★ 先中止 activeTurns 并计数，再中止 roundControllers，避免 parent roundSignal 级联抢先 abort 导致 turns 计数归零
+  const abortedTurnIds = abortTurnsForChat(chatId);
+  const rounds = roundControllers.get(chatId);
+  if (rounds) {
+    for (const ctrl of rounds) {
+      if (!ctrl.signal.aborted) ctrl.abort();
+    }
+  }
+  const visions = activeEntryVisions.get(chatId);
+  if (visions) {
+    for (const ctrl of visions) {
+      if (!ctrl.signal.aborted) ctrl.abort();
+    }
+  }
+  let gates = 0;
+  const gateSet = activeGates.get(chatId);
+  if (gateSet) {
+    for (const entry of gateSet) {
+      if (!entry.controller.signal.aborted) {
+        entry.onBrake();
+        entry.controller.abort();
+        gates += 1;
+      }
+    }
+  }
+  const prevQueue = queueSnapshot.get(chatId) ?? [];
+  const queued = prevQueue.filter((q) => q.state === 'queued').length;
+  if (prevQueue.length > 0) {
+    setQueue(chatId, []);
+  }
+  return { turns: abortedTurnIds.length, gates, queued };
+}
+
+/**
+ * ★ v1.11.0（R3a C13）：启用群刹车的唯一同步写口（零 await）。
+ * 顺序写死：① 同步落库 safe_mode=true → ② 同步推进单调 BrakeEpoch → ③ 同步扫表取消在途活动。
+ */
+export function engageChatBrake(
+  chatId: string,
+  opts: {
+    minutes?: number;
+    reason?: string;
+    rulesPatch?: Partial<ChatRules>;
+    otherUpdates?: {
+      title?: string | null;
+      archived?: number;
+      avatar_blob?: string | null;
+      avatar_thumb_blob?: string | null;
+    };
+  } = {},
+): { chat: Chat | null; aborted: { turns: number; gates: number; queued: number } } {
+  const rulesPatch = opts.rulesPatch ?? setSafeMode(true, { minutes: opts.minutes, reason: opts.reason });
+  const updated = updateChat(chatId, {
+    ...(opts.otherUpdates ?? {}),
+    rules: rulesPatch as never,
+  });
+  if (!updated) {
+    return { chat: null, aborted: { turns: 0, gates: 0, queued: 0 } };
+  }
+  bumpBrakeEpoch(chatId);
+  const aborted = abortChatActivity(chatId);
+  return { chat: updated, aborted };
+}
+
+export { currentBrakeEpoch, dropBrakeEpoch, isChatBraked, type BrakeEpoch };
 
 export interface SendInput {
   chatId: string;
@@ -140,6 +276,8 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
   if (!chat) throw new Error('chat 不存在');
   const session = resolveSendSession(chat.id, input.sessionId);
   const rules = normalizeRules(chatRules(chat));
+  // ★ v1.11.0（R3a C13）：唯一同步捕获点（任何 await 之前，与 rules 判定同一同步块）
+  const brakeEpoch = currentBrakeEpoch(chat.id);
 
   const roundToken = ulid();
   /**
@@ -251,33 +389,43 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
     return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
   }
 
+  await runBeforeAdmitHook('sendUserMessage', chat.id);
+  if (isChatBraked(chat.id, brakeEpoch)) {
+    emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+    unregisterRound(chat.id, regToken);
+    return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
+  }
+
   /**
    * ★ v0.7（DESIGN §22.2）：带图的消息，**在选人之前**先把识图跑完。
-   *
-   *   顺序很关键：
-   *     ① 先把用户消息 emit 出去 —— 用户点发送要立刻看到自己的气泡，不能等识图；
-   *     ② 再 await 识图（图片多的话也就几秒，callVision 内部有 timeoutMs 兜底）；
-   *     ③ 广播一次 `message_updated`，前端把占位刷成描述。
-   *
-   *   为什么不纯异步 fire-and-forget：那样**第一轮回复是瞎的** ——
-   *   用户发张截图问「这啥意思」，agent 只看到 `[图片：识别中]`，
-   *   正好是这次要解决的场景。所以这一处宁可等，也不能让它瞎。
    */
   const hasImage = (input.attachments ?? []).some((a) => (a.mime ?? '').startsWith('image/'));
-  /**
-   * ★ v0.21：只有 `vlm` / `both` 在落盘后统一跑识图；`self` / `off` 不跑
-   *   （self 的「看不了才跑」在 turn 的 preflight 里按 agent 懒跑 —— 统一跑等于悄悄变成 vlm）。
-   */
   const visionMode = readVisionConfig().mode;
   if (hasImage && (visionMode === 'vlm' || visionMode === 'both')) {
+    await runBeforeAdmitHook('visionEntry', chat.id);
+    const visionCtrl = new AbortController();
+    addToChatSet(activeEntryVisions, chat.id, visionCtrl);
+    if (isChatBraked(chat.id, brakeEpoch)) {
+      removeFromChatSet(activeEntryVisions, chat.id, visionCtrl);
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+      unregisterRound(chat.id, regToken);
+      return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
+    }
     try {
-      await describeAttachments(userMsg.id);
+      await describeAttachments(userMsg.id, { signal: visionCtrl.signal });
       const fresh = getMessage(userMsg.id);
       if (fresh) emit({ t: 'message_updated', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
       const after = getMessage(userMsg.id);
       if (after) userMsg = after; // 后面选人/轮次用的是同一条，描述要带上
     } catch {
-      /* 识图失败不影响主流程：占位已经写进 body.imageText 了 */
+      /* 识图失败或被刹车中止均不影响主流程：若刹车生效会在下面立刻收束 */
+    } finally {
+      removeFromChatSet(activeEntryVisions, chat.id, visionCtrl);
+    }
+    if (visionCtrl.signal.aborted || isChatBraked(chat.id, brakeEpoch)) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+      unregisterRound(chat.id, regToken);
+      return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
     }
   }
 
@@ -299,6 +447,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
       tempPolicy: input.tempPolicy,
       respectMention: true,
       regToken,
+      brakeEpoch,
     });
   } catch (e) {
     unregisterRound(chat.id, regToken);
@@ -334,9 +483,16 @@ export function startRoundFromMessage(args: {
    */
   respectMention?: boolean;
   regToken?: string;
+  /** ★ v1.11.0（R3a C13）：必填刹车代际 */
+  brakeEpoch: BrakeEpoch;
 }): { speakers: string[]; reason: string; budget: ReturnType<typeof budgetGate> } {
   const { chat, session, rules, roundToken } = args;
   const spendGate = budgetGate(rules, sessionSpend(session.stats_json));
+  if (isChatBraked(chat.id, args.brakeEpoch)) {
+    emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+    unregisterRound(chat.id, args.regToken);
+    return { speakers: [], reason: 'safe_mode', budget: spendGate };
+  }
   // 选人
   const memberIds = listMembers(chat.id);
   // ★ 同 previewRound：故意不过滤 enabled，交给 pickSpeakers 和 parseMentions 各自判
@@ -482,6 +638,7 @@ export function startRoundFromMessage(args: {
     members,
     regToken: args.regToken,
     triggerSource: args.triggerSource ?? 'user',
+    brakeEpoch: args.brakeEpoch,
   }).catch((e) => {
     /**
      * ★★ v0.21.12：**会话 / agent 被删** 不是「轮次失败」，是「这轮没意义了」。
@@ -753,6 +910,9 @@ export interface RoundContext {
    *   一轮只撞一次 404，后续跳直接主档并标 latched。
    */
   tierLatch?: Set<string>;
+  /** ★ v1.11.0（R3a C13）：必填刹车代际与整轮中止信号 */
+  brakeEpoch: BrakeEpoch;
+  roundSignal?: AbortSignal;
 }
 
 /** 一轮里最多几个子轮（安全上限，防 rules 被手改成离谱值） */
@@ -766,10 +926,18 @@ const HARD_MAX_SUBROUNDS = 12;
  */
 export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   const { chat } = ctx;
-  /**
-   * ★ v0.19：档位在 **user turn 开始时**解析一次，整轮（含子轮/接龙）都用这份快照。
-   *   轮中间切档下一轮才生效 —— 否则同一轮会出现两种档位，账和上下文都对不上。
-   */
+  // ★ v1.11.0（R3a C13）：Dekker 先注册后校验（零 await）
+  const roundCtrl = new AbortController();
+  addToChatSet(roundControllers, chat.id, roundCtrl);
+  if (isChatBraked(chat.id, ctx.brakeEpoch)) {
+    removeFromChatSet(roundControllers, chat.id, roundCtrl);
+    emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+    unregisterRound(chat.id, ctx.regToken);
+    return [];
+  }
+  ctx.roundSignal = roundCtrl.signal;
+
+  try {
   if (!ctx.tierSnapshot) {
     ctx.tierSnapshot = new Map(ctx.members.map((m) => [m.id, resolveModel(m, ctx.rules)] as const));
   }
@@ -781,27 +949,11 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   while (speakers.length > 0 && subRound < HARD_MAX_SUBROUNDS) {
     // ★ v0.20：每个子轮开始续租一次（事件边界，§5.5）
     touchRound(chat.id, ctx.regToken);
-    /**
-     * ★ v0.12 刹车总开关：**在每一子轮开头重新读一遍**，让「正在跑的接龙」也能停下来。
-     *
-     *   `ctx.rules` 是这一轮开始时快照下来的 —— 用户点了刹车之后它不会自己变。
-     *   所以这里重新 `chatRules(getChat(...))` 拿**当下的**规则。
-     *
-     *   ★ 为什么放在子轮开头而不是中途：一次 LLM 调用中途截断会留下半截消息，
-     *     而且用户看到的是「它说到一半突然没了」。停在**两个子轮之间**意味着
-     *     最多多发出一条完整消息 —— 这个代价可以接受，半句话不行。
-     */
-    const liveRules = (() => {
-      try {
-        const fresh = getChat(chat.id);
-        return fresh ? chatRules(fresh) : ctx.rules;
-      } catch {
-        return ctx.rules;
-      }
-    })();
-    if (!safeModePolicy(liveRules).continue) {
+    if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-      void noteSystem(chat.id, ctx.sessionId, ctx.roundToken, '🛑 刹车已启用，接龙到此为止。');
+      if (subRound > 0) {
+        void noteSystem(chat.id, ctx.sessionId, ctx.roundToken, '🛑 刹车已启用，接龙到此为止。');
+      }
       break;
     }
 
@@ -809,6 +961,11 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
     ctx.state.autoTurns = subRound;
     const runResult = await runSubRound(ctx, speakers);
     results.push(...runResult.results);
+
+    if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+      break;
+    }
 
     // ★ 全员 pass 且 min_speakers >= 1 → 强制一个人开口（DESIGN §7.2 c）
     if (runResult.results.length > 0 && runResult.results.every((r) => r.pass) && ctx.rules.min_speakers >= 1) {
@@ -820,6 +977,11 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
         const forcedResult = await runForcedSpeaker(ctx, forced.id);
         if (forcedResult) results.push(forcedResult);
       }
+    }
+
+    if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+      break;
     }
 
     // ★ 自动接力判定：agent 之间 @ 了彼此也算一次「链」
@@ -878,9 +1040,12 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   if (subRound >= HARD_MAX_SUBROUNDS) {
     emit({ t: 'turn_end', chatId: chat.id, reason: `子轮达到硬上限 ${HARD_MAX_SUBROUNDS}` });
   }
-  setQueue(chat.id, []);
-  unregisterRound(chat.id, ctx.regToken);
   return results;
+  } finally {
+    removeFromChatSet(roundControllers, chat.id, roundCtrl);
+    setQueue(chat.id, []);
+    unregisterRound(chat.id, ctx.regToken);
+  }
 }
 
 /**
@@ -907,9 +1072,15 @@ async function runSubRound(
   let agentMentionedAnother = false;
   const queueItems: { msgId: string; agentId: string; state: string }[] = [];
 
+  await runBeforeAdmitHook('dequeue', chat.id);
+  if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+    return { results, agentMentionedAnother };
+  }
+
   // 先给所有 speaker 各挂一条 queued 占位（排队即显示）
   const placeholders: { agent: Agent; msgId: string }[] = [];
   for (const agentId of speakerIds) {
+    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) break;
     const agent = getAgent(agentId);
     if (!agent) continue;
     const msgId = ulid();
@@ -1015,6 +1186,10 @@ async function runSubRound(
   let idx = 0;
   try {
   for (idx = 0; idx < placeholders.length; idx++) {
+    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+      abortPending(idx);
+      break;
+    }
     const { agent, msgId } = placeholders[idx]!;
     /**
      * ★ v1.8.1（F7）：队列只报「还没轮到的」，别把已经说完的人标回 `queued`
@@ -1035,11 +1210,10 @@ async function runSubRound(
     let gated = false;
     if (rules.agent_can_pass && rules.gate_mode !== 'off') {
       const verdict = await runGate(agent, ctx, rules.gate_mode);
-      /**
-       * ★ v1.9.0：门控**两支都记账**。
-       *   以前只有「没让它说话」才记，放行（含 `gate_fail_open`）那次的 tin/tout 直接丢，
-       *   「光门控花了多少」在面板里永远偏低。provider/model 取实际跑的那档（runGate 回传）。
-       */
+      if (verdict.aborted || ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+        abortPending(idx);
+        break;
+      }
       if (verdict.tokens_in || verdict.tokens_out) {
         const { recordCost } = await import('./cost.js');
         recordCost({
@@ -1056,8 +1230,6 @@ async function runSubRound(
       }
       if (!verdict.speak) {
         // 不展开 3S，直接给他一条 pass
-        // ★ 顺序要紧：先改 kind/正文，最后才把 status 置 done。
-        //   反过来的话前端会先看到「done 但正文还是空」的瞬间，渲染出一条空气泡。
         changeMessageKind(msgId, 'pass');
         updateMessageBody(msgId, { text: `[pass] ${verdict.reason}` }, {
           model: gateModel,
@@ -1079,9 +1251,13 @@ async function runSubRound(
     }
     if (gated) continue;
 
+    await runBeforeAdmitHook('runTurn', chat.id);
+    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+      abortPending(idx);
+      break;
+    }
+
     // ★ 必须先取「这个 agent 上一条」再跑 turn：
-    //   runTurn 会把本轮消息落库，跑完再取 lastAgentMessage 拿到的就是它自己，
-    //   Jaccard 恒为 1.0 → 每轮第 2 个 speaker 之后必然误判「没新信息」，后面的人卡在 queued。
     const prevText = lastAgentMessage(chat.id, agent.id)?.body.text ?? '';
 
     const result = await runTurn({
@@ -1091,46 +1267,31 @@ async function runSubRound(
       roundToken: ctx.roundToken,
       triggerText: ctx.triggerText,
       msgId,
+      brakeEpoch: ctx.brakeEpoch,
+      signal: ctx.roundSignal,
       model: ctx.tierSnapshot?.get(agent.id),
       latched: ctx.tierLatch,
       triggerSource: ctx.triggerSource ?? 'user',
     });
     results.push(result);
 
-    /**
-     * ★★ 2026-11-26：**真发出去了才记一次配额**（`max_speaks_per_agent` 数它）。
-     *
-     *   口径就是 `turn.ts` 算好的 `result.delivered`（正文 ∪ 表情 ∪ 文件 ∪ 折叠的全文）：
-     *     · 成功说话 / 只发表情 / 只发文件 → 算
-     *     · pass / 零输出报错             → 不算
-     *     · 报错但留了半截（11-24 拍板保留的行为）→ **算**，用户确实看到了字
-     *
-     *   ★ 为什么不能看 `result.text`：只发表情时 text 是空串，按正文判会漏记，
-     *     那个人下一子轮又被抽中 —— 和「表情也算发言」的约定自己打自己。
-     *
-     *   ★ `attempted` 已经在 `noteSpoke` 里记过了（抽中就算），这里只补 `delivered`。
-     *     两者分开：配额走 delivered，**防死循环走 attempted**
-     *     （否则报错的人 delivered 永远 0，会被无限重抽，直到烧满子轮预算）。
-     */
     if (result.delivered) {
       noteDelivered(ctx.state, agent.id);
     }
 
-    // ★ 这个 agent 有没有 @ 别人（max_agent_chain 的计数依据）
-    //   ★ v0.10.1：只认**它自己写的正文**（剥掉代码块和引用块）。
-    //     以前直接扫全文，于是它引用一段含「@张三」的搜索摘要也会被算成「它点了张三」，
-    //     chain+1 → 触发接龙。max_agent_chain 管不住语义层面的劫持，只能从「哪里算数」上关掉。
-    /**
-     * ★ v0.20（§5.3）：只把**能说话的托管 agent**算进接龙。
-     *   外部 agent 不会出现在子轮里，@ 它算「点了另一个人」只会白烧一轮。
-     */
     if (result.text && matchMentions(ownProse(result.text), ctx.members.filter(isSpeakingAgent), agent.id).length > 0) agentMentionedAnother = true;
+
+    // ★ v1.11.0（R3a C13）：刹车激活或代际过期 → 立刻收尾未开始占位、跳过后台 reflect/summarizeSession
+    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+      abortPending(idx + 1);
+      break;
+    }
 
     // ★ 反思计数（P2a）：token 用于双触发，importance 先验按来源给
     const { tickReflection, shouldReflect, reflect } = await import('./reflect.js');
     tickReflection(chat.id, { tokens: (result.usage?.tokens_in ?? 0) + (result.usage?.tokens_out ?? 0), importance: result.pass ? 0 : 4 });
     const ref = shouldReflect(chat.id);
-    if (ref.yes) {
+    if (ref.yes && !isChatBraked(chat.id, ctx.brakeEpoch)) {
       // 异步跑，不阻塞本轮（DESIGN §8.3：反思是后台异步）
       void reflect(chat.id, { source: 'auto', agentId: agent.id })
         .then((r) => {
@@ -1141,7 +1302,7 @@ async function runSubRound(
 
     // ★ 摘要触发（P2a）：轮数/token 达标就后台压一次
     const { shouldSummarize, summarizeSession } = await import('./summarize.js');
-    if (shouldSummarize(ctx.sessionId)) {
+    if (shouldSummarize(ctx.sessionId) && !isChatBraked(chat.id, ctx.brakeEpoch)) {
       void summarizeSession(ctx.sessionId, { agentId: agent.id }).catch(() => undefined);
     }
 
@@ -1168,7 +1329,9 @@ async function runSubRound(
 }
 
 /** min_speakers 兜底：强行让一个人开口（prompt 里明确要求必须回应，且这条路不判 pass） */
-async function runForcedSpeaker(ctx: RoundContext, agentId: string): Promise<TurnResult | null> {
+export async function runForcedSpeaker(ctx: RoundContext, agentId: string): Promise<TurnResult | null> {
+  await runBeforeAdmitHook('forcedSpeaker', ctx.chat.id);
+  if (ctx.roundSignal?.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) return null;
   const agent = getAgent(agentId);
   if (!agent) return null;
   const msgId = ulid();
@@ -1197,6 +1360,15 @@ async function runForcedSpeaker(ctx: RoundContext, agentId: string): Promise<Tur
     }
     throw e;
   }
+  if (ctx.roundSignal?.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
+    try {
+      updateMessageStatus(msgId, 'aborted');
+      updateMessageBody(msgId, { text: '', placeholder: true }, null);
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
   emitQueuedMessage(ctx.chat.id, msgId);
   emit({ t: 'message_status', chatId: ctx.chat.id, msgId, status: 'queued' });
   const forcedPrefix = '【本轮其他人都选择了不发言，你必须回应这条消息，不要说 [pass]】\n';
@@ -1207,22 +1379,14 @@ async function runForcedSpeaker(ctx: RoundContext, agentId: string): Promise<Tur
     roundToken: ctx.roundToken,
     triggerText: forcedPrefix + ctx.triggerText,
     msgId,
+    brakeEpoch: ctx.brakeEpoch,
+    signal: ctx.roundSignal,
     attemptIdx,
     disablePass: true,
     model: ctx.tierSnapshot?.get(agent.id),
     latched: ctx.tierLatch,
     triggerSource: ctx.triggerSource ?? 'user',
   });
-  /**
-   * ★★ 2026-11-26：**强制开口这条也要记账**。
-   *
-   *   以前它完全绕过了记账（`noteSpoke` 只在 `pickSpeakers` 之后那两处跑），
-   *   于是被 `min_speakers` 逼出来的那一条既不进 `spoken` 也不进 `delivered`／`attempted` ——
-   *   同一个人可以在接力里被反复强制开口，无限超过 `max_speaks_per_agent`（吉米奈评审提的）。
-   *
-   *   ★ 补记 `noteSpoke`：它本来是「抽中即记」，这里被强制抽中，语义一致。
-   *   ★ 再按 `delivered` 补配额。
-   */
   noteSpoke(ctx.state, agent.id);
   if (forcedResult.delivered) noteDelivered(ctx.state, agent.id);
   return forcedResult;
@@ -1232,22 +1396,32 @@ async function runForcedSpeaker(ctx: RoundContext, agentId: string): Promise<Tur
 const GATE_TIMEOUT_MS = 10_000;
 
 /** 廉价门控：只喂 persona 摘要 + 最近 3 条，max_tokens=8（DESIGN §7.2 a） */
-async function runGate(
+export async function runGate(
   agent: Agent,
   ctx: RoundContext,
   mode: 'off' | 'local' | 'llm',
-): Promise<{ speak: boolean; reason: string; tokens_in: number; tokens_out: number; latency_ms: number; utility?: string; providerId?: string; modelId?: string }> {
+): Promise<{
+  speak: boolean;
+  reason: string;
+  aborted?: boolean;
+  tokens_in: number;
+  tokens_out: number;
+  latency_ms: number;
+  utility?: string;
+  providerId?: string;
+  modelId?: string;
+}> {
   const t0 = Date.now();
+  await runBeforeAdmitHook('runGate', ctx.chat.id);
+  if (ctx.roundSignal?.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
+    return { speak: false, aborted: true, reason: 'safe_mode_aborted', tokens_in: 0, tokens_out: 0, latency_ms: Date.now() - t0 };
+  }
   if (mode === 'local') {
     const recent = lastN(ctx.chat.id, 3, { excludePass: true }).map((m) => m.body.text);
     const score = localRelevance(agent, recent);
     return { speak: score >= 0.15, reason: `local relevance ${score.toFixed(2)}`, tokens_in: 0, tokens_out: 0, latency_ms: Date.now() - t0 };
   }
   // llm 档
-  /**
-   * ★ v0.19：门控也走房间档（整轮快照优先；单跑现解析）。
-   * ★ v0.19.1：配了用途档就优先用它；用不了就记 reason 并回落房间档，不硬等。
-   */
   const gateChoice = ctx.tierSnapshot?.get(agent.id) ?? resolveModel(agent, ctx.rules);
   const gateModel = gateChoice.modelId;
   if (!agent.provider_id || !gateModel) return { speak: true, reason: 'no provider', tokens_in: 0, tokens_out: 0, latency_ms: 0 };
@@ -1264,7 +1438,6 @@ async function runGate(
 
   let cfg;
   let model = gateModel;
-  /** ★ v1.9.0：门控实际用的 provider（用途档优先，失败回落房间档）—— 记账要记这个 */
   let providerId = agent.provider_id;
   let utilityNote: string | undefined;
   let usedUtility = false;
@@ -1288,14 +1461,44 @@ async function runGate(
       return { speak: true, reason: 'locked', tokens_in: 0, tokens_out: 0, latency_ms: 0, utility: utilityNote };
     }
   }
-  const { adapterFor } = await import('../providers/index.js');
-  const adapter = adapterFor(cfg.kind);
 
-  /** 跑一次门控；抛错由调用方决定「回退房间档」还是「放行」 */
+  // ★ v1.11.0（R3a C13）：Dekker 先注册进 activeGates 再同步检查 isChatBraked（零 await）
+  const gateCtrl = new AbortController();
+  let gateAbortCause: 'brake' | 'timeout' | null = null;
+  const gateEntry = {
+    controller: gateCtrl,
+    onBrake: () => {
+      if (gateAbortCause === null) gateAbortCause = 'brake';
+    },
+  };
+  addToChatSet(activeGates, ctx.chat.id, gateEntry);
+  if (isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
+    removeFromChatSet(activeGates, ctx.chat.id, gateEntry);
+    return { speak: false, aborted: true, reason: 'safe_mode_aborted', tokens_in: 0, tokens_out: 0, latency_ms: Date.now() - t0 };
+  }
+  const onRoundAbort = () => {
+    if (gateAbortCause === null) gateAbortCause = 'brake';
+    if (!gateCtrl.signal.aborted) gateCtrl.abort();
+  };
+  ctx.roundSignal?.addEventListener('abort', onRoundAbort, { once: true });
+  if (ctx.roundSignal?.aborted) {
+    onRoundAbort();
+    ctx.roundSignal.removeEventListener('abort', onRoundAbort);
+    removeFromChatSet(activeGates, ctx.chat.id, gateEntry);
+    return { speak: false, aborted: true, reason: 'safe_mode_aborted', tokens_in: 0, tokens_out: 0, latency_ms: Date.now() - t0 };
+  }
+
   const callOnce = async (m: string, c: typeof cfg): Promise<{ raw: string; tin: number; tout: number }> => {
-    // ★ 门控必须有自己的超时：它再便宜也是一次网络调用，卡住会把整轮拖成僵尸
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), GATE_TIMEOUT_MS);
+    const adapter = adapterFor(c.kind);
+    const attemptCtrl = new AbortController();
+    const onGateAbort = () => attemptCtrl.abort();
+    gateCtrl.signal.addEventListener('abort', onGateAbort, { once: true });
+    if (gateCtrl.signal.aborted) attemptCtrl.abort();
+    const timer = setTimeout(() => {
+      if (gateAbortCause === null) gateAbortCause = 'timeout';
+      attemptCtrl.abort();
+    }, GATE_TIMEOUT_MS);
+    timer.unref();
     let raw = '';
     let tin = 0;
     let tout = 0;
@@ -1305,7 +1508,7 @@ async function runGate(
           model: m,
           messages: [{ role: 'user', content: prompt }],
           params: { max_tokens: 24, ...(sendBackgroundTemperature() ? { temperature: 0 } : {}) },
-          signal: controller.signal,
+          signal: attemptCtrl.signal,
         },
         c,
       )) {
@@ -1318,6 +1521,7 @@ async function runGate(
       return { raw, tin, tout };
     } finally {
       clearTimeout(timer);
+      gateCtrl.signal.removeEventListener('abort', onGateAbort);
     }
   };
 
@@ -1325,50 +1529,75 @@ async function runGate(
   let tin = 0;
   let tout = 0;
   try {
-    const r = await callOnce(model, cfg);
-    raw = r.raw;
-    tin = r.tin;
-    tout = r.tout;
-  } catch (e) {
-    const code = (e as { code?: string }).code;
-    if (usedUtility) {
-      /**
-       * 用途档失败：记一次熔断，**再用房间档试一次**。
-       * 门控不产气泡，这两次调用只能靠账本 detail 看出来（`utility_error`）。
-       */
-      markUtilityFailure(pick && 'picked' in pick ? pick.picked.providerId : agent.provider_id, model, code);
-      utilityNote = 'utility_error';
-      try {
-        const roomCfg = providerConfig(agent.provider_id);
-        providerId = agent.provider_id;
-        const r2 = await callOnce(gateModel, roomCfg);
-        raw = r2.raw;
-        tin = r2.tin;
-        tout = r2.tout;
-      } catch {
+    try {
+      const r = await callOnce(model, cfg);
+      raw = r.raw;
+      tin = r.tin;
+      tout = r.tout;
+    } catch (e) {
+      // ★ v1.11.0（R3a C13）：刹车/旧代中止绝不调 markUtilityFailure、绝不回退房间档、绝不 fail-open 放行
+      if (gateAbortCause === 'brake' || gateCtrl.signal.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
         return {
-          speak: true,
-          reason: 'gate 失败 → 放行',
+          speak: false,
+          aborted: true,
+          reason: 'safe_mode_aborted',
           tokens_in: tin,
           tokens_out: tout,
           latency_ms: Date.now() - t0,
-          utility: 'gate_fail_open',
+          utility: utilityNote,
           providerId,
-          modelId: gateModel,
+          modelId: model,
         };
       }
-    } else {
-      return {
-        speak: true,
-        reason: (code === 'ABORTED' ? `gate 超时 ${GATE_TIMEOUT_MS / 1000}s → 放行` : 'gate 失败 → 放行') + (utilityNote ? `（${utilityNote}）` : ''),
-        tokens_in: tin,
-        tokens_out: tout,
-        latency_ms: Date.now() - t0,
-        utility: utilityNote,
-        providerId,
-        modelId: model,
-      };
+      const err = e as { code?: string; retryable?: boolean };
+      const code = err.code;
+      if (usedUtility && err.retryable !== false) {
+        markUtilityFailure(pick && 'picked' in pick ? pick.picked.providerId : agent.provider_id, model, code);
+        utilityNote = 'utility_error';
+        if (gateAbortCause === 'brake' || gateCtrl.signal.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
+          return { speak: false, aborted: true, reason: 'safe_mode_aborted', tokens_in: tin, tokens_out: tout, latency_ms: Date.now() - t0, utility: utilityNote, providerId, modelId: model };
+        }
+        try {
+          const roomCfg = providerConfig(agent.provider_id);
+          providerId = agent.provider_id;
+          const r2 = await callOnce(gateModel, roomCfg);
+          raw = r2.raw;
+          tin = r2.tin;
+          tout = r2.tout;
+        } catch {
+          if (gateAbortCause === 'brake' || gateCtrl.signal.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
+            return { speak: false, aborted: true, reason: 'safe_mode_aborted', tokens_in: tin, tokens_out: tout, latency_ms: Date.now() - t0, utility: utilityNote, providerId, modelId: gateModel };
+          }
+          return {
+            speak: true,
+            reason: 'gate 失败 → 放行',
+            tokens_in: tin,
+            tokens_out: tout,
+            latency_ms: Date.now() - t0,
+            utility: 'gate_fail_open',
+            providerId,
+            modelId: gateModel,
+          };
+        }
+      } else {
+        return {
+          speak: true,
+          reason: (code === 'ABORTED' ? `gate 超时 ${GATE_TIMEOUT_MS / 1000}s → 放行` : 'gate 失败 → 放行') + (utilityNote ? `（${utilityNote}）` : ''),
+          tokens_in: tin,
+          tokens_out: tout,
+          latency_ms: Date.now() - t0,
+          utility: utilityNote,
+          providerId,
+          modelId: model,
+        };
+      }
     }
+    if (gateAbortCause === 'brake' || gateCtrl.signal.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) {
+      return { speak: false, aborted: true, reason: 'safe_mode_aborted', tokens_in: tin, tokens_out: tout, latency_ms: Date.now() - t0, utility: utilityNote, providerId, modelId: model };
+    }
+  } finally {
+    ctx.roundSignal?.removeEventListener('abort', onRoundAbort);
+    removeFromChatSet(activeGates, ctx.chat.id, gateEntry);
   }
   const m = raw.match(/\{[\s\S]*\}/);
   let speak = true;
@@ -1488,7 +1717,7 @@ export const MAX_ATTEMPTS_PER_ROUND = 3;
  */
 export async function retryMessage(
   msgId: string,
-): Promise<{ ok: boolean; newMsgId?: string; error?: string; reason?: 'not_found' | 'not_retryable' | 'attempt_limit' | 'chat_gone' }> {
+): Promise<{ ok: boolean; newMsgId?: string; error?: string; code?: string; reason?: 'not_found' | 'not_retryable' | 'attempt_limit' | 'chat_gone' | 'safe_mode' }> {
   const msg = getMessage(msgId);
   if (!msg) return { ok: false, reason: 'not_found', error: '消息不存在' };
   if (msg.sender_kind !== 'agent' || !msg.sender_id) return { ok: false, reason: 'not_retryable', error: '只能重试 agent 消息' };
@@ -1496,18 +1725,16 @@ export async function retryMessage(
   const agent = getAgent(msg.sender_id);
   if (!chat || !agent) return { ok: false, reason: 'not_found', error: 'chat/agent 不存在' };
 
+  // ★ v1.11.0（R3a C13）：在建占位或入队前同步校验刹车并捕获唯一 BrakeEpoch
+  if (safeModeActive(chatRules(chat))) {
+    return { ok: false, reason: 'safe_mode', code: 'SAFE_MODE', error: '刹车已启用，请先解除刹车' };
+  }
+  const brakeEpoch = currentBrakeEpoch(chat.id);
+
   const retryable = msg.status === 'error' || msg.body.turn_outcome === 'empty_completion';
   if (!retryable) {
     return { ok: false, reason: 'not_retryable', error: '这条回复正常，不需要重试' };
   }
-  /**
-   * ★★ v0.13.4：次序号必须取「这一轮这个人下一个空位」，不能是 `msg.attempt_idx + 1`。
-   *
-   *   实测踩到：对同一条 empty_completion 连点两次重试，两次都算出 attempt_idx=1 →
-   *   撞 `UNIQUE(chat_id, round_token, sender_id, attempt_idx)` → 500（报的是数据库错误，
-   *   用户看到的却是「重试失败」）。
-   *   上限判据也改成「下一个空位超了没」，所以连点三次会得到 429 而不是撞键。
-   */
   const attemptIdx = nextAttemptIdx(msg.chat_id, msg.round_token ?? '', msg.sender_id);
   if (attemptIdx >= MAX_ATTEMPTS_PER_ROUND) {
     return { ok: false, reason: 'attempt_limit', error: `这一轮已经试了 ${MAX_ATTEMPTS_PER_ROUND} 次，别再点了` };
@@ -1529,12 +1756,20 @@ export async function retryMessage(
       });
     });
   } catch (e) {
-    // ★★ v0.21.12：手动重试 / 续写时会话或 agent 没了 → 给一个说得清的原因，别 500
     if (isChatGone(e)) {
       warnChatGone(e, { where: 'retry/continue', chatId: chat.id, agentId: agent.id });
       return { ok: false, reason: 'chat_gone', error: '这个会话或成员已经被删了' };
     }
     throw e;
+  }
+  if (isChatBraked(chat.id, brakeEpoch)) {
+    try {
+      updateMessageStatus(newId, 'aborted');
+      updateMessageBody(newId, { text: '', placeholder: true }, null);
+    } catch {
+      /* ignore */
+    }
+    return { ok: false, reason: 'safe_mode', code: 'SAFE_MODE', error: '刹车已启用，请先解除刹车' };
   }
   emitQueuedMessage(chat.id, newId);
   emit({ t: 'message_status', chatId: chat.id, msgId: newId, status: 'queued' });
@@ -1547,6 +1782,7 @@ export async function retryMessage(
     roundToken: msg.round_token ?? newId,
     triggerText: prevUser?.body.text ?? '',
     msgId: newId,
+    brakeEpoch,
     attemptIdx,
   }).catch((e) => console.error('[retry] failed', e));
 
@@ -1568,7 +1804,7 @@ export async function retryMessage(
  */
 export async function continueMessage(
   msgId: string,
-): Promise<{ ok: boolean; newMsgId?: string; est_tokens?: number; error?: string; reason?: 'not_found' | 'not_continuable' | 'attempt_limit' | 'chat_gone' }> {
+): Promise<{ ok: boolean; newMsgId?: string; est_tokens?: number; error?: string; code?: string; reason?: 'not_found' | 'not_continuable' | 'attempt_limit' | 'chat_gone' | 'safe_mode' }> {
   const msg = getMessage(msgId);
   if (!msg) return { ok: false, reason: 'not_found', error: '消息不存在' };
   if (msg.sender_kind !== 'agent' || !msg.sender_id) return { ok: false, reason: 'not_continuable', error: '只能续写 agent 消息' };
@@ -1576,13 +1812,12 @@ export async function continueMessage(
   const agent = getAgent(msg.sender_id);
   if (!chat || !agent) return { ok: false, reason: 'not_found', error: 'chat/agent 不存在' };
 
-  /**
-   * ★ 判据：**说到一半才叫可续写**。
-   *
-   *   ★★ v0.21.5：必须用 `realProducedText()` 剥掉零输出时那句「（生成失败：…）」占位 ——
-   *     它是服务端写给**人**看的，不是模型写的。不剥的话「一个字都没出来」会被当成
-   *     「说到一半」，续写按钮误开、续写提示里还会贴一句报错当上下文（第一版就红在这）。
-   */
+  // ★ v1.11.0（R3a C13）：在建占位、改原消息指针或入队前同步校验刹车并捕获唯一 BrakeEpoch
+  if (safeModeActive(chatRules(chat))) {
+    return { ok: false, reason: 'safe_mode', code: 'SAFE_MODE', error: '刹车已启用，请先解除刹车' };
+  }
+  const brakeEpoch = currentBrakeEpoch(chat.id);
+
   const produced = realProducedText(msg.body).trim();
   const continuable = msg.status === 'error' && produced.length > 0;
   if (!continuable) {
@@ -1614,20 +1849,23 @@ export async function continueMessage(
       });
     });
   } catch (e) {
-    // ★★ v0.21.12：手动重试 / 续写时会话或 agent 没了 → 给一个说得清的原因，别 500
     if (isChatGone(e)) {
       warnChatGone(e, { where: 'retry/continue', chatId: chat.id, agentId: agent.id });
       return { ok: false, reason: 'chat_gone', error: '这个会话或成员已经被删了' };
     }
     throw e;
   }
+  if (isChatBraked(chat.id, brakeEpoch)) {
+    try {
+      updateMessageStatus(newId, 'aborted');
+      updateMessageBody(newId, { text: '', placeholder: true }, null);
+    } catch {
+      /* ignore */
+    }
+    return { ok: false, reason: 'safe_mode', code: 'SAFE_MODE', error: '刹车已启用，请先解除刹车' };
+  }
   emitQueuedMessage(chat.id, newId);
   emit({ t: 'message_status', chatId: chat.id, msgId: newId, status: 'queued' });
-  /**
-   * ★ v0.21.5：在**被续写的那条**上留一个指针。
-   *   不然时间线上会出现「断掉的一条 + 接着写的一条」，看不出它们是同一次发言的两截。
-   *   ★ 只加字段不动正文 —— 被续写那条的正文是它真实产出的部分，不能改。
-   */
   try {
     updateMessageBody(msg.id, { ...msg.body, continued_by: newId } as never, msg.usage);
     const fresh = getMessage(msg.id);
@@ -1644,6 +1882,7 @@ export async function continueMessage(
     roundToken: msg.round_token ?? newId,
     triggerText: prevUser?.body.text ?? '',
     msgId: newId,
+    brakeEpoch,
     attemptIdx,
     continueFrom: { text: produced, chars: produced.length },
   }).catch((e) => console.error('[continue] failed', e));

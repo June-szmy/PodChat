@@ -41,7 +41,8 @@ import {
 } from '../core/repo.js';
 import { toMessageDtoForWire } from '../core/dto.js';
 import { userName } from '../core/user.js';
-import { noteSystem, startRoundFromMessage } from '../core/orchestrator.js';
+import { currentBrakeEpoch, noteSystem, startRoundFromMessage, type BrakeEpoch } from '../core/orchestrator.js';
+import { safeModeActive } from '../core/safe.js';
 import { matchMentions } from '../core/strategy.js';
 import { sweepStaleRounds, tryClaimExternalRound, unregisterRound, activeRounds, isRoundActive, roundEpoch } from '../core/roundreg.js';
 import { readExtraRoots } from '../core/extrapaths.js';
@@ -540,12 +541,14 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     let speakers: string[] = [];
     let roundToken: string | null = null;
     let claim: string | null = null;
+    let extBrakeEpoch: BrakeEpoch | null = null;
     const rules = chatRules(chat);
     const settings = getExternalSettings();
     if (trigger === 'round') {
-      if (rules.safe_mode) {
+      if (safeModeActive(rules)) {
         reason = 'safe_mode';
       } else {
+        extBrakeEpoch = currentBrakeEpoch(chat.id);
         const gate = triggerGate(chat.id, settings);
         if (!gate.ok) {
           reason = gate.reason;
@@ -593,7 +596,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     broadcast({ t: 'chats_changed' });
 
     // ⑤ 起轮（claim 的所有权交给 startRoundFromMessage → runRound 的 finally）
-    if (claim && roundToken) {
+    if (claim && roundToken && extBrakeEpoch !== null) {
       try {
         const started = startRoundFromMessage({
           chat,
@@ -606,6 +609,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           sourceMessage: fresh,
           regToken: claim,
           triggerSource: 'external:' + agent.id,
+          brakeEpoch: extBrakeEpoch,
         });
         speakers = started.speakers;
         if (speakers.length === 0) {
@@ -712,10 +716,11 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
     const rules = chatRules(chat);
     const settings = getExternalSettings();
-    if (rules.safe_mode) {
+    if (safeModeActive(rules)) {
       audit(false, 'safe_mode');
       return { started: false, reason: 'safe_mode' };
     }
+    const extRoundBrakeEpoch = currentBrakeEpoch(chat.id);
     const gate = triggerGate(chat.id, settings);
     if (!gate.ok) {
       audit(false, gate.reason);
@@ -766,6 +771,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
         sourceMessage: source,
         regToken: claim,
         triggerSource: 'external:' + agent.id,
+        brakeEpoch: extRoundBrakeEpoch,
       });
       if (started.speakers.length === 0) {
         unregisterRound(chat.id, claim);

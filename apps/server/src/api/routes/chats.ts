@@ -55,7 +55,17 @@ import {
   updateProvider,
   visibleMessages,
 } from '../../core/repo.js';
-import { continueMessage, previewRound, retryMessage, sendUserMessage, USER_ID, activeQueue } from '../../core/orchestrator.js';
+import {
+  continueMessage,
+  dropBrakeEpoch,
+  engageChatBrake,
+  noteSystem,
+  previewRound,
+  retryMessage,
+  sendUserMessage,
+  USER_ID,
+  activeQueue,
+} from '../../core/orchestrator.js';
 import { abortTurn } from '../../core/turn.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../../core/dto.js';
 import { canRecall } from '../../core/recall.js';
@@ -179,20 +189,50 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
 
   app.put<{ Params: { id: string } }>('/api/chats/:id', async (req, reply) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const updated = updateChat(req.params.id, {
-      title: b.title !== undefined ? (b.title as string | null) : undefined,
-      rules: b.rules as never,
-      archived: b.archived as number | undefined,
-      // ★ v0.11：群聊/DM 能换头像了
-      avatar_blob: b.avatar_blob !== undefined ? (b.avatar_blob as string | null) : undefined,
-      avatar_thumb_blob: b.avatar_thumb_blob !== undefined ? (b.avatar_thumb_blob as string | null) : undefined,
-    });
+    const existing = getChat(req.params.id);
+    if (!existing) {
+      reply.code(404);
+      return { error: 'chat 不存在' };
+    }
+    const prevActive = safeModeActive(chatRules(existing));
+    const incomingRules = b.rules as Record<string, unknown> | undefined;
+    const nextWillEngage =
+      !prevActive &&
+      incomingRules !== undefined &&
+      safeModeActive({ ...chatRules(existing), ...(incomingRules as Partial<ReturnType<typeof chatRules>>) });
+
+    let updated;
+    if (nextWillEngage) {
+      // ★ v1.11.0（R3a C13）：任何将 safe_mode 从非激活改为激活的路径均走唯一同步写口 engageChatBrake
+      const res = engageChatBrake(req.params.id, {
+        rulesPatch: incomingRules as never,
+        otherUpdates: {
+          title: b.title !== undefined ? (b.title as string | null) : undefined,
+          archived: b.archived as number | undefined,
+          avatar_blob: b.avatar_blob !== undefined ? (b.avatar_blob as string | null) : undefined,
+          avatar_thumb_blob: b.avatar_thumb_blob !== undefined ? (b.avatar_thumb_blob as string | null) : undefined,
+        },
+      });
+      updated = res.chat;
+    } else {
+      updated = updateChat(req.params.id, {
+        title: b.title !== undefined ? (b.title as string | null) : undefined,
+        rules: b.rules as never,
+        archived: b.archived as number | undefined,
+        // ★ v0.11：群聊/DM 能换头像了
+        avatar_blob: b.avatar_blob !== undefined ? (b.avatar_blob as string | null) : undefined,
+        avatar_thumb_blob: b.avatar_thumb_blob !== undefined ? (b.avatar_thumb_blob as string | null) : undefined,
+      });
+    }
     if (!updated) {
       reply.code(404);
       return { error: 'chat 不存在' };
     }
     const { broadcast } = await import('../../api/ws.js');
     broadcast({ t: 'chats_changed' });
+    if (nextWillEngage) {
+      broadcast({ t: 'safe_mode', chatId: updated.id, on: true });
+    }
     return toChatDto(updated);
   });
 
@@ -233,6 +273,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     deleteChat(req.params.id);
     // ★ v0.13.2：群没了，它那份表情窗口快照也一起清掉（免得设置里攒一堆孤儿键）
     dropStickerWindow(req.params.id);
+    dropBrakeEpoch(req.params.id);
     return { ok: true };
   });
 
@@ -256,13 +297,31 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
         return { error: 'chat 不存在' };
       }
       const on = req.body?.on !== false;
-      const patch = setSafeMode(on, { minutes: req.body?.minutes, reason: req.body?.reason });
-      const updated = updateChat(chat.id, { rules: patch });
+      let updated;
+      let aborted = { turns: 0, gates: 0, queued: 0 };
+      if (on) {
+        // ★ v1.11.0（R3a C13）：唯一同步写口（同步落库 → epoch++ → 扫表取消在途活动）
+        const engaged = engageChatBrake(chat.id, { minutes: req.body?.minutes, reason: req.body?.reason });
+        updated = engaged.chat;
+        aborted = engaged.aborted;
+      } else {
+        const patch = setSafeMode(false, { minutes: req.body?.minutes, reason: req.body?.reason });
+        updated = updateChat(chat.id, { rules: patch });
+      }
       if (!updated) {
         reply.code(500);
         return { error: '写入失败' };
       }
       const rules = chatRules(updated);
+      if (on && aborted.turns + aborted.gates > 0) {
+        const sess = activeSession(chat.id);
+        void noteSystem(
+          chat.id,
+          sess.id,
+          `safe-${Date.now()}`,
+          `🛑 刹车已启用，已向 ${aborted.turns} 条进行中的回复与 ${aborted.gates} 个决策发送中止信号。`,
+        );
+      }
       const { broadcast } = await import('../../api/ws.js');
       broadcast({ t: 'chats_changed' });
       // 按下去要立刻告诉所有人「停了」—— 前端靠这条把红按钮点亮，不用等轮询
@@ -273,6 +332,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
         until: rules.safe_mode_until ?? null,
         remainingMs: safeModeRemaining(rules),
         rules,
+        aborted,
       };
     },
   );
@@ -463,6 +523,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     const r = await retryMessage(req.params.id);
     if (r.reason === 'not_found') reply.code(404);
     else if (r.reason === 'not_retryable') reply.code(400);
+    else if (r.reason === 'safe_mode') reply.code(409);
     else if (r.reason === 'attempt_limit') reply.code(429);
     return r;
   });
@@ -481,6 +542,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     const r = await continueMessage(req.params.id);
     if (r.reason === 'not_found') reply.code(404);
     else if (r.reason === 'not_continuable') reply.code(400);
+    else if (r.reason === 'safe_mode') reply.code(409);
     else if (r.reason === 'attempt_limit') reply.code(429);
     return r;
   });

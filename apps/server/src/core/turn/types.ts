@@ -9,6 +9,7 @@ import type { HandoffSink } from '../handoff.js';
 import type { ResolvedModel } from '../modeltier.js';
 import type { ResidueRecoverReason } from '../residue-recover.js';
 import type { Agent, Chat, MessageBody, Usage } from '../types.js';
+import type { BrakeEpoch } from '../brake-control.js';
 
 export type { ResidueRecoverReason };
 
@@ -56,6 +57,8 @@ export interface TurnOptions {
   triggerText: string;
   /** 已存在的占位消息 id（orchestrator 预先建好 queued 消息） */
   msgId: string;
+  /** ★ v1.11.0（R3a C13）：必填刹车代际，仅由入口同步块捕获并向下透传 */
+  brakeEpoch: BrakeEpoch;
   /**
    * ★ v0.20：谁触发的那一轮（'user' / 'external:<agentId>' / 'system:<用途>'）。
    *   只用于给 cost_ledger.trigger_source 归因，不影响任何行为。

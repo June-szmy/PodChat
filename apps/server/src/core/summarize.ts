@@ -14,7 +14,7 @@
 // Executive Produced by June
 import { adapterFor, providerConfig } from '../providers/index.js';
 import { getAgent, getChat, getSession, listMembers, patchSessionStats, touchChat, visibleMessages, chatRules } from './repo.js';
-import { sendBackgroundTemperature } from './limits.js';
+import { readTurnTimeoutMs, sendBackgroundTemperature } from './limits.js';
 import { summaryEnabled } from './summaryswitch.js';
 import { resolveModel } from './modeltier.js';
 import { pickUtility, markUtilityFailure } from './utility.js';
@@ -398,11 +398,14 @@ async function summarizeSessionInner(
       let out = '';
       let tin = 0;
       let tout = 0;
+      const bgTimeoutMs = Math.max(60_000, readTurnTimeoutMs());
+      const signal = AbortSignal.timeout(bgTimeoutMs);
       for await (const chunk of adapter.stream(
         {
           model: m,
           messages: [{ role: 'user', content: prompt }],
           params,
+          signal,
         },
         c,
       )) {

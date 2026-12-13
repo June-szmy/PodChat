@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.10.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.11.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-13（沿用知理整理版）
+> by 知鱼 · 2026-12-14（沿用知理整理版）
+
+## v1.11.0 · 2026-12-14
+
+R3a 出站请求统一收口与 C13 刹车第三道闸在途断流（DESIGN v5.1 定稿，by 知鱼）：全仓 6 处出站网络请求统一收口至 `core/outbound.ts`（5 层代理状态机、仅认 `PODCHAT_PROXY`/`PODCHAT_NO_PROXY`/`PODCHAT_PROXY_DISABLE`、默认不继承系统代理变量并打迁移 WARN、三环单向棘轮 + per-chain 一次性 Agent 防 SSRF 与 DNS rebinding、跨 origin 严格剥头、全出口脱敏、TypeChecker AST C1~C6 静态守卫），`undici@8.14.1` 锁定进生产依赖与 `build-dist.mjs` external；同步落地 C13 刹车第三道闸（唯一同步写口 `engageChatBrake`、单调品牌代际 `BrakeEpoch`、6 准入点 Dekker 零 `await` 先注册后校验协议、`abortChatActivity` 先中止 `activeTurns` 再中止 `roundControllers`/`activeEntryVisions`/`activeGates`、在途 `< 1s` 真实断流并保留半截正文 `status:'aborted'`、`runGate` 刹车禁熔断用途档、`retry`/`continue` 刹车态返 `409 SAFE_MODE`、`vision.ts` 单飞引用计数零 `unhandledRejection`、`summarize`/`reflect` 读流超时与刹车禁新派发）。新增 `accept-outbound` 27 项 + `accept-brake-abort` 21 项，全量 144 套 4679 项。schema 不变 v14。**已打包签名并发布**（`releases/tag/v1.11.0`）。
 
 ## v1.10.0 · 2026-12-13
 

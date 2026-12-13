@@ -20,6 +20,7 @@ import { autoUnlockCandidates, unlockAuto } from './crypto/vault.js';
 import { getSetting } from './core/repo.js';
 import { readAutolockMinutes, shouldAutoLock } from './core/autolock.js';
 import { activateLan, lanUrls, localIPv4, readLanConfig } from './core/lan.js';
+import { logOutboundStartupStatus } from './core/outbound.js';
 
 /** ★ v0.21.21：版本号必须和 package.json 的 ersion 一致（发布脚本读它写 SHA256SUMS 旁边的说明） */
 
@@ -207,6 +208,7 @@ async function main(): Promise<void> {
   activateLan(binding, lanCfg.token, strictLoop);
 
   const port = await findFreePort(DEFAULT_PORT, 20, bindHost);
+  logOutboundStartupStatus();
   const app = buildFastify(port);
   registerRoutes(app, { version: VERSION, startedAt, port, instanceId });
 

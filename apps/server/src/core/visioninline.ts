@@ -419,8 +419,14 @@ export async function prepareVisionForTurn(args: {
   plan: InlinePlan;
   decision: VisionDecision;
   effective: VisionMode;
+  signal?: AbortSignal;
 }): Promise<{ described: number; failed: number }> {
-  const { picked, plan, decision, effective } = args;
+  const { picked, plan, decision, effective, signal } = args;
+  if (signal?.aborted) {
+    const e = new Error('出站请求已中止');
+    e.name = 'AbortError';
+    throw e;
+  }
   const cfg = readVisionConfig();
   if (!cfg.provider_id || !cfg.model_id) return { described: 0, failed: 0 };
 
@@ -449,7 +455,12 @@ export async function prepareVisionForTurn(args: {
   let described = 0;
   let failed = 0;
   for (const t of targets.slice(0, MAX_DEGRADED_DESCRIBE_PER_TURN)) {
-    const r = await describeOne(t.msgId, t.imageIndex);
+    if (signal?.aborted) {
+      const e = new Error('出站请求已中止');
+      e.name = 'AbortError';
+      throw e;
+    }
+    const r = await describeOne(t.msgId, t.imageIndex, { signal });
     if (r.ok) described += 1;
     else failed += 1;
   }

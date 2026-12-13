@@ -159,7 +159,7 @@ export interface Adapter {
   /** 连通性测试 */
   test(cfg: ProviderConfig): Promise<{ ok: boolean; detail: string; models?: string[] }>;
   /** 拉模型列表 */
-  listModels?(cfg: ProviderConfig): Promise<string[]>;
+  listModels?(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]>;
 }
 
 /**
@@ -181,11 +181,18 @@ export class ProviderError extends Error {
    *   adapter 解析出来塞这儿，turn 层据此自动降档重试一次 —— 不用人肉去猜每家上限。
    */
   maxTokensLimit?: number;
-  constructor(code: string, message: string, opts: { status?: number; detail?: string; maxTokensLimit?: number } = {}) {
+  /** ★ v1.11.0（R3a）：来自 OutboundError 的不可重试配置/策略错误（false 时禁止用途档回退或重试） */
+  retryable?: boolean;
+  constructor(
+    code: string,
+    message: string,
+    opts: { status?: number; detail?: string; maxTokensLimit?: number; retryable?: boolean } = {},
+  ) {
     super(message);
     this.code = code;
     this.status = opts.status;
     this.detail = opts.detail;
     this.maxTokensLimit = opts.maxTokensLimit;
+    this.retryable = opts.retryable;
   }
 }

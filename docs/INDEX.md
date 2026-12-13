@@ -1,6 +1,7 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-13 19:30**（by 知鱼 · v1.10.0：新增 `handoff/HANDOFF-20261213-v1.10.0.md` / `changelogs/CHANGELOG-v1.10.0.md` / `design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`；R2b 残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-14 02:00**（by 知鱼 · v1.11.0：新增 `handoff/HANDOFF-20261214-v1.11.0.md` / `changelogs/CHANGELOG-v1.11.0.md` / `design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r3a-outbound-abort.md`；R3a 出站请求统一收口 + C13 刹车第三道闸在途断流）
+> 上一轮（**v1.10.0**）：新增 `handoff/HANDOFF-20261213-v1.10.0.md` / `changelogs/CHANGELOG-v1.10.0.md` / `design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`；R2b 残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框
 > 上一轮（**v1.9.4**）：新增 `handoff/HANDOFF-20261213-v1.9.4.md` / `changelogs/CHANGELOG-v1.9.4.md`；R2a `core/turn.ts` 拆出 `core/turn/{types,stream-hop,tool-loop}.ts` + 流式残渣 O(N²) 增量守卫 `createStreamResidueGuard`
 > 上一轮（**v1.9.3**）：新增 `handoff/HANDOFF-20261212-v1.9.3.md` / `changelogs/CHANGELOG-v1.9.3.md` / `plans/20261212/PLAN-20261212-R1.5.md` / `reference/CONFIG.md`（生成物）/ `reference/c19/`；R1.5 插空池五件
 > 上一轮（**v1.9.2**）：新增 `plans/20261211/PLAN-20261211-remaining-roadmap.md`（v3 定稿）/ `reviews/20261212/REVIEW-20261212-roadmap.md` / `handoff/HANDOFF-20261212-方案定稿.md` / `changelogs/CHANGELOG-v1.9.2.md` / `handoff/HANDOFF-20261211-v1.9.2.md`；路由与设置页拆文件、残渣连续计数

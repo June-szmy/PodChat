@@ -59,25 +59,25 @@
 | ui.prefs.theme | light | 无 | apps/server/src/core/prefs.ts:47 |
 | ui.prefs.costUnit | cny | 无 | apps/server/src/core/prefs.ts:48 |
 | ui.prefs.toolCards | all | 无 | apps/server/src/core/prefs.ts:49 |
-| search.config.enabled | false | 无 | apps/server/src/core/websearch.ts:39 |
-| search.config.provider_id | null | 无 | apps/server/src/core/websearch.ts:40 |
-| search.config.maxResults | 5 | 1..50 | apps/server/src/core/websearch.ts:41 |
-| search.config.needContent | false | 无 | apps/server/src/core/websearch.ts:42 |
-| search.config.maxCallsPerTurn | 3 | 不小于 1 | apps/server/src/core/websearch.ts:43 |
-| search.config.timeoutMs | 20000 | 不小于 3000 | apps/server/src/core/websearch.ts:44 |
-| vision.config.mode | off | 无 | apps/server/src/core/vision.ts:57 |
-| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:58 |
-| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:59 |
-| vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:60 |
-| vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:61 |
-| vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:62 |
-| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:63 |
-| vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:64 |
-| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:65 |
-| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:66 |
-| vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:67 |
+| search.config.enabled | false | 无 | apps/server/src/core/websearch.ts:40 |
+| search.config.provider_id | null | 无 | apps/server/src/core/websearch.ts:41 |
+| search.config.maxResults | 5 | 1..50 | apps/server/src/core/websearch.ts:42 |
+| search.config.needContent | false | 无 | apps/server/src/core/websearch.ts:43 |
+| search.config.maxCallsPerTurn | 3 | 不小于 1 | apps/server/src/core/websearch.ts:44 |
+| search.config.timeoutMs | 20000 | 不小于 3000 | apps/server/src/core/websearch.ts:45 |
+| vision.config.mode | off | 无 | apps/server/src/core/vision.ts:58 |
+| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:59 |
+| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:60 |
+| vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:61 |
+| vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:62 |
+| vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:63 |
+| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:64 |
+| vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:65 |
+| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:66 |
+| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:67 |
+| vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:68 |
 
-## ③ 环境变量（process.env，19 个）
+## ③ 环境变量（process.env，22 个）
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
@@ -85,9 +85,9 @@
 | DATA_DIR | 未设置时 = appRoot()/data；相对路径按 appRoot() 解析 | 无 | apps/server/src/config.ts:54 |
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
-| PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:72 |
-| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1135 |
-| PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:339 |
+| PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:46 |
+| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1141 |
+| PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:340 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
 | PODCHAT_GREP_TOTAL_MS | 20000（毫秒） | 大于 0；否则回落 20000 | apps/server/src/core/grepfile.ts:35 |
 | PODCHAT_KEY_IN_DATA | 关；只认 1 | 无 | apps/server/src/config.ts:38 |
@@ -95,8 +95,11 @@
 | PODCHAT_MOCK_CHUNK_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:222 |
 | PODCHAT_MOCK_DELAY_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:174 |
 | PODCHAT_NO_BROWSER | 开浏览器；只认 1 才不打开 | 无 | scripts/portable/launcher.mjs:168 |
+| PODCHAT_NO_PROXY | 空（逗号分隔主机/后缀/IPv4 CIDR 豁免列表；默认不继承系统 NO_PROXY） | 无（仅支持 IPv4 CIDR，其余 / 项保守忽略并打一次性 WARN） | apps/server/src/core/outbound.ts:765 |
 | PODCHAT_PDF_TIMEOUT_MS | 30000（毫秒） | 大于 0；否则回落 30000 | apps/server/src/core/pdftext.ts:32 |
-| PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/core/seed.ts:56 |
+| PODCHAT_PROXY | 空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN） | 仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连 | apps/server/src/core/outbound.ts:764 |
+| PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:766 |
+| PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/core/brake-control.ts:34 |
 | PODCHAT_UTILITY_CIRCUIT_MS | 600000（毫秒） | 不小于 1000 | apps/server/src/core/utility.ts:32 |
 | PORT | 2333 | 无 | apps/server/src/config.ts:98 |
 | XDG_CONFIG_HOME | 未设置时 configHome 回落 os.homedir()/.config（非 Windows/macOS） | 无 | apps/server/src/config.ts:41 |

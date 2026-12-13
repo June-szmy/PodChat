@@ -169,13 +169,14 @@ async function describeFallback(
   name: string | undefined,
   existingDesc: string | null,
   why: string,
+  signal?: AbortSignal,
 ): Promise<ViewImageResult | null> {
   if (existingDesc) {
     return { ok: true, mode: 'described', msgId, imageIndex: idx, name, text: `${why}；这是之前的识图描述：${existingDesc}`, charged: false, cached: true };
   }
   const cfg = readVisionConfig();
   if (!visionReady(cfg)) return null;
-  const r = await describeOne(msgId, idx);
+  const r = await describeOne(msgId, idx, { signal });
   if (!r.ok || !r.text) return null;
   return {
     ok: true,
@@ -204,8 +205,9 @@ export async function viewImage(args: {
   inContext?: Set<string>;
   state: ViewImageState;
   maxPerTurn: number;
+  signal?: AbortSignal;
 }): Promise<ViewImageResult> {
-  const { chatId, rawId, index, capable, state } = args;
+  const { chatId, rawId, index, capable, state, signal } = args;
   const resolved = resolveMessageRef(chatId, rawId);
   if (!resolved.ok) return { ok: false, mode: 'error', error: resolved.error, code: resolved.code };
   const msg = getMessage(resolved.id);
@@ -299,7 +301,7 @@ export async function viewImage(args: {
     // 洞⑧：单张 & 总量都当场判
     const b64Bytes = b64Of(blobMeta.bytes);
     if (blobMeta.bytes > MAX_INLINE_IMAGE_BYTES) {
-      const fallback = await describeFallback(msg.id, idx, att.name, desc, '原图太大（超过单张上限），没带原图');
+      const fallback = await describeFallback(msg.id, idx, att.name, desc, '原图太大（超过单张上限），没带原图', signal);
       if (fallback) return fallback;
       return {
         ok: false,
@@ -311,7 +313,7 @@ export async function viewImage(args: {
       };
     }
     if (state.injectedBytes + b64Bytes > MAX_INLINE_TOTAL_BYTES) {
-      const fallback = await describeFallback(msg.id, idx, att.name, desc, '本轮原图总字节已到上限，没带原图');
+      const fallback = await describeFallback(msg.id, idx, att.name, desc, '本轮原图总字节已到上限，没带原图', signal);
       if (fallback) return fallback;
       return {
         ok: false,
@@ -353,7 +355,7 @@ export async function viewImage(args: {
   if (!visionReady(cfg)) {
     return { ok: false, mode: 'error', error: '没有可用的识图模型，这张我看不了（可以让用户重新发一次，或者先配识图模型）', code: 'no_config' };
   }
-  const r = await describeOne(msg.id, idx);
+  const r = await describeOne(msg.id, idx, { signal });
   if (!r.ok || !r.text) {
     return { ok: false, mode: 'error', error: `识图失败：${String(r.failure ?? 'unknown')}`, code: 'vlm_failed' };
   }

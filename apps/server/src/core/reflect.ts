@@ -9,7 +9,7 @@ import { getAgent, getChat, getSetting, listMembers, setSetting, visibleMessages
 import { resolvePrimaryModel } from './modeltier.js';
 import { insertMemory, replaceMemory, dedupe, supersedeMemory, bumpMemory, retrieve } from './memory.js';
 import { userName } from './user.js';
-import { sendBackgroundTemperature } from './limits.js';
+import { readTurnTimeoutMs, sendBackgroundTemperature } from './limits.js';
 import type { Agent, Chat } from './types.js';
 
 // ★★ v0.21.12：反思**全局开关**（六月拍板）。存 `settings['llm.reflect_enabled']`（'1'/'0'，默认开）。
@@ -316,8 +316,14 @@ export async function reflect(chatId: string, opts: { source: ReflectSource; age
   let tin = 0;
   let tout = 0;
   try {
+    const bgTimeoutMs = Math.max(60_000, readTurnTimeoutMs());
     for await (const chunk of adapter.stream(
-      { model: choice.modelId, messages: [{ role: 'user', content: prompt }], params: { max_tokens: 900, ...(sendBackgroundTemperature() ? { temperature: 0.4 } : {}) } },
+      {
+        model: choice.modelId,
+        messages: [{ role: 'user', content: prompt }],
+        params: { max_tokens: 900, ...(sendBackgroundTemperature() ? { temperature: 0.4 } : {}) },
+        signal: AbortSignal.timeout(bgTimeoutMs),
+      },
       cfg,
     )) {
       if (chunk.delta) raw += chunk.delta;

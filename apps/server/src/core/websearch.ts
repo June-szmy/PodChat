@@ -19,6 +19,7 @@
 import { getProvider, getSetting, setSetting } from './repo.js';
 import { providerConfig } from '../providers/index.js';
 import { recordCost } from './cost.js';
+import { OutboundError, outboundText, sanitizeErrorText } from './outbound.js';
 import type { ToolSchema } from '../providers/types.js';
 
 // ---------------------------------------------------------------- 配置
@@ -142,13 +143,19 @@ function apiBase(cfg: ProviderConfigLike): string {
 }
 
 interface ProviderConfigLike {
+  id?: string;
   kind: string;
   baseUrl: string;
   apiKey: string | null;
   extra: Record<string, unknown>;
 }
 
-async function callTool(path: '/tools/search' | '/tools/fetch', body: Record<string, unknown>, cfg: SearchConfig): Promise<{ ok: boolean; json?: unknown; error?: string; ms: number; status: number }> {
+async function callTool(
+  path: '/tools/search' | '/tools/fetch',
+  body: Record<string, unknown>,
+  cfg: SearchConfig,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; json?: unknown; error?: string; ms: number; status: number }> {
   const t0 = Date.now();
   if (!cfg.provider_id) return { ok: false, error: '未配置搜索 provider', ms: 0, status: 0 };
   let prov: ProviderConfigLike;
@@ -160,31 +167,54 @@ async function callTool(path: '/tools/search' | '/tools/fetch', body: Record<str
   if (!prov.apiKey) return { ok: false, error: '搜索 provider 没有 key（或未解锁）', ms: Date.now() - t0, status: 0 };
 
   const url = `${apiBase(prov)}${path}`;
+  const secrets = [prov.apiKey];
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${prov.apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(cfg.timeoutMs),
-    });
-    const text = await res.text();
+    const res = await outboundText(
+      url,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${prov.apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
+      },
+      {
+        purpose: path === '/tools/fetch' ? 'web_fetch' : 'web_search',
+        providerId: prov.id ?? cfg.provider_id,
+        providerKind: prov.kind,
+        timeoutMs: cfg.timeoutMs,
+        redactSecrets: secrets,
+      },
+    );
+    const text = res.text;
     const ms = Date.now() - t0;
     if (!res.ok) {
       // 402 余额不足 / 429 限速 / 5xx —— 都给模型一句话，别抛
       let msg = `HTTP ${res.status}`;
       try {
         const j = JSON.parse(text) as { error?: { message?: string } };
-        if (j?.error?.message) msg = `${msg}: ${j.error.message.slice(0, 120)}`;
+        if (j?.error?.message) msg = `${msg}: ${sanitizeErrorText(j.error.message.slice(0, 120), secrets)}`;
       } catch {
-        msg = `${msg}: ${text.slice(0, 120)}`;
+        msg = `${msg}: ${sanitizeErrorText(text.slice(0, 120), secrets)}`;
       }
       return { ok: false, error: msg, ms, status: res.status };
     }
     return { ok: true, json: JSON.parse(text), ms, status: res.status };
   } catch (e) {
+    if (e instanceof OutboundError) {
+      if (e.abortCause === 'external' || e.code === 'ABORTED') throw e;
+      if (e.abortCause === 'timeout' || e.code === 'TIMEOUT') {
+        return { ok: false, error: `搜索超时（${cfg.timeoutMs}ms）`, ms: Date.now() - t0, status: 0 };
+      }
+      return { ok: false, error: e.message, ms: Date.now() - t0, status: 0 };
+    }
     const err = e as Error;
+    if (signal?.aborted) {
+      const abortErr = new Error('出站请求已中止');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const isAbort = err.name === 'AbortError' || /abort/i.test(err.message ?? '');
-    return { ok: false, error: isAbort ? `搜索超时（${cfg.timeoutMs}ms）` : err.message, ms: Date.now() - t0, status: 0 };
+    return { ok: false, error: isAbort ? `搜索超时（${cfg.timeoutMs}ms）` : sanitizeErrorText(err.message, secrets), ms: Date.now() - t0, status: 0 };
   }
 }
 
@@ -194,14 +224,14 @@ async function callTool(path: '/tools/search' | '/tools/fetch', body: Record<str
  */
 export async function searchWeb(
   query: string,
-  opts: { count?: number; cfg?: SearchConfig } = {},
+  opts: { count?: number; cfg?: SearchConfig; signal?: AbortSignal } = {},
 ): Promise<{ ok: boolean; results?: SearchItem[]; error?: string; ms: number; cost: number }> {
   const cfg = opts.cfg ?? readSearchConfig();
   const q = String(query ?? '').trim();
   if (!q) return { ok: false, error: 'query 不能为空', ms: 0, cost: 0 };
 
   const count = Math.min(20, Math.max(1, Number(opts.count ?? cfg.maxResults) || cfg.maxResults));
-  const r = await callTool('/tools/search', { query: q, count, need_content: cfg.needContent }, cfg);
+  const r = await callTool('/tools/search', { query: q, count, need_content: cfg.needContent }, cfg, opts.signal);
 
   // 搜索按**成功请求次数**计费（千次 5 元）；失败/空结果不计费
   let cost = 0;
@@ -242,12 +272,12 @@ export async function searchWeb(
 }
 
 /** 抓一个网页的正文（Markdown） */
-export async function fetchPage(url: string, opts: { cfg?: SearchConfig } = {}): Promise<{ ok: boolean; title?: string; content?: string; error?: string; ms: number; cost: number }> {
+export async function fetchPage(url: string, opts: { cfg?: SearchConfig; signal?: AbortSignal } = {}): Promise<{ ok: boolean; title?: string; content?: string; error?: string; ms: number; cost: number }> {
   const cfg = opts.cfg ?? readSearchConfig();
   const u = String(url ?? '').trim();
   if (!/^https?:\/\//i.test(u)) return { ok: false, error: 'url 必须是 http/https 开头', ms: 0, cost: 0 };
 
-  const r = await callTool('/tools/fetch', { url: u }, cfg);
+  const r = await callTool('/tools/fetch', { url: u }, cfg, opts.signal);
   if (!r.ok) return { ok: false, error: r.error, ms: r.ms, cost: 0 };
   const j = r.json as { title?: string; content?: string };
   const content = String(j?.content ?? '');
@@ -307,7 +337,12 @@ export interface WebToolOutcome {
  * ★ 任何失败都包装成 `{ok:false, error}` 返回，**绝不抛** ——
  *   搜索是锦上添花，它挂了不能把整轮对话带崩（DESIGN §23.8）。
  */
-export async function runWebTool(name: string, args: Record<string, unknown>, budget: { used: number; max: number }): Promise<WebToolOutcome> {
+export async function runWebTool(
+  name: string,
+  args: Record<string, unknown>,
+  budget: { used: number; max: number },
+  signal?: AbortSignal,
+): Promise<WebToolOutcome> {
   if (budget.used >= budget.max) {
     return {
       name,
@@ -320,7 +355,7 @@ export async function runWebTool(name: string, args: Record<string, unknown>, bu
 
   if (name === 'web_search') {
     const query = String(args.query ?? '').trim();
-    const r = await searchWeb(query, { count: typeof args.count === 'number' ? args.count : undefined });
+    const r = await searchWeb(query, { count: typeof args.count === 'number' ? args.count : undefined, signal });
     if (!r.ok) {
       return { name, ok: false, brief: `web_search("${query.slice(0, 20)}") 失败：${r.error}`, result: { error: r.error } };
     }
@@ -334,7 +369,7 @@ export async function runWebTool(name: string, args: Record<string, unknown>, bu
 
   if (name === 'web_fetch') {
     const url = String(args.url ?? '').trim();
-    const r = await fetchPage(url);
+    const r = await fetchPage(url, { signal });
     if (!r.ok) {
       return { name, ok: false, brief: `web_fetch 失败：${r.error}`, result: { error: r.error } };
     }

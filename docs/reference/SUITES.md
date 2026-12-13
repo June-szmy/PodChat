@@ -149,5 +149,7 @@
 | v1.9.3 配置项真源表（重生成逐字节一致 / 28 规则键 / clamp 实测 / 19 环境变量三边相等 / 格式） | 10 | `scripts/accept-config-doc.mjs` |
 | v1.9.4 turn.ts 拆分与流式残渣守卫（目录结构 / re-export / 相对路径 / createStreamResidueGuard 边界与 O(N)） | 21 | `scripts/accept-turn-split.mjs` |
 | v1.10.0 残渣解析恢复执行（线性扫描器 / 仅 L0 零费只读 / 强制文本回灌 / 400·422 降级 / 通用审计写入器） | 24 | `scripts/accept-residue-recover.mjs` |
+| v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫） | 27 | `scripts/accept-outbound.mjs` |
+| v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数） | 21 | `scripts/accept-brake-abort.mjs` |
 
-**合计：142 套 / 4631 项**
+**合计：144 套 / 4679 项**

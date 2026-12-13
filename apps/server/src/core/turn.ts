@@ -28,38 +28,12 @@ import { RESIDUE_ALERT_STREAK, streakAfter, stripToolResidue } from './residue.j
 import { logResidueAudit } from './audit.js';
 import { readToolBudget } from './budgets.js';
 import { readVisionConfig, visionReady } from './vision.js';
+import { abortBeforeStream, isChatBraked } from './brake-control.js';
 import { newViewImageState } from './viewimage.js';
 import { resolveVisionMode, type VisionDecision } from './visionmode.js';
-import {
-  buildContentParts,
-  collectWindowImages,
-  countInlineCandidates,
-  diffOutOfContext,
-  planInlineImages,
-  prepareVisionForTurn,
-  type InlinePlan,
-} from './visioninline.js';
-import {
-  EXTRA_CLOSE,
-  EXTRA_OPEN,
-  runToolLoop,
-  SHARED_CLOSE,
-  SHARED_OPEN,
-  startsWithPass,
-  UNTRUSTED_CLOSE,
-  UNTRUSTED_OPEN,
-  wrapExtra,
-  wrapShared,
-  wrapUntrusted,
-} from './turn/tool-loop.js';
-import {
-  REASONING_KEEP_CHARS,
-  type TurnLoopDeps,
-  type TurnLoopState,
-  type TurnOptions,
-  type TurnOutcome,
-  type TurnResult,
-} from './turn/types.js';
+import { buildContentParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
+import { EXTRA_CLOSE, EXTRA_OPEN, runToolLoop, SHARED_CLOSE, SHARED_OPEN, startsWithPass, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, wrapExtra, wrapShared, wrapUntrusted } from './turn/tool-loop.js';
+import { REASONING_KEEP_CHARS, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
 
 export { startsWithPass, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, wrapUntrusted, SHARED_OPEN, SHARED_CLOSE, EXTRA_OPEN, EXTRA_CLOSE, wrapShared, wrapExtra };
 export type { TurnOptions, TurnOutcome, TurnResult };
@@ -75,7 +49,7 @@ function markTurn(msgId: string, label: string, extra: Record<string, unknown> =
   console.log(`[turn ${msgId.slice(-6)} +${Date.now() - t0}ms] ${label} ${JSON.stringify(extra)}`);
 }
 
-const activeTurns = new Map<string, AbortController>();
+const activeTurns = new Map<string, { controller: AbortController; chatId: string }>();
 
 /**
  * ★★ v1.9.2：连续残渣计数（键 = `chatId:agentId`，值 = 连续次数）。
@@ -84,10 +58,20 @@ const activeTurns = new Map<string, AbortController>();
 const residueStreakMap = new Map<string, number>();
 
 export function abortTurn(msgId: string): boolean {
-  const c = activeTurns.get(msgId);
-  if (!c) return false;
-  c.abort();
+  const entry = activeTurns.get(msgId);
+  if (!entry) return false;
+  entry.controller.abort();
   return true;
+}
+
+export function abortTurnsForChat(chatId: string): string[] {
+  const aborted: string[] = [];
+  for (const [msgId, entry] of activeTurns) {
+    if (entry.chatId !== chatId || entry.controller.signal.aborted) continue;
+    entry.controller.abort();
+    aborted.push(msgId);
+  }
+  return aborted;
 }
 
 export function activeTurnCount(): number {
@@ -103,6 +87,23 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const { chat, agent, msgId, roundToken } = opts;
   const t0 = Date.now();
   const sessionId = opts.sessionId;
+  const controller = new AbortController();
+  activeTurns.set(msgId, { controller, chatId: chat.id });
+  if (isChatBraked(chat.id, opts.brakeEpoch)) {
+    if (activeTurns.get(msgId)?.controller === controller) activeTurns.delete(msgId);
+    return abortBeforeStream(chat.id, agent.id, msgId);
+  }
+  const onOuterAbort = () => controller.abort();
+  opts.signal?.addEventListener('abort', onOuterAbort, { once: true });
+  const releasePreStream = () => {
+    opts.signal?.removeEventListener('abort', onOuterAbort);
+    if (activeTurns.get(msgId)?.controller === controller) activeTurns.delete(msgId);
+  };
+  if (opts.signal?.aborted) {
+    controller.abort();
+    releasePreStream();
+    return abortBeforeStream(chat.id, agent.id, msgId);
+  }
 
   const agentProvider = agent.provider_id;
   /**
@@ -149,6 +150,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     folded = true;
   }
   if (!agentProvider || !model) {
+    releasePreStream();
     updateMessageStatus(msgId, 'error');
     emit({ t: 'message_status', chatId: chat.id, msgId, status: 'error', reason: '该 agent 未配置 provider/model' });
     return { ok: false, status: 'error', text: '', usage: null, pass: false, error: { code: 'NO_PROVIDER', message: '未配置 provider/model' } };
@@ -184,6 +186,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     }
   })();
   if (!providerRow) {
+    releasePreStream();
     return { ok: false, status: 'error', text: '', usage: null, pass: false, error: { code: 'NO_CONFIG', message: 'provider 配置不可用' } };
   }
 
@@ -310,9 +313,18 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     };
     visionPlan = planInlineImages({ picked: ctx.picked, roundTokens, agentId: agent.id, decision: visionDecision, cfg: visionCfg });
     if (visionPlan.hasCandidates) {
-      // 懒跑：盲 agent 补全部候选；能看的 agent 只补被丢的那几张（超限/被拒）
-      const prep = await prepareVisionForTurn({ picked: ctx.picked, plan: visionPlan, decision: visionDecision, effective: visionDecision.effective });
-      visionPrepareFailed += prep.failed;
+      try {
+        const prep = await prepareVisionForTurn({ picked: ctx.picked, plan: visionPlan, decision: visionDecision, effective: visionDecision.effective, signal: controller.signal });
+        visionPrepareFailed += prep.failed;
+      } catch (e) {
+        const err = e as { name?: string; code?: string };
+        if (controller.signal.aborted || err.name === 'AbortError' || err.code === 'ABORTED') {
+          releasePreStream();
+          return abortBeforeStream(chat.id, agent.id, msgId);
+        }
+        throw e;
+      }
+      if (controller.signal.aborted || isChatBraked(chat.id, opts.brakeEpoch)) { releasePreStream(); return abortBeforeStream(chat.id, agent.id, msgId); }
       ctx = buildCtx(new Map(visionPlan.status));
       attach(ctx);
     }
@@ -395,10 +407,10 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     });
   }
 
-  const controller = new AbortController();
-  activeTurns.set(msgId, controller);
-  const onOuterAbort = () => controller.abort();
-  opts.signal?.addEventListener('abort', onOuterAbort, { once: true });
+  if (controller.signal.aborted || isChatBraked(chat.id, opts.brakeEpoch)) {
+    releasePreStream();
+    return abortBeforeStream(chat.id, agent.id, msgId);
+  }
 
   turnStarts.set(msgId, Date.now());
   let timer: NodeJS.Timeout | null = null;
@@ -696,7 +708,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
      *   带一次身份比对：万一以后有人让重试/续写复用同一个 msgId，
      *   旧 turn 的 finally 就不会把新 turn 的条目删掉（今天两条路都是新建 newId，属保险）。
      */
-    if (activeTurns.get(msgId) === controller) activeTurns.delete(msgId);
+    if (activeTurns.get(msgId)?.controller === controller) activeTurns.delete(msgId);
     /** ★ v1.9.3：计时起点也摘掉 —— 同上，Map 只进不出就是泄漏；这里不需要身份比对（每轮一个新 msgId） */
     turnStarts.delete(msgId);
     emit({ t: 'typing', chatId: chat.id, agentId: agent.id, on: false });

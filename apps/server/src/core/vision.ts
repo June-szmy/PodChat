@@ -23,6 +23,7 @@ import { isVisionMode, type VisionMode, type VisionDropReason } from './visionmo
 import { resolveBlob } from '../media/blobs.js';
 import { providerConfig } from '../providers/index.js';
 import { recordCost } from './cost.js';
+import { OutboundError, outboundJson, sanitizeErrorText } from './outbound.js';
 import { getDb } from '../db/index.js';
 
 // ---------------------------------------------------------------- 配置
@@ -305,7 +306,10 @@ function readImageBytes(blobHash: string): { bytes: Buffer; mime: string } | nul
  *   缓存键里加 prompt 哈希也行，但那样每换一次 prompt 就多一份缓存，
  *   而起名是低频操作（用户点一次「让 AI 起名」），不值得为它扩缓存维度。
  */
-export async function callVision(blobHash: string, opts: { force?: boolean; prompt?: string } = {}): Promise<DescribeResult> {
+export async function callVision(
+  blobHash: string,
+  opts: { force?: boolean; prompt?: string; signal?: AbortSignal } = {},
+): Promise<DescribeResult> {
   const cfg = readVisionConfig();
   if (!visionReady(cfg)) return { ok: false, failure: 'no_config' };
 
@@ -352,27 +356,35 @@ export async function callVision(blobHash: string, opts: { force?: boolean; prom
     ],
   };
 
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), cfg.timeoutMs);
+  const secrets = prov.apiKey ? [prov.apiKey] : [];
   try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(prov.apiKey ? { Authorization: `Bearer ${prov.apiKey}` } : {}),
-        ...((prov.extra.headers as Record<string, string> | undefined) ?? {}),
-      },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      return { ok: false, failure: 'error', detail: `HTTP ${res.status} ${t.slice(0, 160)}` };
-    }
-    const json = (await res.json()) as {
+    const res = await outboundJson<{
       choices?: { message?: { content?: unknown } }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
-    };
+    }>(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(prov.apiKey ? { Authorization: `Bearer ${prov.apiKey}` } : {}),
+          ...((prov.extra.headers as Record<string, string> | undefined) ?? {}),
+        },
+        body: JSON.stringify(body),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+      {
+        purpose: 'vision',
+        providerId: prov.id,
+        providerKind: prov.kind,
+        timeoutMs: cfg.timeoutMs,
+        redactSecrets: secrets,
+      },
+    );
+    if (!res.ok) {
+      return { ok: false, failure: 'error', detail: `HTTP ${res.status} ${sanitizeErrorText(res.text.slice(0, 160), secrets)}` };
+    }
+    const json = res.json ?? {};
     const raw = json.choices?.[0]?.message?.content;
     // 有的兼容端点会回 content 数组（多模态输出），这里两种都收
     const text =
@@ -391,10 +403,20 @@ export async function callVision(blobHash: string, opts: { force?: boolean; prom
       tokensOut: json.usage?.completion_tokens ?? 0,
     };
   } catch (e) {
+    if (e instanceof OutboundError) {
+      if (e.abortCause === 'external' || e.code === 'ABORTED') throw e;
+      if (e.abortCause === 'timeout' || e.code === 'TIMEOUT') {
+        return { ok: false, failure: 'timeout', detail: e.message };
+      }
+      return { ok: false, failure: 'error', detail: e.message };
+    }
+    if (opts.signal?.aborted) {
+      const abortErr = new Error('出站请求已中止');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const isAbort = (e as Error).name === 'AbortError' || /abort/i.test((e as Error).message ?? '');
-    return { ok: false, failure: isAbort ? 'timeout' : 'error', detail: (e as Error).message };
-  } finally {
-    clearTimeout(timer);
+    return { ok: false, failure: isAbort ? 'timeout' : 'error', detail: sanitizeErrorText((e as Error).message, secrets) };
   }
 }
 
@@ -505,7 +527,7 @@ export const VLM_SKIP_KINDS = new Set(['sticker']);
 
 export async function describeAttachments(
   messageId: string,
-  opts: { force?: boolean; budget?: { remaining: number } } = {},
+  opts: { force?: boolean; budget?: { remaining: number }; signal?: AbortSignal } = {},
 ): Promise<{ described: number; cached: number; failed: number; placeholders: string[]; skipped?: string }> {
   const msg = getMessage(messageId);
   if (!msg) return { described: 0, cached: 0, failed: 0, placeholders: [] };
@@ -524,6 +546,9 @@ export async function describeAttachments(
   let spent = 0;
 
   for (const att of atts) {
+    if (opts.signal?.aborted) {
+      throw new OutboundError('ABORTED', '识图已中止', { retryable: false, abortCause: 'external' });
+    }
     const animated = isAnimated(att.mime ?? '');
     // 本轮预算（不传就按配置的上限）
     const cap = opts.budget?.remaining ?? cfg.maxPerTurn;
@@ -533,7 +558,7 @@ export async function describeAttachments(
       continue;
     }
 
-    const r = await callVision(att.blob, { force: opts.force });
+    const r = await callVision(att.blob, { force: opts.force, signal: opts.signal });
     if (r.ok && r.text) {
       spent++;
       if (r.cached) cached++;
@@ -581,8 +606,44 @@ export function imageTextOf(m: Message): string[] {
 
 // ---------------------------------------------------------------- 按图懒跑（v0.21 self 档）
 
-/** singleflight：同一张图 + 同一个识图模型，并发只发一次 VLM（失败也要释放） */
-const inflightDescribe = new Map<string, Promise<{ ok: boolean; text?: string; cached?: boolean; failure?: DescribeFailure }>>();
+/**
+ * ★ v1.11.0（R3a）：引用计数单飞表。
+ *   - 键 = `blobHash::provider_id::model_id`（隔离不同 provider 配置）
+ *   - 底层独立持 `controller`，不绑任一调用方外部信号
+ *   - 等待者通过 raceWithAbort 脱身并幂等 waiters--；归零时先置 closed=true 按身份摘表再 abort 底层
+ *   - 建好即挂 promise.catch(noop) 杜绝归零 abort 产生 unhandledRejection
+ */
+interface InflightVision {
+  controller: AbortController;
+  promise: Promise<DescribeResult>;
+  waiters: number;
+  closed: boolean;
+}
+
+const inflightDescribe = new Map<string, InflightVision>();
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new OutboundError('ABORTED', '识图已中止', { retryable: false, abortCause: 'external' }));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new OutboundError('ABORTED', '识图已中止', { retryable: false, abortCause: 'external' }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 /**
  * 给**一张图**跑识图并写回 `body.imageText[imageIndex]`。
@@ -594,8 +655,11 @@ const inflightDescribe = new Map<string, Promise<{ ok: boolean; text?: string; c
 export async function describeOne(
   messageId: string,
   imageIndex: number,
-  opts: { force?: boolean; budget?: { remaining: number } } = {},
+  opts: { force?: boolean; budget?: { remaining: number }; signal?: AbortSignal } = {},
 ): Promise<{ ok: boolean; text?: string; cached?: boolean; failure?: DescribeFailure; detail?: string }> {
+  if (opts.signal?.aborted) {
+    throw new OutboundError('ABORTED', '识图已中止', { retryable: false, abortCause: 'external' });
+  }
   const msg = getMessage(messageId);
   if (!msg) return { ok: false, failure: 'read_failed' };
   if (VLM_SKIP_KINDS.has(msg.kind)) return { ok: false, failure: 'not_image' };
@@ -606,51 +670,88 @@ export async function describeOne(
   const cfg = readVisionConfig();
   if (!visionReady(cfg)) return { ok: false, failure: 'no_config' };
 
-  const key = `${att.blob}::${cfg.model_id}`;
-  const existing = inflightDescribe.get(key);
-  if (existing && !opts.force) {
-    const r = await existing;
-    return r.ok ? { ...r, cached: true } : r;
+  const key = `${att.blob}::${cfg.provider_id}::${cfg.model_id}`;
+  let joinedExisting = false;
+  let entry = inflightDescribe.get(key);
+  if (entry && !entry.closed && !opts.force) {
+    entry.waiters += 1;
+    joinedExisting = true;
+  } else {
+    const controller = new AbortController();
+    const created: InflightVision = {
+      controller,
+      promise: Promise.resolve({ ok: false, failure: 'error' }),
+      waiters: 1,
+      closed: false,
+    };
+    created.promise = (async () => {
+      const r = await callVision(att.blob, { force: opts.force, signal: controller.signal });
+      if (controller.signal.aborted) {
+        throw new OutboundError('ABORTED', '识图已中止', { retryable: false, abortCause: 'external' });
+      }
+      if (!r.ok || !r.text) return r;
+      // 命中缓存的不再记账/落缓存；被中止绝不记账/落缓存
+      let cost = r.cost ?? 0;
+      if (!r.cached) {
+        cost = recordCost({
+          kind: 'vision',
+          providerId: cfg.provider_id,
+          modelId: cfg.model_id,
+          tokensIn: r.tokensIn ?? 0,
+          tokensOut: r.tokensOut ?? 0,
+          detail: `vision ${att.blob.slice(0, 8)}`,
+        }).cost;
+        cachePut({
+          blobHash: att.blob,
+          modelId: cfg.model_id!,
+          providerId: cfg.provider_id,
+          text: r.text,
+          tokensIn: r.tokensIn ?? 0,
+          tokensOut: r.tokensOut ?? 0,
+          cost,
+          cacheLimit: cfg.cacheLimit,
+        });
+      }
+      return r;
+    })().finally(() => {
+      created.closed = true;
+      if (inflightDescribe.get(key) === created) inflightDescribe.delete(key);
+    });
+    // ★ 兜底吞掉归零 abort 产生的拒绝，杜绝 unhandledRejection
+    created.promise.catch(() => undefined);
+    inflightDescribe.set(key, created);
+    entry = created;
   }
 
-  const task = (async () => {
-    const r = await callVision(att.blob, { force: opts.force });
-    if (!r.ok || !r.text) return r;
-    // 命中缓存的不再记账/落缓存
-    let cost = r.cost ?? 0;
-    if (!r.cached) {
-      cost = recordCost({
-        kind: 'vision',
-        providerId: cfg.provider_id,
-        modelId: cfg.model_id,
-        tokensIn: r.tokensIn ?? 0,
-        tokensOut: r.tokensOut ?? 0,
-        detail: `vision ${att.blob.slice(0, 8)}`,
-      }).cost;
-      cachePut({
-        blobHash: att.blob,
-        modelId: cfg.model_id!,
-        providerId: cfg.provider_id,
-        text: r.text,
-        tokensIn: r.tokensIn ?? 0,
-        tokensOut: r.tokensOut ?? 0,
-        cost,
-        cacheLimit: cfg.cacheLimit,
-      });
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    entry!.waiters = Math.max(0, entry!.waiters - 1);
+    if (entry!.waiters === 0 && !entry!.closed) {
+      entry!.closed = true;
+      if (inflightDescribe.get(key) === entry) inflightDescribe.delete(key);
+      entry!.controller.abort();
     }
-    // ★ 只填空位，不整段覆盖（别的图可能已经描述过）
-    const fresh = getMessage(messageId);
-    const list = Array.isArray(fresh?.body.imageText) ? [...(fresh!.body.imageText as string[])] : [];
-    while (list.length < atts.length) list.push('');
-    list[imageIndex] = withAnimated(`[图片：${r.text}]`, isAnimated(att.mime ?? ''));
-    patchMessageBody(messageId, { imageText: list });
-    return r;
-  })().finally(() => {
-    inflightDescribe.delete(key);
-  });
+  };
 
-  inflightDescribe.set(key, task);
-  return task;
+  try {
+    const r = await raceWithAbort(entry.promise, opts.signal);
+    if (opts.signal?.aborted) {
+      throw new OutboundError('ABORTED', '识图已中止', { retryable: false, abortCause: 'external' });
+    }
+    if (r.ok && r.text) {
+      // ★ 每个未中止等待者各自填空位，不整段覆盖（别的图可能已经描述过）
+      const fresh = getMessage(messageId);
+      const list = Array.isArray(fresh?.body.imageText) ? [...(fresh!.body.imageText as string[])] : [];
+      while (list.length < atts.length) list.push('');
+      list[imageIndex] = withAnimated(`[图片：${r.text}]`, isAnimated(att.mime ?? ''));
+      patchMessageBody(messageId, { imageText: list });
+    }
+    return joinedExisting && r.ok ? { ...r, cached: true } : r;
+  } finally {
+    release();
+  }
 }
 
 /** 后台异步跑，不阻塞主流程（失败吞掉，占位已经写进去了） */

@@ -4,6 +4,7 @@
 // Executive Produced by June
 import { ProviderError } from './types.js';
 import type { Adapter, Capabilities, ChatMessage, ProviderConfig, StreamChunk, StreamDebug, StreamRequest, ToolCall, ToolSchema } from './types.js';
+import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, type UndiciResponse } from '../core/outbound.js';
 
 export interface OpenAiCompatOptions {
   /** 默认模型上下文窗口（可被 models 表覆盖） */
@@ -131,25 +132,41 @@ export class OpenAiCompatAdapter implements Adapter {
       body.tool_choice = 'auto';
     }
 
-    let res: Response;
+    const secrets = cfg.apiKey ? [cfg.apiKey] : [];
+    let res: UndiciResponse;
     try {
-      res = await fetch(this.url(cfg, '/chat/completions'), {
-        method: 'POST',
-        headers: this.headers(cfg),
-        body: JSON.stringify(body),
-        signal: req.signal,
-      });
+      res = await outboundFetch(
+        this.url(cfg, '/chat/completions'),
+        {
+          method: 'POST',
+          headers: this.headers(cfg),
+          body: JSON.stringify(body),
+          signal: req.signal,
+        },
+        {
+          purpose: 'llm_stream',
+          providerId: cfg.id,
+          providerKind: cfg.kind,
+          redactSecrets: secrets,
+        },
+      );
     } catch (e) {
+      if (e instanceof OutboundError) {
+        if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+        const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
+        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+      }
       const err = e as Error & { name?: string };
-      if (err.name === 'AbortError') throw new ProviderError('ABORTED', '用户中断');
-      throw new ProviderError('NETWORK', `连不上 provider：${err.message}`);
+      if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+      throw new ProviderError('NETWORK', `连不上 provider：${sanitizeErrorText(err.message, secrets)}`);
     }
 
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => '');
+      const safeDetail = sanitizeErrorText(text.slice(0, 800), secrets);
       throw new ProviderError(httpErrorCode(res.status), `provider 返回 ${res.status}`, {
         status: res.status,
-        detail: text.slice(0, 800),
+        detail: safeDetail,
         ...parseMaxTokensLimit(text),
       });
     }
@@ -195,101 +212,109 @@ export class OpenAiCompatAdapter implements Adapter {
       tailTruncated = true;
     };
 
-    while (true) {
-      let chunk: { done: boolean; value?: Uint8Array };
-      try {
-        chunk = await reader.read();
-      } catch (e) {
-        const err = e as Error & { name?: string };
-        if (err.name === 'AbortError') throw new ProviderError('ABORTED', '用户中断');
-        throw new ProviderError('STREAM', `读流失败：${err.message}`);
-      }
-      if (chunk.done) break;
-      buf += decoder.decode(chunk.value, { stream: true });
-
-      let idx: number;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).replace(/\r$/, '');
-        buf = buf.slice(idx + 1);
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') continue;
-        debug.frames += 1;
-        if (debug.firstByteMs === null) debug.firstByteMs = Date.now() - t0;
-        let json: any;
+    let completed = false;
+    try {
+      while (true) {
+        let chunk: { done: boolean; value?: Uint8Array };
         try {
-          json = JSON.parse(payload);
-        } catch {
-          debug.badJson += 1;
-          pushTail(`[坏 JSON] ${payload.slice(0, 200)}`);
-          continue;
+          chunk = await reader.read();
+        } catch (e) {
+          const err = e as Error & { name?: string };
+          if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(err.message, secrets)}`);
         }
-        if (json.usage) {
-          usageOut = {
-            tokens_in: json.usage.prompt_tokens,
-            tokens_out: json.usage.completion_tokens,
-            cached: json.usage.prompt_tokens_details?.cached_tokens ?? json.usage.cached_tokens,
-            model: json.model,
-          };
-          debug.lastUsage = {
-            tokens_in: usageOut.tokens_in,
-            tokens_out: usageOut.tokens_out,
-            cached: usageOut.cached,
-          };
+        if (chunk.done) break;
+        buf += decoder.decode(chunk.value, { stream: true });
+
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).replace(/\r$/, '');
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          debug.frames += 1;
+          if (debug.firstByteMs === null) debug.firstByteMs = Date.now() - t0;
+          let json: any;
+          try {
+            json = JSON.parse(payload);
+          } catch {
+            debug.badJson += 1;
+            pushTail(`[坏 JSON] ${payload.slice(0, 200)}`);
+            continue;
+          }
+          if (json.usage) {
+            usageOut = {
+              tokens_in: json.usage.prompt_tokens,
+              tokens_out: json.usage.completion_tokens,
+              cached: json.usage.prompt_tokens_details?.cached_tokens ?? json.usage.cached_tokens,
+              model: json.model,
+            };
+            debug.lastUsage = {
+              tokens_in: usageOut.tokens_in,
+              tokens_out: usageOut.tokens_out,
+              cached: usageOut.cached,
+            };
+            debug.usefulFrames += 1;
+            pushTail(`[usage] ${JSON.stringify(json.usage).slice(0, 300)}`);
+          }
+          /** ★ 上游的错误帧（有些网关 200 但把 error 塞进 data 里）——必须有现场 */
+          if (json.error) {
+            debug.usefulFrames += 1;
+            pushTail(`[error] ${JSON.stringify(json.error).slice(0, 500)}`);
+          }
+          const choice = json.choices?.[0];
+          if (!choice) {
+            /**
+             * ★★ 这就是 2026-12-03 21:41 那次「查不出来」的直接原因：
+             *   以前这里是 `if (!choice) continue;` —— **一句话不留地跳过**。
+             *   如果上游返回了「finish_reason 异常但 choices 为空」，事后完全看不到。
+             */
+            debug.emptyChoices += 1;
+            // 纯 usage 帧（带 usage 没 choices）是正常尾巴，不当作「空 choices」证据
+            if (!json.usage) pushTail(`[空 choices] ${payload.slice(0, 300)}`);
+            continue;
+          }
           debug.usefulFrames += 1;
-          pushTail(`[usage] ${JSON.stringify(json.usage).slice(0, 300)}`);
-        }
-        /** ★ 上游的错误帧（有些网关 200 但把 error 塞进 data 里）——必须有现场 */
-        if (json.error) {
-          debug.usefulFrames += 1;
-          pushTail(`[error] ${JSON.stringify(json.error).slice(0, 500)}`);
-        }
-        const choice = json.choices?.[0];
-        if (!choice) {
+          const delta = choice.delta ?? {};
           /**
-           * ★★ 这就是 2026-12-03 21:41 那次「查不出来」的直接原因：
-           *   以前这里是 `if (!choice) continue;` —— **一句话不留地跳过**。
-           *   如果上游返回了「finish_reason 异常但 choices 为空」，事后完全看不到。
+           * ★★ v1.1：**再认一个字段名** `delta.reasoning`。
+           *
+           *   OpenAI 官方口径是 `reasoning_content`（下面那句），但**很多兼容网关**
+           *   （含本项目在用的 open-design）把思考放在 `delta.reasoning` 里。
+           *   只认前者的话，那些模型的思考全都进不来 —— 实测最近 60 条 agent 正文只有 5 条带 reasoning，
+           *   其中 gemini / glm / gpt / kimi / grok 一个都没有，就是因为它们用这个字段名。
+           *
+           *   ★ 只加「识别」，**不加请求参数** —— 要不要思考由 `params.reasoning` 决定，这里不掺和。
+           *   ★ 两个字段都来了就都吐（极少数网关会重复，重复了也是同一段文本，上层会拼起来；
+           *     真出现重复再加去重，现在没有现场证据）。
            */
-          debug.emptyChoices += 1;
-          // 纯 usage 帧（带 usage 没 choices）是正常尾巴，不当作「空 choices」证据
-          if (!json.usage) pushTail(`[空 choices] ${payload.slice(0, 300)}`);
-          continue;
-        }
-        debug.usefulFrames += 1;
-        const delta = choice.delta ?? {};
-        /**
-         * ★★ v1.1：**再认一个字段名** `delta.reasoning`。
-         *
-         *   OpenAI 官方口径是 `reasoning_content`（下面那句），但**很多兼容网关**
-         *   （含本项目在用的 open-design）把思考放在 `delta.reasoning` 里。
-         *   只认前者的话，那些模型的思考全都进不来 —— 实测最近 60 条 agent 正文只有 5 条带 reasoning，
-         *   其中 gemini / glm / gpt / kimi / grok 一个都没有，就是因为它们用这个字段名。
-         *
-         *   ★ 只加「识别」，**不加请求参数** —— 要不要思考由 `params.reasoning` 决定，这里不掺和。
-         *   ★ 两个字段都来了就都吐（极少数网关会重复，重复了也是同一段文本，上层会拼起来；
-         *     真出现重复再加去重，现在没有现场证据）。
-         */
-        const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
-        if (reasoningDelta) yield { reasoning: String(reasoningDelta) };
-        if (delta.content) yield { delta: String(delta.content) };
-        if (delta.tool_calls) {
-          for (const tc of delta.tool_calls) {
-            const i = tc.index ?? 0;
-            const cur = toolAcc.get(i) ?? { argsText: '' };
-            if (tc.id) cur.id = tc.id;
-            if (tc.function?.name) cur.name = tc.function.name;
-            if (tc.function?.arguments) cur.argsText += tc.function.arguments;
-            toolAcc.set(i, cur);
-            yield { toolCallDelta: { index: i, id: tc.id, name: tc.function?.name, argsText: tc.function?.arguments } };
+          const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
+          if (reasoningDelta) yield { reasoning: String(reasoningDelta) };
+          if (delta.content) yield { delta: String(delta.content) };
+          if (delta.tool_calls) {
+            for (const tc of delta.tool_calls) {
+              const i = tc.index ?? 0;
+              const cur = toolAcc.get(i) ?? { argsText: '' };
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.name = tc.function.name;
+              if (tc.function?.arguments) cur.argsText += tc.function.arguments;
+              toolAcc.set(i, cur);
+              yield { toolCallDelta: { index: i, id: tc.id, name: tc.function?.name, argsText: tc.function?.arguments } };
+            }
+          }
+          if (choice.finish_reason) {
+            // ★ 不能在这里 return：开了 stream_options.include_usage 之后，
+            //   usage 是在 finish_reason 之后的那一帧（choices 为空）才到的。
+            //   早退等于把所有真 provider 的 usage 全丢了（这是实现时踩出来的）。
+            finishReason = choice.finish_reason;
           }
         }
-        if (choice.finish_reason) {
-          // ★ 不能在这里 return：开了 stream_options.include_usage 之后，
-          //   usage 是在 finish_reason 之后的那一帧（choices 为空）才到的。
-          //   早退等于把所有真 provider 的 usage 全丢了（这是实现时踩出来的）。
-          finishReason = choice.finish_reason;
-        }
+      }
+      completed = true;
+    } finally {
+      if (!completed) {
+        await reader.cancel().catch(() => undefined);
       }
     }
     if (usageOut) yield { usage: usageOut };
@@ -318,18 +343,36 @@ export class OpenAiCompatAdapter implements Adapter {
     }
   }
 
-  async listModels(cfg: ProviderConfig): Promise<string[]> {
-    let res: Response;
+  async listModels(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]> {
+    const secrets = cfg.apiKey ? [cfg.apiKey] : [];
+    let res: Awaited<ReturnType<typeof outboundJson<{ data?: { id: string }[]; models?: { id?: string; name?: string }[] }>>>;
     try {
-      res = await fetch(this.modelsUrl(cfg.baseUrl), { headers: this.headers(cfg) });
+      res = await outboundJson<{ data?: { id: string }[]; models?: { id?: string; name?: string }[] }>(
+        this.modelsUrl(cfg.baseUrl),
+        { headers: this.headers(cfg), ...(signal ? { signal } : {}) },
+        {
+          purpose: 'llm_models',
+          providerId: cfg.id,
+          providerKind: cfg.kind,
+          timeoutMs: 15_000,
+          redactSecrets: secrets,
+        },
+      );
     } catch (e) {
-      throw new ProviderError('NETWORK', `连不上 provider：${(e as Error).message}`);
+      if (e instanceof OutboundError) {
+        if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+        const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
+        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+      }
+      throw new ProviderError('NETWORK', `连不上 provider：${sanitizeErrorText((e as Error).message, secrets)}`);
     }
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new ProviderError(httpErrorCode(res.status), `拉模型失败 ${res.status}`, { status: res.status, detail: text.slice(0, 400) });
+      throw new ProviderError(httpErrorCode(res.status), `拉模型失败 ${res.status}`, {
+        status: res.status,
+        detail: sanitizeErrorText(res.text.slice(0, 400), secrets),
+      });
     }
-    const json = (await res.json()) as { data?: { id: string }[]; models?: { id?: string; name?: string }[] };
+    const json = res.json ?? {};
     const list = json.data?.map((d) => d.id) ?? json.models?.map((m) => m.id ?? m.name ?? '') ?? [];
     return list.filter(Boolean);
   }

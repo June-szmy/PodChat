@@ -6,7 +6,7 @@
 // ★ 2026-12-11 v1.9.2：从 api/routes.ts 按域拆出（只搬未改）。
 
 import type { FastifyInstance } from 'fastify';
-import type { ServerDeps } from './shared.js';
+import { safeParse, type ServerDeps } from './shared.js';
 import {
   addMember,
   activeSession,
@@ -220,7 +220,13 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
     const row = rows[0];
     const baseUrl = row?.base_url || 'http://127.0.0.1:11434';
     const adapter = adapterFor('ollama');
-    const probe = await adapter.test({ id: 'probe', kind: 'ollama', baseUrl, apiKey: null, extra: {} });
+    const probe = await adapter.test({
+      id: row?.id ?? 'probe',
+      kind: 'ollama',
+      baseUrl,
+      apiKey: null,
+      extra: row?.extra_json ? ((safeParse(row.extra_json) as Record<string, unknown>) ?? {}) : {},
+    });
     return { ...probe, baseUrl, configured: !!row };
   });
 

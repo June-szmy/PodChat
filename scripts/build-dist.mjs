@@ -23,7 +23,7 @@ await build({
   sourcemap: false,
   minify: false,
   // 运行时依赖 external，靠对方的 npm ci --omit=dev 装上
-  external: ['fastify', 'ws', 'zod'],
+  external: ['fastify', 'ws', 'zod', 'undici'],
   banner: {
     /**
      * ★ 别名成 `__createRequire`：v0.17.2 起 `core/pdftext.ts` 自己也 `import { createRequire }`，
@@ -60,6 +60,7 @@ const purpose = {
   fastify: 'HTTP 服务与路由',
   ws: 'WebSocket（流式与状态推送）',
   zod: '入参校验（预留）',
+  undici: '统一出站 HTTP 客户端与 ProxyAgent',
 };
 const deps = [];
 for (const name of Object.keys(pkg.dependencies ?? {})) {
