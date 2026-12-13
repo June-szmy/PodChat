@@ -1,10 +1,18 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.9.3**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.10.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知理 · 2026-12-12
+> by 知鱼 · 2026-12-13（沿用知理整理版）
+
+## v1.10.0 · 2026-12-13
+
+R2b 工具调用残渣解析恢复执行与通用审计写入器（DESIGN v5.1 定稿，小克 / 小白 5 轮评审 2/2「能」，阻塞项 0）：新增 `core/residue-recover.ts` 手写 O(N) 线性扫描解析器（仅认 GLM `<arg_key>/<arg_value>` 形态 A/B，硬拒 JSON 变体、重复 `<arg_key>`、参数值内含残渣标记与尾随残余），与 `core/residue.ts` 共用 `buildCodeMask`/`findFirstMarker`/`splitResiduePrefix`；白名单双闸收口为仅 L0 零费只读工具 9 个（排除 L1 计费与 L2 写删类）+ 严格 Schema 校验与类型 Coercion；默认关闭，逐 provider 经 `extra.residueRecover === true` 开启并在「设置 → 供应商」表单补齐复选框（保留 `extra` 其余键）；`runToolLoop` 四条件触发、强制非空文本回灌（保住 `accept-turn-role` 字面正则）、单轮恢复上限 `MAX_RECOVER_ROUNDS = 2`（区分 `recover_limit` 与 `tool_budget`）、`catch` 顺位重排（`AbortError` → `maxTokensLimit` → E1 400/422 无 0 输出门槛短路降级 → 带图 4xx → 省电 404），降级终态 `status:'done'` 并统一写入 `body.trace` 可见人话；`core/audit.ts` 新增 `createAuditWriter()` 工厂落地独立通道 `data/audit/residue.jsonl`（补齐 R1 遗留的 `residue_alert` 及 `residue_recover` 审计行），`GET /api/audit` 支持可选 `?channel=residue`（非法值 400）。新增 `accept-residue-recover` 24 项，全量 142 套 4631 项。schema 不变 v14。
+
+## v1.9.4 · 2026-12-13
+
+R2a 纯结构重构与流式性能优化（功能行为、接口与 schema 不变）：`core/turn.ts`（2431 行）拆出 `core/turn/types.ts`（共享类型与常量）、`core/turn/stream-hop.ts`（单跳流式消费与增量残渣守卫）、`core/turn/tool-loop.ts`（多跳工具执行与双路回灌、围栏与渲染 helper），主文件瘦身至 1432 行并保留全部对外 re-export；`core/residue.ts` 新增线性增量状态机 `createStreamResidueGuard()`（跨 chunk marker、围栏/行内成对反引号豁免、未闭合反引号行尾补判、命中即熔断、`reset()`），消灭流式每 chunk 全量扫描 `stripToolResidue(text)` 的 O(N²)，定稿落库仍由 `turn.ts` 统一跑一次 `stripToolResidue(text)`；`scripts/lib/source.mjs` 新增 `turnSource()`，10 套读 `turn.ts` 的源码正则断言迁至 `turnSource()` 且不放宽正则；重生成 `docs/reference/CONFIG.md` 对齐行号。新增 `accept-turn-split` 21 项，全量 141 套 4607 项。schema 不变 v14。
 
 ## v1.9.3 · 2026-12-12
 

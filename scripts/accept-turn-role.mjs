@@ -17,7 +17,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import fs from 'node:fs';
+import { turnSource } from './lib/source.mjs'; // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
 
 const results = [];
 function ok(name, cond, detail = '') {
@@ -25,7 +25,7 @@ function ok(name, cond, detail = '') {
   console.log(`${cond ? '[OK]' : '[NG]'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-const raw = fs.readFileSync('apps/server/src/core/turn.ts', 'utf8');
+const raw = turnSource();
 
 /**
  * 去掉行注释 / 块注释 / JSDoc 续行，只留代码行。

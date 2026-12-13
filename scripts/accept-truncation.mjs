@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { uniqueHandle } from './lib/unique.mjs';
 import { freePort } from './lib/port.mjs';
+import { turnSource } from './lib/source.mjs'; // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'tmp', 'truncation-data');
@@ -205,7 +206,7 @@ console.log('\n--- ⑦ 接线断言（「后端支持」≠「用户能看见」
   ok('气泡读了 body.truncated', /body\?\.truncated/.test(bubble), '');
   ok('气泡读了 body.bad_args', /body\?\.bad_args/.test(bubble), '');
   ok('气泡上写的是「截断」两个字（不是只有一个 ⚠ 图标）', /截断/.test(bubble), '');
-  const turnSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/core/turn.ts'), 'utf8');
+  const turnSrc = turnSource();
   ok('turn.ts 真的接了 finishReason（不是只改了类型）', /chunk\.finishReason/.test(turnSrc) && /TRUNCATED_FINISH/.test(turnSrc), '');
   ok('turn.ts 不再用 safeJson 兜工具参数（旧路径已断）', !/args:\s*safeJson\(/.test(turnSrc), '');
 }

@@ -2,7 +2,7 @@
 
 > **相对路径基准：项目根 `D:\PodChat`**（下文所有路径都不带盘符，指的都是这个根下的相对位置）。
 > 只列「主要文件」：入口、按模块拆开的源码、脚本、文档与运行产物目录；逐个文件的全量清单见各目录。
-> 生成于 2026-12-12 · v1.9.2 / schema v14 · by 知理
+> 更新于 2026-12-13 · v1.10.0 / schema v14 · by 知鱼（接续知理版）
 
 ## 一、根目录
 
@@ -51,7 +51,10 @@
 
 | 路径 | 是什么 |
 |---|---|
-| `core/turn.ts` | 单 turn 状态机 + 串行队列四边界（流式 / 工具循环 / 三态落库） |
+| `core/turn.ts` | 单 turn 编排入口（上下文装配 / 超时中断 / 落库 / 对外 re-export，v1.9.4 瘦身至 1432 行） |
+| `core/turn/types.ts` | ★ v1.9.4：turn 子模块共享类型与常量（`TurnLoopDeps` / `TurnLoopState` / `REASONING_KEEP_CHARS` 等） |
+| `core/turn/stream-hop.ts` | ★ v1.9.4：单跳流式消费 `runStreamHop` + 增量残渣守卫接线 + `addUsage` |
+| `core/turn/tool-loop.ts` | ★ v1.9.4：多跳工具循环 `runToolLoop` + 双路回灌 + 围栏渲染函数 |
 | `core/orchestrator.ts` | 轮次编排：落用户消息 → 选人 → 串行跑 turn → 刹车 → 自动接力 |
 | `core/writer.ts` | per-chat 单写者队列：同一 chat 的写操作串行 |
 | `core/brakes.ts` | 群聊六道硬刹车 + 自动接力 |
@@ -62,7 +65,8 @@
 | `core/tools.ts` | 5 个记忆工具（search / insert / replace / rethink / forget） |
 | `core/budgets.ts` | 工具预算：单次读 / 每轮读 / 一轮几轮工具 |
 | `core/limits.ts` | 全局运行时限（单 turn 超时） |
-| `core/residue.ts` | 工具调用残渣：切正文 + 连续次数（`streakAfter` / 阈值 3） |
+| `core/residue.ts` | 工具调用残渣：定稿切正文 + 连续次数（`streakAfter` / 阈值 3）+ v1.9.4 线性流式守卫 `createStreamResidueGuard` + v1.10.0 共用切点 helper |
+| `core/residue-recover.ts` | ★ v1.10.0：手写 O(N) 残渣线性扫描解析器（仅 GLM 形态 A/B + 仅 L0 9 个零费只读双闸白名单 + Schema 严格校验） |
 | `core/bus.ts` | 事件总线（core 不直接碰 socket） |
 
 **上下文与记忆**

@@ -129,7 +129,8 @@ console.log('\n=== ② 思考保留（静态断言源码规则）===');
  */
 {
   const fs = await import('node:fs');
-  const turn = fs.readFileSync('apps/server/src/core/turn.ts', 'utf8');
+  const { turnSource } = await import('./lib/source.mjs'); // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
+  const turn = turnSource();
 
   const clears = (turn.match(/if \(reasoning\.trim\(\)\) \{/g) ?? []).length;
   ok('思考清空处都先累加（≥4 处：三处工具跳 + 落库前末跳）', clears >= 4, `找到 ${clears} 处`);

@@ -38,6 +38,11 @@ export function settingsTabs() {
   return readTree('apps/web/src/components/settings');
 }
 
+/** 单 turn 状态机文件树（v1.9.4 R2a 起是 core/turn.ts + core/turn/*.ts） */
+export function turnSource() {
+  return `\n// ==== turn.ts ====\n${readFile('apps/server/src/core/turn.ts')}${readTree('apps/server/src/core/turn')}`;
+}
+
 /** 单个文件（相对仓库根） */
 export function readFile(relPath) {
   return fs.readFileSync(path.join(ROOT, relPath), 'utf8');

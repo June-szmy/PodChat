@@ -1,6 +1,8 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-13 14:45**（v1.9.3：新增 `handoff/HANDOFF-20261212-v1.9.3.md` / `changelogs/CHANGELOG-v1.9.3.md` / `plans/20261212/PLAN-20261212-R1.5.md` / `reference/CONFIG.md`（生成物）/ `reference/c19/`；R1.5 插空池五件）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-13 19:30**（by 知鱼 · v1.10.0：新增 `handoff/HANDOFF-20261213-v1.10.0.md` / `changelogs/CHANGELOG-v1.10.0.md` / `design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`；R2b 残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框）
+> 上一轮（**v1.9.4**）：新增 `handoff/HANDOFF-20261213-v1.9.4.md` / `changelogs/CHANGELOG-v1.9.4.md`；R2a `core/turn.ts` 拆出 `core/turn/{types,stream-hop,tool-loop}.ts` + 流式残渣 O(N²) 增量守卫 `createStreamResidueGuard`
+> 上一轮（**v1.9.3**）：新增 `handoff/HANDOFF-20261212-v1.9.3.md` / `changelogs/CHANGELOG-v1.9.3.md` / `plans/20261212/PLAN-20261212-R1.5.md` / `reference/CONFIG.md`（生成物）/ `reference/c19/`；R1.5 插空池五件
 > 上一轮（**v1.9.2**）：新增 `plans/20261211/PLAN-20261211-remaining-roadmap.md`（v3 定稿）/ `reviews/20261212/REVIEW-20261212-roadmap.md` / `handoff/HANDOFF-20261212-方案定稿.md` / `changelogs/CHANGELOG-v1.9.2.md` / `handoff/HANDOFF-20261211-v1.9.2.md`；路由与设置页拆文件、残渣连续计数
 > 文档按用途分文件夹。**接手第一分钟先读 [`HANDOFF.md`](HANDOFF.md)**（当前现状），再按需点 `handoff/` 里最新那一份；这里只是地图。
 
@@ -50,7 +52,13 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261212-v1.9.3.md`** | ★★ **最新交接**：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / 双实例（选端口先连一下 + health 报身份 + 收尸只收自己）/ 配置真源表 / zcode 桥 diff）；含本轮十一条坑。**2026-12-13 补**：发版、`check-closeout.mjs` 收了尾断言、两份 skill 改版与采纳表 |
+| **`handoff/HANDOFF-20261213-v1.10.0.md`** | ★★ **最新交接**（by 知鱼）：R2b 工具调用残渣解析恢复执行 + 通用审计写入器（线性扫描器 / 仅 L0 9 个零费只读 / 强制非空文本回灌 / 400·422 短路降级 / `data/audit/residue.jsonl` / 供应商开关复选框）；全量 142 套 4631 项 |
+| **`changelogs/CHANGELOG-v1.10.0.md`** | v1.10.0 逐项说明（by 知鱼：R2b 病灶·改法·边界 / `accept-residue-recover` 24 项 / 升级提示） |
+| **`design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`** | v1.10.0（R2b）设计方案（**v5.1 定稿**，by 知鱼）：线性扫描解析器、L0 双闸白名单、`catch` 降级顺位、通用审计写入器与 24 组强断言 |
+| **`reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`** | R2b 群评审采纳表（小克 / 小白，5 轮，17 条意见逐条处理，2/2「能」、阻塞项 0） |
+| **`handoff/HANDOFF-20261213-v1.9.4.md`** | 上一份交接（v1.9.4，by 知鱼）：R2a 纯结构重构与流式性能优化（`core/turn.ts` 2431→1432 行 + `core/turn/{types,stream-hop,tool-loop}.ts` / `createStreamResidueGuard` O(N) 守卫 / `turnSource()` 迁移 10 套源码正则 / `CONFIG.md` 同步）；全量 141 套 4607 项 |
+| **`changelogs/CHANGELOG-v1.9.4.md`** | v1.9.4 逐项说明（by 知鱼：R2a 病灶·改法·边界 / `accept-turn-split` 21 项 / 升级提示） |
+| **`handoff/HANDOFF-20261212-v1.9.3.md`** | 上一份交接（v1.9.3）：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / 双实例（选端口先连一下 + health 报身份 + 收尸只收自己）/ 配置真源表 / zcode 桥 diff）；含本轮十一条坑。**2026-12-13 补**：发版、`check-closeout.mjs` 收了尾断言、两份 skill 改版与采纳表 |
 | **`changelogs/CHANGELOG-v1.9.3.md`** | v1.9.3 逐项说明（5 件的病灶·改法·边界 / 能红的断言 / 5 条新边界 / 升级提示） |
 | **`plans/20261212/PLAN-20261212-R1.5.md`** | v1.9.3 施工单（W1~W5 病灶指到行号 + 改法 + 17 条断言方向 + 验收计划；含「双绑」与「进程内自探无效」两次实测修正） |
 | **`reference/CONFIG.md`** | ★ **配置项唯一真源表**（生成物）：28 个群规则键 / 24 个全局设置键 / 19 个环境变量，含默认值、夹取范围、真源行号；`accept-config-doc` 守着它不许与代码漂 |

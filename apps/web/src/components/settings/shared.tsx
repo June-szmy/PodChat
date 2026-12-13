@@ -119,10 +119,14 @@ export interface ProviderDraft {
   base_url: string;
   api_key: string;
   model_hint?: string;
+  /** ★ v1.10.0（R2b）：勾选写入 provider.extra.residueRecover */
+  residueRecover: boolean;
+  /** 保留 extra_json 中已有的其他键（如 nativeToolRole / headers），避免保存时覆盖丢失 */
+  extraBase?: Record<string, unknown>;
 }
 
 
-export const emptyProvider = (): ProviderDraft => ({ label: '', kind: 'openai-compat', base_url: '', api_key: '' });
+export const emptyProvider = (): ProviderDraft => ({ label: '', kind: 'openai-compat', base_url: '', api_key: '', residueRecover: false });
 
 
 export interface AgentDraft {

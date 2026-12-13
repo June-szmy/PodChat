@@ -14,6 +14,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
+import { turnSource } from './lib/source.mjs'; // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
 
 const results = [];
 function ok(name, cond, detail = '') {
@@ -22,7 +23,7 @@ function ok(name, cond, detail = '') {
 }
 
 const read = (p) => fs.readFileSync(p, 'utf8');
-const turn = read('apps/server/src/core/turn.ts');
+const turn = turnSource();
 const filetools = read('apps/server/src/core/filetools.ts');
 const context = read('apps/server/src/core/context.ts');
 const reflect = read('apps/server/src/core/reflect.ts');

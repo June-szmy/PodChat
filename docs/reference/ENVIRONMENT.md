@@ -9,7 +9,7 @@
 
 ```
 podchat/
-  docs/DESIGN.md             设计入口 v1.9.3（状态 / 版本沿革表 / 章节地图；正文在 docs/design/spec/ 9 篇）
+  docs/DESIGN.md             设计入口 v1.10.0（状态 / 版本沿革表 / 章节地图；正文在 docs/design/spec/ 9 篇）
   docs/design/spec/     设计正文 9 篇（§0–§29，节号沿用原编号；01 架构 / 02 数据 / 03 群聊上下文 / 04 记忆 / 05 识图联网 / 06 运行态 / 07 文件共享区 / 08 界面配置 / 09 历史评审）
   docs/KNOWN-ISSUES.md       已知缺陷 / 能力边界 / 部署前须知
   README.md             三步启动 + 已能用的功能表
@@ -36,7 +36,7 @@ podchat/
       fileindex.ts      ★ v0.14 文件索引（files + file_chunks + FTS 分块 / 生命周期 / 启动扫描）
       grepfile.ts       ★ v0.17.1 正则按行搜索（worker_threads 可 terminate + 静态检查 + 超时报路径）
       pdftext.ts        ★ v0.17.2 pdf 文本抽取（pdfjs-dist 运行时加载 + worker 串行 + 缓存 LRU）
-      audit.ts          ★ v0.17.0 审计读侧（尾部 4MB 窗口 / 过滤 / 「结果不全」判定）
+      audit.ts          ★ v0.17.0 审计读侧（尾部 4MB 窗口 / 过滤 / 「结果不全」判定）+ v1.10.0 通用审计写入器工厂与 `residue.jsonl` 通道
       preview.ts        ★ v0.18.0 用户读面（预览 / 原文件：64KB、html·svg 只下载、限流在 routes）
       handoff.ts        ★ v0.18.2 跨 agent 交接（发布即 note：合并 / 节流 / 服务端模板）
       shared.ts         ★ v0.14.5 共享区用户侧（命名净化 / 去重 / 列表 / 预览 / 软删 / 审计 / 当场索引）
@@ -46,7 +46,10 @@ podchat/
       strategy.ts       ★ @ 解析（parseMentions / stripCode / stripQuotes / ownProse）+ 抽人
       repo.ts           ★ 数据访问（含 forkSession / startNewSession / patchMessageBody）
       orchestrator.ts   轮次编排 + 选人 + 刹车 + 重试三边界
-      turn.ts           单 turn 状态机（工具循环 / 三态落库：turn_outcome）
+      turn.ts           单 turn 编排入口（上下文装配 / 超时中断 / 三态落库；v1.9.4 拆出 core/turn/*.ts）
+      turn/*.ts         ★ v1.9.4 拆出：types（共享类型）/ stream-hop（单跳流式 + 增量残渣守卫）/ tool-loop（多跳工具循环与回灌）
+      residue.ts        ★ v1.7.4/v1.9.2/v1.9.4/v1.10.0 残渣切正文 + 连续计数 + 线性流式增量守卫 + 共用切点 helper
+      residue-recover.ts ★ v1.10.0 手写 O(N) 残渣线性扫描解析器（仅 L0 9 个零费只读双闸白名单 + Schema 校验）
       brakes.ts         六道硬刹车
       reflect.ts        反思
     db/
@@ -77,7 +80,7 @@ podchat/
   components/FilePreview.tsx  ★ v0.18.0 右侧预览浮层（文本 / pdf 抽文 / 图片 / 二进制给下载）
   components/FilesPanel.tsx   ★ v0.18.1 工作区抽屉（只读树 + 配额 + 复制/插入）
   scripts/
-    accept-all.mjs      140 套入口（套数/项数以 scripts/lib/suites.mjs 与 accept-count 为准）
+    accept-all.mjs      142 套入口（套数/项数以 scripts/lib/suites.mjs 与 accept-count 为准）
     accept-count.mjs    ★ 改完套件跑它：对账文档里的「N 套 / M 项」，--write 自动改
     check-closeout.mjs ★ 收尾一条命令：版本三处一致 / 必更文档 / 新套件登记 / SUITES 行尾 / 两道闸（14 条）
     accept-goldset.mjs  ★ 改检索前后必跑

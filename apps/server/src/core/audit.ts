@@ -40,8 +40,146 @@ import type { AuditEntry } from './files.js';
 
 /** 只读尾部这么多字节（和 publish.ts 的归属窗口同一个数） */
 export const AUDIT_TAIL_BYTES = 4 * 1024 * 1024;
+/** 单文件轮转上限（与 files.ts / extaudit.ts 对齐：10MB） */
+export const AUDIT_ROTATE_BYTES = 10 * 1024 * 1024;
 /** 每页最多这么多条 */
 export const AUDIT_MAX_LIMIT = 500;
+
+export type AuditChannel = 'files' | 'residue';
+
+const AUDIT_CHANNEL_FILES: Record<AuditChannel, string> = {
+  files: 'files.jsonl',
+  residue: 'residue.jsonl',
+};
+
+export function isValidAuditChannel(raw: unknown): raw is AuditChannel {
+  return raw === 'files' || raw === 'residue';
+}
+
+export interface ResidueAuditEntry {
+  ts: number;
+  op: 'residue_alert' | 'residue_recover';
+  chatId: string;
+  agentId: string;
+  turnId: string;
+  providerId?: string | null;
+  model?: string | null;
+  streak?: number;
+  marker?: string;
+  outcome?: 'ok' | 'rejected' | 'downgraded';
+  reason?: string;
+  httpStatus?: number;
+  tools?: { name: string; ok: boolean }[];
+}
+
+export interface AuditWriter<T extends { ts: number; op: string }> {
+  append(entry: T): void;
+  flush(): Promise<void>;
+}
+
+/**
+ * ★★ v1.10.0（R2b）：通用审计写入器工厂（队列 + 单串行刷盘锁 + 大小轮转 + 内部兜底不抛）。
+ *
+ *   每次刷盘动态读 `dataDir()`，支持测试隔离切临时数据目录；轮转文件名带毫秒时间戳与递增序号，
+ *   避免同一毫秒多次轮转互相覆盖导致行数丢失。
+ */
+export function createAuditWriter<T extends { ts: number; op: string }>(
+  filename: string,
+  opts?: { maxBytes?: number },
+): AuditWriter<T> {
+  const maxBytes = opts?.maxBytes ?? AUDIT_ROTATE_BYTES;
+  const stem = filename.replace(/\.jsonl$/i, '');
+  let queue: string[] = [];
+  let flushing = false;
+  let flushPromise: Promise<void> | null = null;
+  let rotateSeq = 0;
+
+  const drain = async (): Promise<void> => {
+    if (flushing) return;
+    flushing = true;
+    try {
+      while (queue.length > 0) {
+        const batch = queue;
+        queue = [];
+        const dir = path.join(dataDir(), 'audit');
+        const file = path.join(dir, filename);
+        try {
+          await fs.promises.mkdir(dir, { recursive: true });
+          // 逐条按需轮转，保证单批超过 maxBytes 也能准确轮转且不丢行
+          let curSize = 0;
+          try {
+            curSize = (await fs.promises.stat(file)).size;
+          } catch {
+            curSize = 0;
+          }
+          let pending = '';
+          let pendingBytes = 0;
+          const flushChunk = async (): Promise<void> => {
+            if (!pending) return;
+            await fs.promises.appendFile(file, pending, 'utf8');
+            curSize += pendingBytes;
+            pending = '';
+            pendingBytes = 0;
+          };
+          for (const line of batch) {
+            const lineBytes = Buffer.byteLength(line, 'utf8');
+            if (curSize + pendingBytes > 0 && curSize + pendingBytes + lineBytes > maxBytes) {
+              await flushChunk();
+              const day = new Date().toISOString().slice(0, 10);
+              const rotated = path.join(dir, `${stem}-${day}-${Date.now()}-${rotateSeq++}.jsonl`);
+              try {
+                await fs.promises.rename(file, rotated);
+              } catch {
+                /* 轮转失败不丢当前行，继续追加 */
+              }
+              curSize = 0;
+            }
+            pending += line;
+            pendingBytes += lineBytes;
+          }
+          await flushChunk();
+        } catch {
+          /* 审计写盘失败不拖垮主流程 */
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+  };
+
+  const kick = (): Promise<void> => {
+    if (!flushing) {
+      flushPromise = drain();
+    }
+    return flushPromise ?? Promise.resolve();
+  };
+
+  return {
+    append(entry: T): void {
+      try {
+        queue.push(JSON.stringify(entry) + '\n');
+        void kick();
+      } catch {
+        /* 序列化失败不抛 */
+      }
+    },
+    async flush(): Promise<void> {
+      while (flushing || queue.length > 0) {
+        await kick();
+      }
+    },
+  };
+}
+
+const residueWriter = createAuditWriter<ResidueAuditEntry>('residue.jsonl');
+
+export function logResidueAudit(entry: ResidueAuditEntry): void {
+  residueWriter.append(entry);
+}
+
+export function flushResidueAudit(): Promise<void> {
+  return residueWriter.flush();
+}
 
 export interface AuditWindow {
   /** 窗口里最早/最晚一条的 ts（毫秒） */
@@ -70,6 +208,7 @@ export interface AuditAnchor {
 }
 
 export interface AuditQuery {
+  channel?: AuditChannel;
   agent?: string;
   op?: string;
   /** 毫秒时间戳（含） */
@@ -85,7 +224,7 @@ export interface AuditQuery {
 
 export interface AuditQueryResult {
   ok: true;
-  entries: AuditEntry[];
+  entries: (AuditEntry | ResidueAuditEntry)[];
   /** 窗口里解析成功的总条数（过滤前） */
   scanned: number;
   window: AuditWindow;
@@ -105,8 +244,8 @@ export interface AuditQueryResult {
   stale: boolean;
 }
 
-function auditFile(): string {
-  return path.join(dataDir(), 'audit', 'files.jsonl');
+function auditFile(channel: AuditChannel = 'files'): string {
+  return path.join(dataDir(), 'audit', AUDIT_CHANNEL_FILES[channel]);
 }
 
 /** 行首内容指纹（只取前 16 位：够区分，又不用把整行留在锚点里） */
@@ -144,8 +283,8 @@ interface ReadResult {
  *   一个半截的 JSON 解析失败不算错，但把它算成「一条坏记录」会让计数看起来像出过事。
  * ★ 但**已对齐的切片不许再丢**（`aligned`）—— 再丢一次就是「每翻一页少一条」。
  */
-function readRange(maxBytes: number, range?: ReadRange): ReadResult {
-  const file = auditFile();
+function readRange(maxBytes: number, range?: ReadRange, channel: AuditChannel = 'files'): ReadResult {
+  const file = auditFile(channel);
   const empty = (fileBytes: number, truncated: boolean): ReadResult => ({
     entries: [],
     window: { from: null, to: null, bytes: 0, fileBytes, truncated },
@@ -269,8 +408,8 @@ function anchorAlive(a: AuditAnchor, st: fs.Stats | null): boolean {
 }
 
 /** 读某个字节偏移处的整行内容（用来算 headHash） */
-function readLineAt(offset: number): string | null {
-  const file = auditFile();
+function readLineAt(offset: number, channel: AuditChannel = 'files'): string | null {
+  const file = auditFile(channel);
   let fd: number;
   try {
     fd = fs.openSync(file, 'r');
@@ -298,6 +437,7 @@ export function queryAudit(q: AuditQuery = {}): AuditQueryResult {
    *   不能写 `Number(q.limit) || 100` —— `0 || 100` 是 100，会把「明确要小页」吞掉；
    *   也不能写 `!q.limit` 判空，同理。
    */
+  const channel: AuditChannel = q.channel ?? 'files';
   const limit = q.limit === undefined ? 100 : Math.min(Math.max(1, Math.floor(Number(q.limit)) || 1), AUDIT_MAX_LIMIT);
   const agent = String(q.agent ?? '').trim();
   const op = String(q.op ?? '').trim();
@@ -306,7 +446,7 @@ export function queryAudit(q: AuditQuery = {}): AuditQueryResult {
 
   let st: fs.Stats | null = null;
   try {
-    st = fs.statSync(auditFile());
+    st = fs.statSync(auditFile(channel));
   } catch {
     st = null;
   }
@@ -321,7 +461,7 @@ export function queryAudit(q: AuditQuery = {}): AuditQueryResult {
       stale = true;
       anchor = null;
     } else {
-      const line = readLineAt(anchor.startBytes);
+      const line = readLineAt(anchor.startBytes, channel);
       if (line === null || hashLine(line) !== anchor.headHash) {
         stale = true;
         anchor = null;
@@ -329,7 +469,11 @@ export function queryAudit(q: AuditQuery = {}): AuditQueryResult {
     }
   }
 
-  const read = readRange(AUDIT_TAIL_BYTES, anchor ? { startBytes: anchor.startBytes, endBytes: anchor.endBytes, aligned: true } : undefined);
+  const read = readRange(
+    AUDIT_TAIL_BYTES,
+    anchor ? { startBytes: anchor.startBytes, endBytes: anchor.endBytes, aligned: true } : undefined,
+    channel,
+  );
 
   const filtered = read.entries.filter((e) => {
     if (agent && e.agentId !== agent) return false;

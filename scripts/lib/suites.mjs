@@ -208,6 +208,10 @@ export const SUITES = [
   { name: 'v1.9.3 记忆扩展合并（标签并集去重 / 重要度取 max 不压低 / FTS 跟着重建 / 三个 extension 调用点真传下去）', file: 'scripts/accept-memory-extend.mjs', tsx: true },
   { name: 'v1.9.3 双实例（选端口先连一下·第二个实例顺延 / health 报 pid·port·instanceId / 启动器拒再起与收尸只收自己）', file: 'scripts/accept-instance-id.mjs', tsx: true },
   { name: 'v1.9.3 配置项真源表（重生成逐字节一致 / 28 规则键 / clamp 实测 / 19 环境变量三边相等 / 格式）', file: 'scripts/accept-config-doc.mjs', tsx: true },
+  // ★ v1.9.4（R2a 纯结构）新增一套
+  { name: 'v1.9.4 turn.ts 拆分与流式残渣守卫（目录结构 / re-export / 相对路径 / createStreamResidueGuard 边界与 O(N)）', file: 'scripts/accept-turn-split.mjs', tsx: true },
+  // ★ v1.10.0（R2b 残渣解析恢复执行 + 通用审计写入器）新增一套
+  { name: 'v1.10.0 残渣解析恢复执行（线性扫描器 / 仅 L0 零费只读 / 强制文本回灌 / 400·422 降级 / 通用审计写入器）', file: 'scripts/accept-residue-recover.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

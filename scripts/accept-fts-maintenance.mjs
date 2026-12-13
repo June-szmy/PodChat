@@ -23,6 +23,7 @@
 // Executive Produced by June
 import fs from 'node:fs';
 import path from 'node:path';
+import { turnSource } from './lib/source.mjs'; // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 process.env.DATA_DIR = path.join(ROOT, 'tmp', 'fts-maint-data');
@@ -105,7 +106,7 @@ console.log('\n--- ② 追加路径也带 mtime ---');
 console.log('\n--- ③ 源码：两个调用点都不许再传 Date.now() ---');
 {
   const ftSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'filetools.ts'), 'utf8');
-  const turnSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'turn.ts'), 'utf8');
+  const turnSrc = turnSource();
   const filesSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'files.ts'), 'utf8');
 
   // indexWritten 函数体里不许出现 Date.now() 作为 mtime 的**唯一**来源

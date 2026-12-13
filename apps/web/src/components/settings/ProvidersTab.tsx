@@ -32,6 +32,16 @@ export function ProvidersTab() {
     }
   }
 
+  const parseExtra = (raw: string | null | undefined): Record<string, unknown> => {
+    if (!raw) return {};
+    try {
+      const v = JSON.parse(raw);
+      return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  };
+
   async function save() {
     if (!draft) return;
     if (!draft.label.trim() || !draft.base_url.trim()) {
@@ -39,12 +49,17 @@ export function ProvidersTab() {
       return;
     }
     setMsg('');
+    const nextExtra: Record<string, unknown> = { ...(draft.extraBase ?? {}) };
+    if (draft.residueRecover) nextExtra.residueRecover = true;
+    else delete nextExtra.residueRecover;
+    const hasExtraKeys = Object.keys(nextExtra).length > 0;
     try {
       if (draft.id) {
         await api.updateProvider(draft.id, {
           label: draft.label.trim(),
           kind: draft.kind,
           base_url: draft.base_url.trim(),
+          extra: nextExtra,
           ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
         });
       } else {
@@ -52,6 +67,7 @@ export function ProvidersTab() {
           label: draft.label.trim(),
           kind: draft.kind,
           base_url: draft.base_url.trim(),
+          ...(hasExtraKeys ? { extra: nextExtra } : {}),
           ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
         });
       }
@@ -150,6 +166,18 @@ export function ProvidersTab() {
           </label>
           <p className={styles.hint}>key 会用 AES-256-GCM 加密后存库，界面上只显示打码，日志里不会出现明文。</p>
 
+          <label className={styles.checkboxRow}>
+            <input
+              type="checkbox"
+              checked={draft.residueRecover}
+              onChange={(e) => setDraft({ ...draft, residueRecover: e.target.checked })}
+            />
+            <span>尝试恢复工具调用残渣（仅只读工具，供不规范中转使用）</span>
+          </label>
+          <p className={styles.hint}>
+            默认关闭。开启后，若中转未解析原生 tool_calls 而把 GLM 工具模板吐进正文，服务端仅自动恢复 L0 零费只读工具并走文本回灌。
+          </p>
+
           {draft.model_hint && (
             <p className={styles.hint}>
               常用模型：<code>{draft.model_hint}</code>（建 Agent 时填这个）
@@ -172,6 +200,7 @@ export function ProvidersTab() {
           <div className={styles.providerHead}>
             <span className={styles.providerName}>{p.label}</span>
             <span className={styles.badge}>{p.kind}</span>
+            {parseExtra(p.extra_json).residueRecover === true && <span className={styles.badge}>残渣恢复</span>}
             {p.has_key ? <span className={styles.keyMask}>{p.api_key_masked ?? '已配置'}</span> : <span className={styles.noKey}>无 key</span>}
           </div>
           <div className={styles.providerUrl}>{p.base_url}</div>
@@ -187,7 +216,18 @@ export function ProvidersTab() {
             </button>
             <button
               className={styles.smallButton}
-              onClick={() => setDraft({ id: p.id, label: p.label, kind: p.kind, base_url: p.base_url, api_key: '' })}
+              onClick={() => {
+                const ex = parseExtra(p.extra_json);
+                setDraft({
+                  id: p.id,
+                  label: p.label,
+                  kind: p.kind,
+                  base_url: p.base_url,
+                  api_key: '',
+                  residueRecover: ex.residueRecover === true,
+                  extraBase: ex,
+                });
+              }}
             >
               编辑
             </button>

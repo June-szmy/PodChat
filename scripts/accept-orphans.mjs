@@ -19,7 +19,7 @@ import './lib/isolate.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertIsolated } from './lib/isolate.mjs';
-import { serverRoutes } from './lib/source.mjs'; // ★ v1.9.2：路由拆成目录后读整棵树
+import { serverRoutes, turnSource } from './lib/source.mjs'; // ★ v1.9.2 / v1.9.4：拆成目录后读整棵树
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'tmp', 'orphans-data');
@@ -228,7 +228,7 @@ console.log('\n--- ⑥ `ChatGoneError` 在编排里被接住（不重试、不�
   ok('★★ 收束时只 emit turn_end:chat_gone，**不刷 setError**', /reason: 'chat_gone'/.test(orchSrc), '');
   ok('★ runSubRound / runForcedSpeaker / retry+continue 三处也都接了', (orchSrc.match(/isChatGone\(/g) ?? []).length >= 4, `命中 ${(orchSrc.match(/isChatGone\(/g) ?? []).length} 处`);
   ok('★ 中间层（turn / filetools / handoff）不吞 ChatGoneError', ['turn.ts', 'filetools.ts', 'handoff.ts'].every((f) => {
-    const s = fs.readFileSync(path.join(ROOT, 'apps/server/src/core', f), 'utf8');
+    const s = f === 'turn.ts' ? turnSource() : fs.readFileSync(path.join(ROOT, 'apps/server/src/core', f), 'utf8');
     // 这三个文件里不该出现「把 ChatGoneError 当普通错误处理」的写法
     return !/ChatGoneError[\s\S]{0,80}console\.error/.test(s);
   }), '');

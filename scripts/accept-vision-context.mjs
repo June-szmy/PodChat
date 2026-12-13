@@ -19,6 +19,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { freePort } from './lib/port.mjs';
+import { turnSource } from './lib/source.mjs'; // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'tmp', 'vision-context-data');
@@ -585,7 +586,7 @@ async function main() {
     ok('★ 差集全集 collectWindowImages **不带** seq > anchor（带了就是 v2 那个硬洞）', start > 0 && !/seq\s*>\s*\?|seq\s*>\s*anch/i.test(body), '');
     const cnt = src.slice(src.indexOf('export function countInlineCandidates'), src.indexOf('export function countInlineCandidates') + 1400);
     ok('★ 预算上界 countInlineCandidates **带** session 与 anchor', /session_id/.test(cnt) && /seq > \?/.test(cnt), '');
-    const turn = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'turn.ts'), 'utf8');
+    const turn = turnSource();
     ok('★ 入口门不再只卡 candidateCount', /upperCount > 0 \|\| windowHasImages/.test(turn), '');
     ok('★ body.vision 判据用 windowHasImages', /if \(windowHasImages \|\| outOfContext\.length\)/.test(turn), '');
     ok('★ 软闸 flag 没被扩散（fromImageTurn 仍传 hasImageTurn）', /fromImageTurn: hasImageTurn/.test(turn), '');
@@ -631,7 +632,7 @@ async function main() {
     ok('★ 工具描述提到「只调必需的几张」', ft2.includes('只调回答所必需的那几张'), '');
     ok('★ 工具描述提到「据描述 ≠ 我看到了」', ft2.includes('据描述'), '');
 
-    const turn2 = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'turn.ts'), 'utf8');
+    const turn2 = turnSource();
     ok('★ 洞⑧ 兜底：注入层再核一次总量（并发漏网）', /buildViewImageParts\(viewImages, viewState\.injectedBytes\)/.test(turn2), '');
     ok('★ 洞⑧：viewState 初值 = 本轮自动带图已占字节（两边不各算各的）', /newViewImageState\(visionPlan\?\.base64Bytes/.test(turn2), '');
   }

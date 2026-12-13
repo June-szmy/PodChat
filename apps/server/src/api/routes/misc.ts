@@ -9,11 +9,12 @@ import type { FastifyInstance } from 'fastify';
 import type { ServerDeps } from './shared.js';
 import { distWeb } from './shared.js';
 import path from 'node:path';
-import { queryAudit, parseAuditTs } from '../../core/audit.js';
+import { queryAudit, parseAuditTs, isValidAuditChannel, type AuditChannel } from '../../core/audit.js';
 
 export function registerMiscRoutes(app: FastifyInstance, deps: ServerDeps): void {
   app.get<{
     Querystring: {
+      channel?: string;
       agent?: string;
       op?: string;
       since?: string;
@@ -23,7 +24,15 @@ export function registerMiscRoutes(app: FastifyInstance, deps: ServerDeps): void
       /** 锚点三段：`?anchor=start-end-hash`（见 core/audit.ts 的 AuditAnchor） */
       anchor?: string;
     };
-  }>('/api/audit', async (req) => {
+  }>('/api/audit', async (req, reply) => {
+    let channel: AuditChannel = 'files';
+    if (req.query.channel !== undefined && req.query.channel !== '') {
+      if (!isValidAuditChannel(req.query.channel)) {
+        reply.code(400);
+        return { ok: false, error: 'INVALID_AUDIT_CHANNEL', message: `不支持的审计通道：${req.query.channel}` };
+      }
+      channel = req.query.channel;
+    }
     /**
      * ★ v0.21.9：锚点从查询串解析成 `{startBytes, endBytes, headHash}`。
      *   格式 `"<startBytes>-<endBytes>-<headHash>"`。解析不出来就当没传（退回第 1 页），
@@ -35,6 +44,7 @@ export function registerMiscRoutes(app: FastifyInstance, deps: ServerDeps): void
       if (m) anchor = { startBytes: Number(m[1]), endBytes: Number(m[2]), headHash: m[3]! };
     }
     return queryAudit({
+      channel,
       agent: req.query.agent,
       op: req.query.op,
       since: parseAuditTs(req.query.since),

@@ -16,7 +16,7 @@
 // Created by Zhili
 // Executive Produced by June
 import path from 'node:path';
-import { settingsTabs } from './lib/source.mjs'; // ★ v1.9.2：拆文件后读目录树
+import { settingsTabs, turnSource } from './lib/source.mjs'; // ★ v1.9.2 / v1.9.4：拆文件后读目录树
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { freePort } from './lib/port.mjs';
@@ -308,7 +308,7 @@ await api('/api/limits', { method: 'PUT', body: JSON.stringify({ preset: 'defaul
 
 // ================================================================ ⑤ 接线（防「改了设置没接上」）
 console.log('\n--- ⑤ 接线断言 ---');
-const turnSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'turn.ts'), 'utf8');
+const turnSrc = turnSource();
 ok('turn.ts 现读设置（readToolBudget）', turnSrc.includes('readToolBudget()'));
 ok('★ turn.ts 走 allowRounds()（截断补偿真的接上了）', turnSrc.includes('allowRounds()') && turnSrc.includes('sawTruncated'));
 ok('turn.ts 不再写死 2 轮', !turnSrc.includes('opts.maxToolRounds ?? 2'), '');

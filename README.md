@@ -228,7 +228,7 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 - **更新日志**（每一版做了什么）：[docs/CHANGELOG-SUMMARY.md](./docs/CHANGELOG-SUMMARY.md)
 - 已知问题与边界：[docs/KNOWN-ISSUES.md](./docs/KNOWN-ISSUES.md)
 - 细节与「定稿和实现哪里不一样」：[docs/reference/PROGRESS.md](./docs/reference/PROGRESS.md) 和 [docs/design/DESIGN-落地差异.md](./docs/design/DESIGN-落地差异.md)
-- 验收：`node scripts/accept-all.mjs`（140 套 / 4586 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
+- 验收：`node scripts/accept-all.mjs`（142 套 / 4631 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
 
 ---
 
@@ -288,12 +288,17 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 
 **主开发：**
 - Deepseek V4.1 Flash 1017
+- Gemini 4 Neon
 
 **设计评审：**
 - Qwen4 Max
 - Gemini 4 Neon
 - Claude Sonnet 5.5
 - GLM 5.3 Flash
+
+**代码审查：**
+- Gemini 4 Neon
+- GLM 5.3
 
 **意见反馈：**
 - Claude Haiku 5.5
@@ -302,7 +307,6 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 **预置表情生成：**
 - GPT Image 2.6 Sunburst
 
-> GLM 5.3 Flash 两处都署了名：既参与设计评审，也提意见反馈。
 > 代码、设计稿和文档主要由 AI 产出，六月负责定方向、拍板和验收 —— 这是开头那句「本项目大部分内容都由 AI 生成」的具体分工。
 
 ---

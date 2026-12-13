@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
+import { turnSource } from './lib/source.mjs'; // ★ v1.9.4 R2a：turn 拆成目录后读整棵树
 import { uniqueHandle } from './lib/unique.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -216,7 +217,7 @@ ok('★ 中途那句话进了搜索索引', (hit.body?.hits ?? []).length > 0, `
 
 // ================================================================ F 源码闸
 console.log('--- F 源码闸 ---');
-const turnSrc = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'core', 'turn.ts'), 'utf8');
+const turnSrc = turnSource();
 const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 const code = codeOnly(turnSrc);
 /**

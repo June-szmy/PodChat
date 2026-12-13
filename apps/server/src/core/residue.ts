@@ -70,15 +70,16 @@ export type StripResult = { text: string; cut: ResidueCut | null };
  * 标出哪些下标落在「代码」里：``` 围栏整段，以及同一行里的成对反引号。
  *
  * ★ 未闭合的反引号**不**当代码（宁可把它当正文，也别因为少一个 ` 就把后面的真残渣放过去）。
+ * ★ v1.10.0（R2b）：导出为 `buildCodeMask`，供 `stripToolResidue` 与 `parseToolResidue` 共用（零漂移）。
  */
-function codeMask(s: string): Uint8Array {
-  const mask = new Uint8Array(s.length);
+export function buildCodeMask(input: string): Uint8Array {
+  const mask = new Uint8Array(input.length);
   let inFence = false;
   let lineStart = 0;
-  for (let i = 0; i <= s.length; i++) {
-    const atEnd = i === s.length;
-    if (!atEnd && s[i] !== '\n') continue;
-    const line = s.slice(lineStart, i);
+  for (let i = 0; i <= input.length; i++) {
+    const atEnd = i === input.length;
+    if (!atEnd && input[i] !== '\n') continue;
+    const line = input.slice(lineStart, i);
     const isFenceLine = line.trimStart().startsWith('```');
     if (isFenceLine) {
       // 围栏这一行整行算代码，并翻转状态
@@ -90,7 +91,7 @@ function codeMask(s: string): Uint8Array {
       // 行内代码：成对反引号之间算代码
       let open = -1;
       for (let j = lineStart; j < i; j++) {
-        if (s[j] !== '`') continue;
+        if (input[j] !== '`') continue;
         if (open < 0) open = j;
         else {
           for (let k = open; k <= j; k++) mask[k] = 1;
@@ -103,13 +104,13 @@ function codeMask(s: string): Uint8Array {
   return mask;
 }
 
-/** 最早的、且不在代码里的 marker 下标；没有就 -1 */
-function firstMarker(s: string, mask: Uint8Array): { at: number; marker: string } | null {
+/** 最早的、且不在代码里的 marker 下标；没有就返回 null（供 `stripToolResidue` 与 `parseToolResidue` 共用） */
+export function findFirstMarker(input: string, mask: Uint8Array): { at: number; marker: string } | null {
   let best: { at: number; marker: string } | null = null;
   for (const marker of RESIDUE_MARKERS) {
     let from = 0;
     for (;;) {
-      const idx = s.indexOf(marker, from);
+      const idx = input.indexOf(marker, from);
       if (idx < 0) break;
       if (!mask[idx]) {
         if (!best || idx < best.at) best = { at: idx, marker };
@@ -121,6 +122,204 @@ function firstMarker(s: string, mask: Uint8Array): { at: number; marker: string 
   return best;
 }
 
+function isIdentCharCode(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 95;
+}
+
+function isIdentStartCode(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+/**
+ * ★★ v1.10.0（R2b）：从切点 `markerAt` 往前提取安全前缀与紧贴切点的尾部裸工具名（严格 O(N) 线性）。
+ *
+ *   与 `stripToolResidue` 100% 同口径：
+ *     1) 对 `input.slice(0, markerAt)` 先剥尾部空白；
+ *     2) 线性匹配尾部裸工具名 `[A-Za-z_][A-Za-z0-9_]*$`，记录 `trailingToolName` 与原串起始下标 `toolNameStart`；
+ *     3) 剥掉工具名后再剥尾部空白，仅末字符落在 `SENT_END` 内才保留 `safePrefix`。
+ */
+export function splitResiduePrefix(
+  input: string,
+  markerAt: number,
+): { safePrefix: string; keptPrefix: boolean; trailingToolName: string; toolNameStart: number } {
+  const trimmed = input.slice(0, markerAt).trimEnd();
+  const end = trimmed.length;
+  let scan = end;
+  while (scan > 0 && isIdentCharCode(trimmed.charCodeAt(scan - 1))) {
+    scan--;
+  }
+  while (scan < end && !isIdentStartCode(trimmed.charCodeAt(scan))) {
+    scan++;
+  }
+  const hasTool = scan < end;
+  const trailingToolName = hasTool ? trimmed.slice(scan, end) : '';
+  const toolNameStart = hasTool ? scan : markerAt;
+  const prefix = (hasTool ? trimmed.slice(0, scan) : trimmed).trimEnd();
+  const keptPrefix = prefix.length > 0 && SENT_END.has(prefix.slice(-1));
+  const safePrefix = keptPrefix ? prefix : '';
+  return { safePrefix, keptPrefix, trailingToolName, toolNameStart };
+}
+
+export interface StreamResidueGuard {
+  /** 喂入下一段流式 delta；返回 true 表示目前安全可推给前端，false 表示已命中残渣、后续不再推送 */
+  feed(delta: string): boolean;
+  /** 当前跳是否已经命中残渣 */
+  readonly hit: boolean;
+  /** 重置状态，供下一跳复用 */
+  reset(): void;
+}
+
+const MAX_MARKER_LEN = Math.max(...RESIDUE_MARKERS.map((m) => m.length));
+
+function endsWithResidueMarker(buf: string): boolean {
+  for (const m of RESIDUE_MARKERS) {
+    if (buf.endsWith(m)) return true;
+  }
+  return false;
+}
+
+/**
+ * ★★ v1.9.4（R2a）：流式残渣增量守卫 —— 把每 chunk 全文重扫的 O(N²) 收口成严格 O(N)。
+ *
+ * 与 `stripToolResidue` 保持同一口径：
+ *   · ``` 代码围栏整段豁免（跨 chunk 的开闭围栏也认）
+ *   · 同行成对反引号 `` `…` `` 豁免；未闭合的反引号到行尾时失效（里面的 marker 在换行处触发）
+ *   · 跨 chunk 切开的 marker（例如 `<arg_` + `key>`）靠 12 字滑动尾巴检出
+ *   · 一旦命中，后续所有 chunk 均 O(1) 返回 false，直到 `reset()`
+ */
+export function createStreamResidueGuard(): StreamResidueGuard {
+  let hit = false;
+  let inFence = false;
+  let atLineStart = true;
+  let fenceTicks = 0;
+  let isFenceLine = false;
+  let inInline = false;
+  let tail = '';
+  let inlineTail = '';
+  let inlineHasMarker = false;
+
+  const reset = (): void => {
+    hit = false;
+    inFence = false;
+    atLineStart = true;
+    fenceTicks = 0;
+    isFenceLine = false;
+    inInline = false;
+    tail = '';
+    inlineTail = '';
+    inlineHasMarker = false;
+  };
+
+  const pushPlainChar = (ch: string): void => {
+    tail = tail.length >= MAX_MARKER_LEN ? tail.slice(-(MAX_MARKER_LEN - 1)) + ch : tail + ch;
+    if (ch === '>' && endsWithResidueMarker(tail)) hit = true;
+  };
+
+  const pushInlineChar = (ch: string): void => {
+    if (inlineHasMarker) return;
+    inlineTail = inlineTail.length >= MAX_MARKER_LEN ? inlineTail.slice(-(MAX_MARKER_LEN - 1)) + ch : inlineTail + ch;
+    if (ch === '>' && endsWithResidueMarker(inlineTail)) inlineHasMarker = true;
+  };
+
+  const flushLeadingTicks = (): void => {
+    const ticks = fenceTicks;
+    fenceTicks = 0;
+    if (ticks === 0 || inFence) return;
+    // 1 个反引号 = 打开行内代码；2 个反引号 = 空行内代码（一开一闭）
+    if (ticks === 1) {
+      inInline = true;
+      inlineTail = '';
+      inlineHasMarker = false;
+      tail = '';
+    }
+  };
+
+  const feed = (delta: string): boolean => {
+    if (hit) return false;
+    if (!delta) return true;
+
+    for (let i = 0; i < delta.length; i++) {
+      const ch = delta[i]!;
+
+      if (ch === '\n') {
+        if (atLineStart && fenceTicks > 0) flushLeadingTicks();
+        // 行尾仍处于未闭合反引号内：按 codeMask 口径不算代码，补判刚才攒到的 marker
+        if (!inFence && !isFenceLine && inInline && inlineHasMarker) {
+          hit = true;
+          return false;
+        }
+        atLineStart = true;
+        fenceTicks = 0;
+        isFenceLine = false;
+        inInline = false;
+        inlineTail = '';
+        inlineHasMarker = false;
+        if (!inFence) pushPlainChar('\n');
+        continue;
+      }
+
+      if (isFenceLine) continue;
+
+      if (atLineStart) {
+        if (fenceTicks === 0 && (ch === ' ' || ch === '\t' || ch === '\r')) {
+          if (!inFence) pushPlainChar(ch);
+          continue;
+        }
+        if (ch === '`') {
+          fenceTicks++;
+          if (fenceTicks === 3) {
+            isFenceLine = true;
+            inFence = !inFence;
+            atLineStart = false;
+            fenceTicks = 0;
+            inInline = false;
+            tail = '';
+            inlineTail = '';
+            inlineHasMarker = false;
+          }
+          continue;
+        }
+        atLineStart = false;
+        if (fenceTicks > 0) flushLeadingTicks();
+      }
+
+      if (inFence) continue;
+
+      if (ch === '`') {
+        if (inInline) {
+          inInline = false;
+          inlineTail = '';
+          inlineHasMarker = false;
+          tail = '';
+        } else {
+          inInline = true;
+          inlineTail = '';
+          inlineHasMarker = false;
+          tail = '';
+        }
+        continue;
+      }
+
+      if (inInline) {
+        pushInlineChar(ch);
+      } else {
+        pushPlainChar(ch);
+        if (hit) return false;
+      }
+    }
+
+    return !hit;
+  };
+
+  return {
+    feed,
+    get hit() {
+      return hit;
+    },
+    reset,
+  };
+}
+
 /**
  * 切掉正文里的工具调用残渣。
  *
@@ -128,16 +327,11 @@ function firstMarker(s: string, mask: Uint8Array): { at: number; marker: string 
  */
 export function stripToolResidue(input: string): StripResult {
   if (!input || !input.includes('<')) return { text: input, cut: null };
-  const hit = firstMarker(input, codeMask(input));
+  const hit = findFirstMarker(input, buildCodeMask(input));
   if (!hit) return { text: input, cut: null };
 
-  // ② 剥尾部裸工具名 + 空白
-  let prefix = input.slice(0, hit.at).replace(/\s+$/, '');
-  prefix = prefix.replace(/[A-Za-z_][A-Za-z0-9_]*$/, '').replace(/\s+$/, '');
-
-  // ③ 句末标点才保留，否则整条丢
-  const keptPrefix = prefix.length > 0 && SENT_END.has(prefix.slice(-1));
-  const text = keptPrefix ? prefix : '';
+  // ②③ 与 parseToolResidue 共用同一套前缀裁切逻辑（零漂移）
+  const { safePrefix: text, keptPrefix } = splitResiduePrefix(input, hit.at);
 
   const from = Math.max(0, hit.at - 40);
   const preview = input.slice(from, hit.at + 80).trim().slice(0, 120);
