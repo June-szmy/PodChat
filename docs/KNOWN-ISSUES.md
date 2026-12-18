@@ -368,11 +368,26 @@
 
 ---
 
+## 二·二十一、v1.13.0 新增的边界（2026-12-19）
+
+| # | 边界 | 说明 |
+|---|---|---|
+| 1 | **远程访问只支持一个外部 `https://host[:port]`** | `remote.access` 一行 JSON；不接受 http、路径 / 查询 / userinfo、通配符、多个 origin；用域名还是公网 IP 由用户填。要换入口只需改 origin。 |
+| 2 | **远程激活时回环也强制令牌、不认 `?token=`** | 这是对旧「本机回环免令牌」的局部收口（只在远程模式开着时生效）；本地模式 / LAN 模式的既有行为不变。`?token=` 仍只在非远程模式可用。 |
+| 3 | **`remote` 限流桶是全局单桶** | 隧道后服务端看到的源地址都是回环；先验凭证、正确放行并清桶。攻击者可慢速无限试（令牌 256-bit 随机，在线枚举不可行）；429 只延迟无效尝试。 |
+| 4 | **远程期间本机专属操作全部 403** | `/api/files/open`、`/api/files/reveal`、`/api/agents/:id/open-workspace` 拒绝；`/api/health.local=false`；`/api/ext/me` 不给 `files.root` / 只读区 `root`；`/api/__mock__/*` 404。聊天的上传、看图、搜索不受影响；关远程模式立即恢复。 |
+| 5 | **远程 Host 的 `/api/ext/*` 一律 403 `REMOTE_EXT_DISABLED`** | 公网只开放 Web UI；本机 Host 的 `pk_ext_*` key 通道照旧（本机时也少了 `files.root`）。 |
+| 6 | **TLS 在云端反代终止** | Caddy 能看到明文流量与 `/api/unlock` 的 vault 口令（服务端派生）；没有端到端 / 前端派生。`Secure` 是浏览器属性，本服务不识别 TLS；「只收 https origin」是配置校验，链路靠云端反代 + 1967 只绑回环。 |
+| 7 | **公网 IP 证书约 6 天有效期（Let's Encrypt `shortlived`）** | 需要 Caddy ≥ 2.11.4 且持续在线自动续期；IP 是临时（停机可能变）→ 变了要在设置里改 origin，否则全部 403 `FORBIDDEN_HOST`。当前 IP 34.84.231.214。 |
+| 8 | **未做真手机手测 / 云端部署（2026-12-19 代码交接时）** | 自动验收只在本机伪造 Host / Origin；Caddy / frp / IP 证书 / 手机蜂窝（含挂 Google VPN）手测清单在 `docs/reference/REMOTE-DEPLOY.md`，要云端配置就位后做。当前本机 frpc 已停，云端 1967 未监听。 |
+| 9 | **管理入口只有一把令牌** | 访问令牌 = 全部权限（单用户无账号体系）；没有按设备撤销 / 二次验证；轮换令牌会断开 WS 并使旧 cookie 失效。 |
+| 10 | **未做**：多入口 / 通配符域 / 路径前缀反代、host 头重写、云厂商动态 DNS、Tailscale / Cloudflare Tunnel 集成（以后换入口只改 origin；代码不动）。 |
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 145 套 / 4709 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「145 套 / 4709 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 146 套 / 4736 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「146 套 / 4736 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

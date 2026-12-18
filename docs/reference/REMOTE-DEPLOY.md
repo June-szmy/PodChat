@@ -1,0 +1,100 @@
+# 远程访问部署（公网 IP + Caddy IP 证书 + frp）
+
+> by 知理 · 2026-12-19 · 对应 v1.13.0 远程访问模式
+> 拓扑：手机 → `https://34.84.231.214`（443）→ 云服务器 Caddy（Let's Encrypt IP 证书）→ `127.0.0.1:1967`（frps）→ frp 隧道 → 家里 `frpc` → `127.0.0.1:2333`（PodChat）
+> 当前状态（2026-12-19 00:00 实测）：本机 frpc 已停；云端 1967 不可连；云端 22、7000 对公网开着。下面 ①~⑤ 在云服务器执行（需要六月 SSH）；⑥ 在本机/设置页执行。
+
+## 0. 前置条件
+
+- 云服务器公网 IPv4 = `34.84.231.214`（固定，停机后可能变；变了要在 PodChat 设置里改 origin）。
+- 云服务器安全组 / 防火墙放行 TCP **80、443**（Let's Encrypt 验证与 HTTPS）。**不要**放行 1967；7000 只留给你家出口 IP 或至少加 token + TLS。
+- Caddy **≥ 2.11.4**（IP 地址证书需要；用官方 apt 源 / 官方二进制最新版）。Let's Encrypt 的 IP 证书 2026-01 起 GA，`shortlived` profile 约 6 天，Caddy 自动续期（Let's Encrypt 官方公告：https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability ）。
+- Windows 本机 frp 在 `G:\frp\`（`frpc.exe` 0.72.1），配置 `G:\frp\frpc.toml`。
+
+## 1. 云端 frps（只把代理监听绑回环）
+
+`/opt/frp/frps.toml`（示意；token 自己生成一个 ≥32 字节随机串，别写进文档/仓库）：
+
+```toml
+bindAddr = "0.0.0.0"
+bindPort = 7000
+proxyBindAddr = "127.0.0.1"
+
+auth.method = "token"
+auth.token = "<随机 token>"
+
+transport.tls.force = true
+```
+
+- `proxyBindAddr = "127.0.0.1"` 让 **TCP 代理端口 1967 只监听回环**，公网只能经过 Caddy 进来（0.72.1 支持；`gofrp.org/zh-cn/docs/reference/server-configures/`）。
+- `transport.tls.force = true` 要求 frpc 用 TLS（frpc 默认启用）；`auth.token` 防止 7000 被任意客户端注册代理。
+- 改完重启：`sudo systemctl restart frps`（若当前不是 systemd 服务，先按实际启动方式重启；用 `ss -ltnp | grep -E '7000|1967'` 看 1967 只绑 `127.0.0.1`）。
+- 防火墙 / 安全组：关闭 1967 的公网规则；7000 尽量限制来源 IP。
+
+## 2. 云端 Caddy（Let's Encrypt IP 证书 + 反代到 frps）
+
+`/etc/caddy/Caddyfile`：
+
+```
+34.84.231.214 {
+    tls {
+        issuer acme {
+            profile shortlived
+        }
+    }
+    reverse_proxy 127.0.0.1:1967
+}
+```
+
+- 用官方源装 Caddy（Debian/Ubuntu，参考 https://caddyserver.com/docs/install ；二进制 `caddy` 也行，版本 ≥ 2.11.4）。
+- `sudo caddy validate --config /etc/caddy/Caddyfile` → `sudo systemctl reload caddy`（首次可 `restart`）。
+- 证书首次签发要 80/443 可达；`sudo journalctl -u caddy -n 50` 可见 ACME 日志。验证：`curl -I https://34.84.231.214`（此时 frpc 还没起来会 502，正常）。
+- 80 → 443 由 Caddy 自动处理；上传体 32MB 由 PodChat 限制，Caddy 默认无上限、不需要额外配置。
+
+## 3. 本机 frpc（改配置后恢复启动）
+
+`G:\frp\frpc.toml`：
+
+```toml
+serverAddr = "34.84.231.214"
+serverPort = 7000
+auth.method = "token"
+auth.token = "<与云端相同的 token>"
+
+[[proxies]]
+name = "podchat-web"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 2333
+remotePort = 1967
+```
+
+- 改前备份 `G:\frp\frpc.toml`。当前那台机器上 frpc 不是服务，是 `run.ps1` 里前台跑的 `frpc.exe -c .\frpc.toml`；改完用 `run.ps1` 或 `Start-Process .\frpc.exe -ArgumentList '-c','.\frpc.toml' -WorkingDirectory G:\frp` 起。本次止血时已经停掉它。
+- 重启后确认 1967 在外部不可连：`Test-NetConnection 34.84.231.214 -Port 1967` 应为 False；`https://34.84.231.214/api/health` 经 Caddy 应能到 PodChat。
+- 若 Chrome/curl 报证书错误：看 Caddy 日志（IP 证书需 Caddy ≥2.11.4、80/443 都开、IP 是公网可直接访问的地址）。
+
+## 4. PodChat 启用远程模式
+
+- 先 `npm run build` 并重启 `dist/server.js`（v1.13.0）；确认 `GET /api/health` = `version 1.13.0`。
+- 在 `设置 → 安全 → 远程访问（反代 / 隧道）` 填 `https://34.84.231.214` → 启用（热生效，不用重启）。等价 API：
+  ```powershell
+  $body = @{ enabled = $true; origin = 'https://34.84.231.214' } | ConvertTo-Json
+  Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:2333/api/remote' -ContentType 'application/json' -Body $body
+  ```
+- 启用后连本机 `127.0.0.1:2333` 都要令牌了（`?token=` 不认）；本机用 `Authorization: Bearer <lan.token>` 或先带令牌打开一次页面拿 cookie。令牌在 `设置 → 安全 → 局域网访问` 处可抄。
+- 手机打开 `https://34.84.231.214/#token=<lan.token>`（或在令牌卡里贴令牌），之后走 cookie。
+
+## 5. 手测清单（部署后必做）
+
+1. 手机蜂窝网络（开着 Google VPN 也行）→ `https://34.84.231.214/#token=…` → 能加载、地址栏 `#token=` 被擦掉、刷新自动恢复会话。
+2. 发一条消息能收到回复；上传一张图、预览图片；Wi-Fi 切蜂窝后 WS 自动重连。
+3. 浏览器 DevTools → Network：WS 是 `wss://34.84.231.214/ws`、状态 101；`/api/lan/auth` 响应 `Set-Cookie` 带 `Secure`；`?token=…` 在远程模式不带 cookie 应 401。
+4. `curl -s -o /dev/null -w "%{http_code}" -H "Host: localhost" http://34.84.231.214:1967/api/health` → 应连不上（1967 未公网）；`http://34.84.231.214:1967` 也不可达。
+5. 关远程模式 → 同地址 403 `FORBIDDEN_HOST`，本机 127.0.0.1 恢复免令牌。
+6. 不要恢复旧的 `http://34.84.231.214:1967` 公网 HTTP 入口（明文）。
+
+## 6. 常见问题
+
+- **Host 403**：`PUT /api/remote` 的 origin 写成 `https://34.84.231.214:443` 会被归一为不带端口；Caddy 要保留原始 Host（上面配置默认保留）。确认访问地址与设置的一致。
+- **证书申请失败**：Caddy < 2.11.4 不支持 IP 证书；80/443 未在安全组放行；IP 不固定。看 `journalctl -u caddy`。
+- **以后有域名想换 Cloudflare Tunnel**：在设置里改 origin 为新 HTTPS 域名即可，代码不动。
