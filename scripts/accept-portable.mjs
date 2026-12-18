@@ -70,7 +70,8 @@ function findStage() {
 
 let STAGE = findStage();
 /** 从目录名里抠版本，用来断言「跑的是这一版」 */
-const stageVersion = () => (/podchat-便携-(v[\d.]+)-win-x64/.exec(path.basename(STAGE ?? '')) ?? [])[1] ?? 'v?';
+// v1.12.0-remote.1：自用 remote 分支的版本号带 `-remote.N` 后缀，目录名也要完整匹配回来。
+const stageVersion = () => (/podchat-便携-(v[\d.]+(?:-remote\.\d+)?)-win-x64/.exec(path.basename(STAGE ?? '')) ?? [])[1] ?? 'v?';
 
 const results = [];
 function ok(name, cond, detail = '') {

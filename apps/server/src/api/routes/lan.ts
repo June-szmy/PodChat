@@ -2,9 +2,9 @@
 // Created by Zhili
 // Executive Produced by June
 //
-// 局域网 + 远程访问面：开关、令牌、地址（v1.13.0 加远程访问）
+// 局域网 + 远程访问面：开关、令牌、地址（v1.12.0-remote.1 加远程访问）
 // ★ 2026-12-11 v1.9.2：从 api/routes.ts 按域拆出（只搬未改）。
-// ★ 2026-12-18 v1.13.0：加 GET/PUT /api/remote；/api/lan/auth 走共享验证与 remote 桶；轮换令牌关全部 WS。
+// ★ 2026-12-18 v1.12.0-remote.1：加 GET/PUT /api/remote；/api/lan/auth 走共享验证与 remote 桶；轮换令牌关全部 WS。
 
 import type { FastifyInstance } from 'fastify';
 import type { ServerDeps } from './shared.js';
@@ -68,7 +68,7 @@ export function registerLanRoutes(app: FastifyInstance, deps: ServerDeps): void 
     if (typeof b.enabled === 'boolean') setLanEnabled(b.enabled);
     if (b.rotate === true) {
       rotateLanToken();
-      // v1.13.0：换令牌同时关闭全部已握手 WS，旧连接不再继续收广播；客户端按既有退避重连。
+      // v1.12.0-remote.1：换令牌同时关闭全部已握手 WS，旧连接不再继续收广播；客户端按既有退避重连。
       dropAllWs();
     }
     const cfg = readLanConfig();

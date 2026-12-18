@@ -1,7 +1,7 @@
 # podchat 新会话接手清单
 
 > 更新于 2026-12-19 · by 知理
-> ★★★ **最新交接 → [handoff/HANDOFF-20261219-v1.13.0.md](handoff/HANDOFF-20261219-v1.13.0.md)**（v1.13.0 = 远程访问模式：公网 IP 经 Caddy IP 证书 + frp；回环也强制令牌）。
+> ★★★ **最新交接 → [handoff/HANDOFF-20261219-v1.12.0-remote.1.md](handoff/HANDOFF-20261219-v1.12.0-remote.1.md)**（v1.12.0-remote.1 = 远程访问模式：公网 IP 经 Caddy IP 证书 + frp；回环也强制令牌）。
 > 上一版：[handoff/HANDOFF-20261218-v1.12.0.md](handoff/HANDOFF-20261218-v1.12.0.md)（v1.12.0 = R3b 出站代理配置、凭据信封加密与按 provider 覆盖）。
 > 上一版：[handoff/HANDOFF-20261214-v1.11.0.md](handoff/HANDOFF-20261214-v1.11.0.md)（v1.11.0 = R3a 出站请求统一收口 + C13 刹车第三道闸在途断流）。
 > 上一版：[handoff/HANDOFF-20261213-v1.10.0.md](handoff/HANDOFF-20261213-v1.10.0.md)（v1.10.0 = R2b 工具调用残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框）。
@@ -26,17 +26,17 @@
 > `handoff/HANDOFF-20261129-v0.22.1.md`（表情三件）、`handoff/HANDOFF-20261129-v0.21.21.md`（小嘎全库审查 68 条）。
 > **`docs/handoff/` 是全部历史交接的文件夹**（含 `README.md` 索引）；根目录这一份是**当前现状总览**。
 > **v1.0.0**（外部 agent 通道 / schema v12 / 正式版）→ **v1.0.1**（外部通道补线 + DSH 插件）→ **v1.1.0**（会话段滚动条 / 思考过程 / 发言间隔 / 连聊 N 轮 / 外部辅助管理 / 六条工具缺陷）→ **v1.2.0**（间隔线工具名 / 表情全集可查 / memory_grep / rethink 上限）→ **v1.4.0**（温度不发送 / 索引膨胀修复 + 回收 / extra 大小写 / max_tokens 兜底）→ **v1.5.0**（外部自助建群 / 后台温度开关 / 锁定可见断言 / MAX_AGE_MS 进清单）→ **v1.5.1**（外部钥匙 409 闸门 / 界面接住 / 列表默认过滤 / me 自报结构口 / 取钥匙脚本）。
-> ★ **交接状态**：**146 套 / 4736 项全绿**，`/api/health` = `version 1.13.0 / schema 14`。
+> ★ **交接状态**：**146 套 / 4736 项全绿**，`/api/health` = `version 1.12.0-remote.1 / schema 14`。
 
 ## 0. 交接状态（2026-12-18）
 
 > ★ 这一段以前是 **v0.21.9 / v0.21.21 的快照**，2026-11-29 按现状重写；
->   2026-12-02 补 v0.25.0 / v1.0.0 / v1.0.1；**2026-12-03 按 v1.1.0 重写**；**2026-12-07 按 v1.7.2 / v1.7.3**；**2026-12-08 按 v1.7.4**；**2026-12-08 晚按 v1.8.0**；**2026-12-10 按 v1.8.1**；**2026-12-10 下午按 v1.9.0**；**2026-12-10 晚按 v1.9.1**；**2026-12-11 按 v1.9.2**；**2026-12-12 按 v1.9.3**；**2026-12-13 按 v1.9.4 / v1.10.0（by 知鱼）**；**2026-12-14 按 v1.11.0（by 知鱼）**；**2026-12-18 按 v1.12.0（by 知理）**；**2026-12-19 按 v1.13.0（by 知理）**。
-- **服务**：2333 跑 **v1.13.0**（dist 模式，已重启）。`/api/health` = `version 1.13.0 / design v1.13.0 / schema 14`，
+>   2026-12-02 补 v0.25.0 / v1.0.0 / v1.0.1；**2026-12-03 按 v1.1.0 重写**；**2026-12-07 按 v1.7.2 / v1.7.3**；**2026-12-08 按 v1.7.4**；**2026-12-08 晚按 v1.8.0**；**2026-12-10 按 v1.8.1**；**2026-12-10 下午按 v1.9.0**；**2026-12-10 晚按 v1.9.1**；**2026-12-11 按 v1.9.2**；**2026-12-12 按 v1.9.3**；**2026-12-13 按 v1.9.4 / v1.10.0（by 知鱼）**；**2026-12-14 按 v1.11.0（by 知鱼）**；**2026-12-18 按 v1.12.0（by 知理）**；**2026-12-19 按 v1.12.0-remote.1（by 知理）**。
+- **服务**：2333 跑 **v1.12.0-remote.1**（dist 模式，已重启）。`/api/health` = `version 1.12.0-remote.1 / design v1.12.0-remote.1 / schema 14`，
   且带 `pid` / `port` / `instanceId`（v1.9.3 新增；便携启动器据它分辨双实例）。
   ★ 重启后 **vault 是锁的**（口令模式，KEK 只在内存），要在页面上输一次口令，agent 才能调模型。
 - **验收**：**146 套 / 4736 项全绿**、对账 0（2026-12-19 全量）。
-  **v1.13.0 新增 1 套**：`accept-remote`(27)。
+  **v1.12.0-remote.1 新增 1 套**：`accept-remote`(27)。
   **v1.12.0 新增 1 套**：`accept-proxy`(30)。
   **v1.11.0 新增 2 套**：`accept-outbound`(27) / `accept-brake-abort`(21)。
   **v1.10.0 新增 1 套**：`accept-residue-recover`(24)。
@@ -63,7 +63,7 @@
   **v1.7.2**：`accept-provenance` 34 → **40**（外部 agent 的前缀与「现在」块）；`accept-lan` 27 → **28**（可抄地址不带 TUN/APIPA 段）。
   **v1.8.0 新增 2 套**：`accept-ext-pending`(25) / `accept-ext-wait`(33)；
   `accept-ext-chats` 54 → **59**（agent 目录 5 条）、`accept-external` 65 → **71**（`me.files` 6 条）。
-- **这一版（v1.13.0，2026-12-19，by 知理）**：远程访问模式（DESIGN v2.2 定稿，2 轮小克 / 小嘎 / 小白 3/3「能」、阻塞 0；六月选公网 IP 直连，2026-12-18 23:56 回「开工吧」）——`core/remote.ts`（`remote.access` 单行 JSON、`normalizeRemoteOrigin` 只收 `https://host[:port]`、同步写库换快照、坏配置降级 WARN）；`api/access.ts`（`needsToken` / `loopbackFree` / `hostAllowed` / `originAllowed` / 共享凭证验证 + `remote` 桶先验凭证）；`GET/PUT /api/remote`（路由 147→149，`{enabled,origin,active,problem,link}`）；远程激活后回环也强制令牌、远程 Host 只认精确 origin、不认 `?token=`、远程 cookie 加 `Secure`；`dropAllWs()` 在轮换令牌 / 开关远程 / 改 origin 时断开已握手 WS（4001）；`localOnlyReason`、`/api/health.local`、`mockDisabled`、`ext/me.files.root` 在远程期间关闭，远程 Host 的 `/api/ext/*` 403 `REMOTE_EXT_DISABLED`；`设置 → 安全` 新增 `RemoteSection`（地址 / 状态 / 启用关闭 / 带令牌入口）；`accept-remote` 27 项；schema 不变 v14。细节 → [`changelogs/CHANGELOG-v1.13.0.md`](changelogs/CHANGELOG-v1.13.0.md)；交接 → [`handoff/HANDOFF-20261219-v1.13.0.md`](handoff/HANDOFF-20261219-v1.13.0.md)。
+- **这一版（v1.12.0-remote.1，2026-12-19，by 知理）**：远程访问模式（DESIGN v2.2 定稿，2 轮小克 / 小嘎 / 小白 3/3「能」、阻塞 0；六月选公网 IP 直连，2026-12-18 23:56 回「开工吧」）——`core/remote.ts`（`remote.access` 单行 JSON、`normalizeRemoteOrigin` 只收 `https://host[:port]`、同步写库换快照、坏配置降级 WARN）；`api/access.ts`（`needsToken` / `loopbackFree` / `hostAllowed` / `originAllowed` / 共享凭证验证 + `remote` 桶先验凭证）；`GET/PUT /api/remote`（路由 147→149，`{enabled,origin,active,problem,link}`）；远程激活后回环也强制令牌、远程 Host 只认精确 origin、不认 `?token=`、远程 cookie 加 `Secure`；`dropAllWs()` 在轮换令牌 / 开关远程 / 改 origin 时断开已握手 WS（4001）；`localOnlyReason`、`/api/health.local`、`mockDisabled`、`ext/me.files.root` 在远程期间关闭，远程 Host 的 `/api/ext/*` 403 `REMOTE_EXT_DISABLED`；`设置 → 安全` 新增 `RemoteSection`（地址 / 状态 / 启用关闭 / 带令牌入口）；`accept-remote` 27 项；schema 不变 v14。细节 → [`changelogs/CHANGELOG-v1.12.0-remote.1.md`](changelogs/CHANGELOG-v1.12.0-remote.1.md)；交接 → [`handoff/HANDOFF-20261219-v1.12.0-remote.1.md`](handoff/HANDOFF-20261219-v1.12.0-remote.1.md)。
 - **上一版（v1.12.0，2026-12-18，by 知理）**：R3b 出站代理配置（DESIGN v2.1 定稿，2 轮小克 / 小嘎 / 小白 3/3「能」、阻塞 0，六月回「按建议来吧，可以开工了」）——`core/proxy-config.ts`（`outbound.proxy` JSON + 成对信封凭据 + Layer 4 优先级 + 稳定 resolver）；`outbound.ts` Map+LRU16 / `PROXY_AUTH_LOCKED` / `resetOutboundProxyAgents`；vault 重包代理 DEK、backupDb DELETE 凭据行、删 provider 同事务清；3 条 API + SecurityTab「出站代理」/ ProvidersTab「代理覆盖」。细节 → [`changelogs/CHANGELOG-v1.12.0.md`](changelogs/CHANGELOG-v1.12.0.md)；交接 → [`handoff/HANDOFF-20261218-v1.12.0.md`](handoff/HANDOFF-20261218-v1.12.0.md)。
 - **上一版（v1.10.0，2026-12-13，by 知鱼）**：R2b 工具调用残渣解析恢复执行与通用审计写入器（DESIGN v5.1 定稿，小克 / 小白 5 轮评审 2/2「能」，阻塞项 0）——
   ① **线性扫描残渣解析器**：`core/residue.ts` 抽出共用切点 helper；新建 `core/residue-recover.ts` 手写 O(N) 扫描器（仅认 GLM `<arg_key>/<arg_value>` 形态 A/B，硬拒 JSON 变体、重复 `<arg_key>` 与参数值内含残渣标记），双闸白名单收口为仅 L0 9 个零费只读工具 + 严格 Schema 校验与类型 Coercion。

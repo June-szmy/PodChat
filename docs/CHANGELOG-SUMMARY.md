@@ -1,12 +1,12 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.13.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.12.0-remote.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-18（沿用知鱼整理版）
 
-## v1.13.0 · 2026-12-18
+## v1.12.0-remote.1 · 2026-12-18
 
 远程访问模式（by 知理；DESIGN v2.2 定稿，2 轮小克 / 小嘎 / 小白 3/3「能」、阻塞 0；六月选公网 IP 直连并回「开工吧」）：新增 `core/remote.ts`（`settings.value_plain` 单行 JSON `remote.access`、`normalizeRemoteOrigin` 只收 `https://host[:port]`、同步写库换快照、坏配置启动降级 WARN）与 `api/access.ts`（`needsToken` / `loopbackFree` / `hostAllowed` / `originAllowed` / 共享凭证验证与 remote 桶 `verifyCredentialWithLimit`）；新增 `GET/PUT /api/remote`（路由 147→149，`{enabled,origin,active,problem,link}`）；远程激活后回环不再免令牌、远程 Host 只认精确 origin、不认 `?token=`、远程 cookie 追加 `Secure`；远程桶 HTTP / WS / `/api/lan/auth` 共享、先验凭证（正确凭证封禁期也放行）；`dropAllWs()` 在轮换令牌 / 开关远程 / 改 origin 时断开已握手 WS（4001）；`localOnlyReason`、`/api/health.local`、`mockDisabled`、`/api/ext/me` 的 `files.root` 在远程期间关闭/置否，远程 Host 的 `/api/ext/*` 403 `REMOTE_EXT_DISABLED`；`设置 → 安全` 新增 `RemoteSection`（远端地址、启用/关闭、带令牌入口）；新增 `accept-remote` 27 项，全量 146 套 4736 项；schema 不变 v14；`CONFIG.md` 重生成。未打包发布（等六月点头）。
 

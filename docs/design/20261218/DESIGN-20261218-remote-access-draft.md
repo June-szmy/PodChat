@@ -1,6 +1,7 @@
 # DESIGN：远程访问（经云端 frp 隧道 + HTTPS 反代）
 
-> 状态：**v2.2 定稿 + 已实施（v1.13.0）** —— 2 轮评审小克 / 小嘎 / 小白 3/3「能」，阻塞项 0；六月 2026-12-18 23:21 选「公网 IP 直接访问，暂时性的」，23:56 回「开工吧」；Q2 由六月问「专属功能指哪些」，其余按默认。
+> 分支：`remote`（自用分支，基线 v1.12.0；主线 `main` 不含本功能）
+> 状态：**v2.2 定稿 + 已实施（v1.12.0-remote.1）** —— 2 轮评审小克 / 小嘎 / 小白 3/3「能」，阻塞项 0；六月 2026-12-18 23:21 选「公网 IP 直接访问，暂时性的」，23:56 回「开工吧」；Q2 由六月问「专属功能指哪些」，其余按默认。
 > by 知理 · 生成于 2026-12-18 22:45 · v2 更新于 22:52 · v2.1 更新于 22:53 · v3 搁置 23:08 · **v4 / 定稿 23:21（公网 IP + Let's Encrypt IP 证书；改用 §3.1 的 IP 口径）**
 > 基线：v1.12.0 / schema v14 / 145 套 4709 项全绿（`accept-count` 0 漂，`check-closeout` 14/14）
 > 需求原话（2026-12-18）：六月「继续开发 podchat。目前只有局域网模式，我搞了个云服务器当中转，要怎么搞比较好」；随后「我现在已经通过 frp 连回来了，返回内容是 host 头不被允许」
@@ -202,7 +203,7 @@ PodChat 新增一个默认关闭的「远程访问」开关：填一个外部 HT
 ### 3.10 文档与边界更新（实施时）
 
 - `docs/design/spec/06-运行态与可靠性.md`：§25.7「不是公网方案 / 不能用域名反代」改成历史边界 + 新 §25.8（远程访问模式：链路、Host/Origin/令牌/Secure/remote 桶/本机专属关闭/云端边界）；`docs/design/spec/08` 中与公网相关的表述同步。
-- `docs/DESIGN.md` 版本沿革表、`docs/KNOWN-ISSUES.md`、`docs/changelogs/CHANGELOG-v1.13.0.md`、`HANDOFF`、`INDEX`、`SUITES`、`todo/TODO.md` 按收尾清单。
+- `docs/DESIGN.md` 版本沿革表、`docs/KNOWN-ISSUES.md`、`docs/changelogs/CHANGELOG-v1.12.0-remote.1.md`、`HANDOFF`、`INDEX`、`SUITES`、`todo/TODO.md` 按收尾清单。
 - 云端部署说明写进 `docs/reference/` 或 `docs/handoff/` 附录：frpc 当前为 TCP、Caddy 站点、frps 只绑回环、防火墙、frps control token/TLS、域名与证书。
 - 不修改历史 CHANGELOG / 旧交接。
 
@@ -281,8 +282,8 @@ PodChat 新增一个默认关闭的「远程访问」开关：填一个外部 HT
 - v3（2026-12-18 23:08，搁置）：六月对 Q1 选「走 VPN」，Q2 问「专属功能指哪些」，其余默认。走 VPN 后访问源是 VPN 私有网段 IP、不是回环，现有局域网模式（`lan.enabled=1`、令牌、Host 私网字面 IP）已覆盖，不需要本稿的远程访问模式。**本稿不实施、不写代码**；留档。专属功能清单与 VPN 口径见答复。
 - v4（2026-12-18 23:21，定稿并实施）：六月补充「手机可能要挂 VPN 连谷歌，所以走 VPN 比较麻烦」→ 撤回 Tailscale；问「能直接通过 IP 访问吗，因为这个可能是暂时的」→ 定 **公网 IP 直连 + Caddy Let's Encrypt IP 证书（shortlived）+ frp**，不买域名；23:56 回「开工吧」。§0.2「TLS」、§3.1 的域名改成 IP 口径（代码/test 里的 `podchat.test` 只是验收夹具）。Q1 记为已定，Q2 给出专属功能清单，Q3~Q6 默认接受。实施记录见 §8。
 
-## 8. 实施记录（v1.13.0，2026-12-18）
+## 8. 实施记录（v1.12.0-remote.1，2026-12-18）
 
 - 新增 `core/remote.ts`（`remote.access` 单行 JSON、`normalizeRemoteOrigin`、`bootRemoteAccess`、`updateRemoteAccess`、`remoteActive/remoteOrigin/remoteHost/isRemoteHostHeader/getRemoteStatus`）与 `api/access.ts`（`needsToken`、`loopbackFree`、`hostAllowed`、`originAllowed`、`tokenFromRequest`、`checkCredential`、`verifyCredentialWithLimit`、`verifyBodyToken`、`tokenCookieHeader`、`isExtPath`）。
 - 改：`api/app.ts`、`api/ws.ts`（含 `dropAllWs()`）、`api/routes/lan.ts`（+`GET/PUT /api/remote`，`/api/lan/auth` 走共享验证与 remote 桶、Secure cookie、轮换关 WS）、`api/routes/shared.ts`（`mockDisabled`、`localOnlyReason`）、`api/routes/system.ts`（`/api/health.local`）、`api/ext.ts`（`canExposeRoot` 加 `!remoteActive()`；`isExtPath` 移入 access.ts）、`main.ts`（启动 `bootRemoteAccess`）；前端 `lib/api.ts`（`RemoteAccessState`、`api.remote/setRemote`）、`SecurityTab.tsx`（`RemoteSection`）、`App.tsx`（令牌卡文案不再限定局域网）。
-- 守卫：routes snapshot 147→149（`GET/PUT /api/remote`）；settings-decls 53→54（`RemoteSection`）；`accept-remote` 27 项并入 `lib/suites.mjs`。版本 1.13.0（三处）；schema 不变 v14。
+- 守卫：routes snapshot 147→149（`GET/PUT /api/remote`）；settings-decls 53→54（`RemoteSection`）；`accept-remote` 27 项并入 `lib/suites.mjs`。版本 1.12.0-remote.1（三处）；schema 不变 v14。

@@ -1,4 +1,4 @@
-// v1.13.0 远程访问模式验收（27 项）
+// v1.12.0-remote.1 远程访问模式验收（27 项）
 // 依据：docs/design/20261218/DESIGN-20261218-remote-access-draft.md（v2.2 定稿）
 // 用法：node scripts/accept-remote.mjs
 //

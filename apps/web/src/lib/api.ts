@@ -154,7 +154,7 @@ export interface FileTreeResult {
   quota?: { bytes: number; files: number };
 }
 
-/** v1.13.0 远程访问模式（DESIGN-20261218-remote-access-draft.md v2.2） */
+/** v1.12.0-remote.1 远程访问模式（DESIGN-20261218-remote-access-draft.md v2.2） */
 export interface RemoteAccessState {
   /** 库里保存的开关值 */
   enabled: boolean;
@@ -1052,7 +1052,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
-  // v1.13.0 远程访问模式（经 HTTPS 反代 / 云端隧道）
+  // v1.12.0-remote.1 远程访问模式（经 HTTPS 反代 / 云端隧道）
   remote: () => req<RemoteAccessState>('/api/remote'),
   setRemote: (body: { enabled: boolean; origin?: string }) =>
     req<RemoteAccessState>('/api/remote', {

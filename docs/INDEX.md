@@ -1,6 +1,6 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-19**（by 知理 · v1.13.0：新增 `handoff/HANDOFF-20261219-v1.13.0.md` / `changelogs/CHANGELOG-v1.13.0.md`；设计 `design/20261218/DESIGN-20261218-remote-access-draft.md`（v2.2 定稿）/ 评审 `reviews/20261218/REVIEW-20261218-remote-access.md` / `reference/REMOTE-DEPLOY.md`；远程访问模式——公网 IP 经 Caddy IP 证书 + frp，回环也强制令牌）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-19**（by 知理 · v1.12.0-remote.1：新增 `handoff/HANDOFF-20261219-v1.12.0-remote.1.md` / `changelogs/CHANGELOG-v1.12.0-remote.1.md`；设计 `design/20261218/DESIGN-20261218-remote-access-draft.md`（v2.2 定稿）/ 评审 `reviews/20261218/REVIEW-20261218-remote-access.md` / `reference/REMOTE-DEPLOY.md`；远程访问模式——公网 IP 经 Caddy IP 证书 + frp，回环也强制令牌）
 > 上一轮（**v1.12.0**）：新增 `handoff/HANDOFF-20261218-v1.12.0.md` / `changelogs/CHANGELOG-v1.12.0.md`；设计 `design/20261218/DESIGN-20261218-r3b-proxy-config-draft.md`（v2.1 定稿）/ 评审 `reviews/20261218/REVIEW-20261218-r3b-proxy-config.md`；R3b 出站代理配置、凭据信封加密与按 provider 覆盖
 > 上一轮（**v1.11.0**）：新增 `handoff/HANDOFF-20261214-v1.11.0.md` / `changelogs/CHANGELOG-v1.11.0.md` / `design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r3a-outbound-abort.md`；R3a 出站请求统一收口 + C13 刹车第三道闸在途断流
 > 上一轮（**v1.10.0**）：新增 `handoff/HANDOFF-20261213-v1.10.0.md` / `changelogs/CHANGELOG-v1.10.0.md` / `design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`；R2b 残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框
@@ -55,9 +55,9 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261219-v1.13.0.md`** | ★★ **最新交接**（by 知理）：v1.13.0 远程访问模式（公网 IP + Caddy IP 证书 + frp；回环也强制令牌 / Host·Origin / remote 桶 / WS 断开 / `RemoteSection`）；未打包发布；含踩坑与云端待办 |
-| **`changelogs/CHANGELOG-v1.13.0.md`** | v1.13.0 逐项说明（by 知理：远程访问模式病灶·改法·边界 / `accept-remote` 27 项 / 升级与回滚） |
-| **`design/20261218/DESIGN-20261218-remote-access-draft.md`** | v1.13.0 远程访问设计方案（**v2.2 定稿**，by 知理；2 轮评审 3/3「能」、阻塞 0；六月选公网 IP 直连）：`remote.access` 单行 JSON、门禁收口、回环也强制令牌、remote 桶、WS 立即失效、本机专属关闭；§8 实施记录 |
+| **`handoff/HANDOFF-20261219-v1.12.0-remote.1.md`** | ★★ **最新交接**（by 知理）：v1.12.0-remote.1 远程访问模式（公网 IP + Caddy IP 证书 + frp；回环也强制令牌 / Host·Origin / remote 桶 / WS 断开 / `RemoteSection`）；未打包发布；含踩坑与云端待办 |
+| **`changelogs/CHANGELOG-v1.12.0-remote.1.md`** | v1.12.0-remote.1 逐项说明（by 知理：远程访问模式病灶·改法·边界 / `accept-remote` 27 项 / 升级与回滚） |
+| **`design/20261218/DESIGN-20261218-remote-access-draft.md`** | v1.12.0-remote.1 远程访问设计方案（**v2.2 定稿**，by 知理；2 轮评审 3/3「能」、阻塞 0；六月选公网 IP 直连）：`remote.access` 单行 JSON、门禁收口、回环也强制令牌、remote 桶、WS 立即失效、本机专属关闭；§8 实施记录 |
 | **`reviews/20261218/REVIEW-20261218-remote-access.md`** | 远程访问模式群评审采纳表（小克 / 小嘎 / 小白，2 轮 3/3「能」、阻塞 0，6 条开放问题六月定 Q1 IP 直连、其余默认） |
 | **`reference/REMOTE-DEPLOY.md`** | 远程访问部署（云服务器 Caddy Let's Encrypt IP 证书 + frps 只绑回环 + 本机 frpc + `PUT /api/remote` + 手测清单） |
 | **`handoff/HANDOFF-20261218-v1.12.0.md`** | 上一份交接（by 知理）：R3b 出站代理配置、凭据信封加密与按 provider 覆盖（`core/proxy-config.ts` / Layer 4 / 成对信封 / 热切换 / Map+LRU16 / 3 条 API + UI）；全量 145 套 4709 项 |

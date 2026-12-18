@@ -1,6 +1,6 @@
 // 访问门禁的唯一判定点：令牌需求 / 凭证验证 / 限流顺序 / Host 与 Origin
 //
-// ★ v1.13.0 远程访问模式（DESIGN-20261218-remote-access-draft.md v2.2）：
+// ★ v1.12.0-remote.1 远程访问模式（DESIGN-20261218-remote-access-draft.md v2.2）：
 //   - app.ts（HTTP）、ws.ts（WebSocket 握手）、routes/lan.ts（/api/lan/auth）共用这一份
 //   - 远程激活时回环不再免令牌；远程不认查询串 ?token=
 //   - 远程桶 'remote'：先验凭证（正确凭证即便桶在封禁期也放行），无效才计数/封禁

@@ -210,7 +210,7 @@ async function main(): Promise<void> {
   const bindHost = process.env.HOST || (useLan ? '0.0.0.0' : '127.0.0.1');
   const binding: 'loopback' | 'lan' = bindHost === '0.0.0.0' || bindHost === '::' ? 'lan' : 'loopback';
   activateLan(binding, lanCfg.token, strictLoop);
-  // v1.13.0 远程访问模式：读库里的 remote.access → 进程快照；坏配置降级为未激活并 WARN。
+  // v1.12.0-remote.1 远程访问模式：读库里的 remote.access → 进程快照；坏配置降级为未激活并 WARN。
   bootRemoteAccess(log);
 
   const port = await findFreePort(DEFAULT_PORT, 20, bindHost);

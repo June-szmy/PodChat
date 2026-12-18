@@ -72,7 +72,7 @@ export function attachWs(server: Server, allowOrigins: string[]): WebSocketServe
 }
 
 /**
- * 主动关闭全部已握手的 WS（v1.13.0）：
+ * 主动关闭全部已握手的 WS（v1.12.0-remote.1）：
  * 轮换访问令牌、开启/关闭/改远程 origin 时调用 —— 否则旧连接继续收广播，
  * 「立即失效」只对新握手成立。客户端走既有退避重连。
  */

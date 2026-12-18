@@ -1,6 +1,7 @@
-# CHANGELOG · v1.13.0
+# CHANGELOG · v1.12.0-remote.1
 
-> 发布日期：2026-12-18 · schema **v14**（不变）· by 知理
+> 分支：**`remote`**（自用分支，基线 v1.12.0 / `30d525d`）· 主线 `main` 不含本版 · schema **v14**（不变）· by 知理
+> 发布日期：2026-12-19 · 状态：已验收、未打包、未部署
 > 设计定稿：[`docs/design/20261218/DESIGN-20261218-remote-access-draft.md`](../design/20261218/DESIGN-20261218-remote-access-draft.md)（v2.2 / 定稿）
 > 评审存档：[`docs/reviews/20261218/REVIEW-20261218-remote-access.md`](../reviews/20261218/REVIEW-20261218-remote-access.md)
 
@@ -66,7 +67,7 @@
 
 - 新增 `accept-remote` **27 项**：R01~R27 覆盖 origin 校验与归一、远程 Host / 回环强制令牌、remote 桶先验凭证、`?token=` 阴性、Secure cookie、Host 精确匹配与大小写 / :443 / X-Forwarded-Host、WS 正常 / 坏 Origin / 无 Origin / 无凭证、CSRF、本机专属关闭、mock 404、ext 403 与本机 root、热生效、重启持久化、坏配置降级、LAN 并存、三面共享桶、严格回环回归、WS 断线 4001、WS 失败计数。
 - 全量：**146 套 / 4736 项全绿**（此前 145 / 4709）；`accept-lan` 28/28、`accept-route-split` 44/44、`accept-settings-split` 24/24、`accept-config-doc` 10/10、`accept-proxy` 30/30、`accept-portable` 33/33；`accept-count` 0 漂、`check-promises` 无新增、`check-closeout` 14/14。
-- 双端 `npm run typecheck` 0；`npm run build` 通过；dist 重启后 `/api/health` = `version 1.13.0 / schema 14`。
+- 双端 `npm run typecheck` 0；`npm run build` 通过；dist 重启后 `/api/health` = `version 1.12.0-remote.1 / schema 14`。
 - **手测（真链路）**：见 §四「升级 / 启用」。自动套件只在本机用 `node:http` 伪造 Host / Origin 并起独立数据目录，不经过真实 Caddy / frp / Let's Encrypt IP 证书。
 
 ---

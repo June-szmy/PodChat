@@ -1,6 +1,6 @@
 # 远程访问部署（公网 IP + Caddy IP 证书 + frp）
 
-> by 知理 · 2026-12-19 · 对应 v1.13.0 远程访问模式
+> by 知理 · 2026-12-19 · 对应 v1.12.0-remote.1 远程访问模式
 > 拓扑：手机 → `https://34.84.231.214`（443）→ 云服务器 Caddy（Let's Encrypt IP 证书）→ `127.0.0.1:1967`（frps）→ frp 隧道 → 家里 `frpc` → `127.0.0.1:2333`（PodChat）
 > 当前状态（2026-12-19 00:00 实测）：本机 frpc 已停；云端 1967 不可连；云端 22、7000 对公网开着。下面 ①~⑤ 在云服务器执行（需要六月 SSH）；⑥ 在本机/设置页执行。
 
@@ -75,7 +75,7 @@ remotePort = 1967
 
 ## 4. PodChat 启用远程模式
 
-- 先 `npm run build` 并重启 `dist/server.js`（v1.13.0）；确认 `GET /api/health` = `version 1.13.0`。
+- 先 `npm run build` 并重启 `dist/server.js`（v1.12.0-remote.1）；确认 `GET /api/health` = `version 1.12.0-remote.1`。
 - 在 `设置 → 安全 → 远程访问（反代 / 隧道）` 填 `https://34.84.231.214` → 启用（热生效，不用重启）。等价 API：
   ```powershell
   $body = @{ enabled = $true; origin = 'https://34.84.231.214' } | ConvertTo-Json

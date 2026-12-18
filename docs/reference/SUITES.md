@@ -152,6 +152,6 @@
 | v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫） | 27 | `scripts/accept-outbound.mjs` |
 | v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数） | 21 | `scripts/accept-brake-abort.mjs` |
 | v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫） | 30 | `scripts/accept-proxy.mjs` |
-| v1.13.0 远程访问（IP/HTTPS origin / 回环强制令牌 / Host·Origin / remote 桶 / WS 断开 / 本机专属关闭 / 坏配置降级） | 27 | `scripts/accept-remote.mjs` |
+| v1.12.0-remote.1 远程访问（IP/HTTPS origin / 回环强制令牌 / Host·Origin / remote 桶 / WS 断开 / 本机专属关闭 / 坏配置降级） | 27 | `scripts/accept-remote.mjs` |
 
 **合计：146 套 / 4736 项**
