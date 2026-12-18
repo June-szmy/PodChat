@@ -75,6 +75,7 @@ export type OutboundErrorCode =
   | 'INVALID_PROXY_URL'
   | 'UNSUPPORTED_PROXY_PROTOCOL'
   | 'RESOLVER_ERROR'
+  | 'PROXY_AUTH_LOCKED'
   | 'PROXY_CONNECT_FAILED'
   | 'NETWORK_ERROR'
   | 'REDIRECT_TO_LOCAL_BLOCKED'
@@ -138,6 +139,17 @@ export class OutboundError extends Error {
     if (opts.abortCause !== undefined) {
       this.abortCause = opts.abortCause;
     }
+  }
+}
+
+/**
+ * R3b：DB 代理凭据在 vault 锁着时不可解密。
+ * 由 Layer 4 的 resolver 抛出，出站状态机把它转成 PROXY_AUTH_LOCKED（不降级直连）。
+ */
+export class ProxyAuthLockedError extends Error {
+  constructor() {
+    super('代理凭据已加密：请到「设置 → 安全」解锁后重试');
+    this.name = 'ProxyAuthLockedError';
   }
 }
 
@@ -802,7 +814,7 @@ function parseAndValidateTargetUrl(rawUrl: string | URL): URL {
   return u;
 }
 
-function validateProxyUrl(raw: string): string {
+export function validateProxyUrl(raw: string): string {
   const trimmed = String(raw ?? '').trim();
   if (!trimmed) {
     throw new OutboundError('INVALID_PROXY_URL', '代理地址为空', { retryable: false });
@@ -869,6 +881,11 @@ function resolveProxyRouteWithSnapshot(
     try {
       decision = resolver(routeInput);
     } catch (e) {
+      if (e instanceof ProxyAuthLockedError) {
+        throw new OutboundError('PROXY_AUTH_LOCKED', '代理凭据已加密：请到「设置 → 安全」解锁后重试', {
+          retryable: false,
+        });
+      }
       const msg = e instanceof Error ? e.message : String(e ?? 'unknown');
       throw new OutboundError(
         'RESOLVER_ERROR',
@@ -998,6 +1015,8 @@ export interface OutboundTestHooks {
   guardedLookup?: typeof dns.lookup | OutboundLookupFn;
   directTlsCa?: string | Buffer | Array<string | Buffer>;
   proxyRequestTls?: Record<string, unknown>;
+  /** R3b：验收用的小容量 LRU；正常上限固定 16，这里只能往下调。 */
+  proxyAgentLruMax?: number;
 }
 
 let testHooks: OutboundTestHooks | null = null;
@@ -1059,7 +1078,10 @@ interface CachedProxyAgent {
 }
 
 let cachedDirectAgent: CachedDirectAgent | null = null;
-let activeProxy: CachedProxyAgent | null = null;
+/** R3b：按最终 proxyUrl（含认证）键控；Map 插入顺序即 LRU 顺序。 */
+const proxyAgents = new Map<string, CachedProxyAgent>();
+const proxyAgentStats = { created: 0, evicted: 0 };
+const MAX_PROXY_AGENTS = 16;
 const drainingDispatchers = new Set<Dispatcher>();
 
 function retireDispatcher(d: Dispatcher): void {
@@ -1078,11 +1100,12 @@ function detachCachedAgents(): void {
     cachedDirectAgent = null;
     retireDispatcher(old);
   }
-  if (activeProxy) {
-    const old = activeProxy.agent;
-    activeProxy = null;
-    retireDispatcher(old);
+  for (const cached of proxyAgents.values()) {
+    retireDispatcher(cached.agent);
   }
+  proxyAgents.clear();
+  proxyAgentStats.created = 0;
+  proxyAgentStats.evicted = 0;
 }
 
 function getDirectAgent(): Agent {
@@ -1117,18 +1140,16 @@ function getDirectAgent(): Agent {
 
 function getProxyAgent(proxyUrl: string): ProxyAgent {
   const desiredFallbackMs = getDesiredFallbackTimeoutMs();
-  if (
-    activeProxy &&
-    activeProxy.proxyUrl === proxyUrl &&
-    activeProxy.fallbackMs === desiredFallbackMs &&
-    activeProxy.hooksRef === testHooks
-  ) {
-    return activeProxy.agent;
+  const existing = proxyAgents.get(proxyUrl);
+  if (existing && existing.fallbackMs === desiredFallbackMs && existing.hooksRef === testHooks) {
+    // 命中即刷新到队尾（Map 的插入顺序就是 LRU 顺序）
+    proxyAgents.delete(proxyUrl);
+    proxyAgents.set(proxyUrl, existing);
+    return existing.agent;
   }
-  if (activeProxy) {
-    const old = activeProxy.agent;
-    activeProxy = null;
-    retireDispatcher(old);
+  if (existing) {
+    proxyAgents.delete(proxyUrl);
+    retireDispatcher(existing.agent);
   }
   const agent = new ProxyAgent({
     uri: proxyUrl,
@@ -1147,8 +1168,40 @@ function getProxyAgent(proxyUrl: string): ProxyAgent {
       ? { requestTls: testHooks.proxyRequestTls as ProxyAgent.Options['requestTls'] }
       : {}),
   });
-  activeProxy = { proxyUrl, agent, fallbackMs: desiredFallbackMs, hooksRef: testHooks };
+  proxyAgentStats.created++;
+  const rawLimit = testHooks?.proxyAgentLruMax;
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(MAX_PROXY_AGENTS, Math.floor(rawLimit)))
+      : MAX_PROXY_AGENTS;
+  while (proxyAgents.size >= limit) {
+    const oldest = proxyAgents.entries().next().value;
+    if (!oldest) break;
+    proxyAgents.delete(oldest[0]);
+    retireDispatcher(oldest[1].agent);
+    proxyAgentStats.evicted++;
+  }
+  proxyAgents.set(proxyUrl, { proxyUrl, agent, fallbackMs: desiredFallbackMs, hooksRef: testHooks });
   return agent;
+}
+
+/**
+ * R3b：保存/上锁时清空所有代理缓存；direct agent 不动。
+ * created/evicted 是自上次清空以来的计数（验收只看这个窗口）。
+ */
+export function resetOutboundProxyAgents(): void {
+  for (const cached of proxyAgents.values()) {
+    retireDispatcher(cached.agent);
+  }
+  proxyAgents.clear();
+  proxyAgentStats.created = 0;
+  proxyAgentStats.evicted = 0;
+}
+
+/** 只读统计；非测试环境返回全 0，且永不暴露 URL / 凭据。 */
+export function getOutboundProxyAgentStats(): { size: number; created: number; evicted: number } {
+  if (process.env.PODCHAT_TEST !== '1') return { size: 0, created: 0, evicted: 0 };
+  return { size: proxyAgents.size, created: proxyAgentStats.created, evicted: proxyAgentStats.evicted };
 }
 
 /**
@@ -1161,10 +1214,12 @@ export async function resetOutboundAgents(opts?: { forceAfterMs?: number }): Pro
     targets.add(cachedDirectAgent.agent);
     cachedDirectAgent = null;
   }
-  if (activeProxy) {
-    targets.add(activeProxy.agent);
-    activeProxy = null;
+  for (const cached of proxyAgents.values()) {
+    targets.add(cached.agent);
   }
+  proxyAgents.clear();
+  proxyAgentStats.created = 0;
+  proxyAgentStats.evicted = 0;
   for (const d of drainingDispatchers) {
     targets.add(d);
   }

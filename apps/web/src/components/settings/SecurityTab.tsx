@@ -10,6 +10,8 @@ import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type A
 import { useStore } from '../../lib/store.ts';
 import { PasswordField } from '../PasswordField.tsx';
 import styles from '../Settings.module.css';
+import { ProxyFields, proxyFormFromPublic, proxyInputFromForm } from './ProxyFields.tsx';
+import type { ProxyFormState } from './ProxyFields.tsx';
 
 export function SecurityTab() {
   const locked = useStore((s) => s.locked);
@@ -25,6 +27,9 @@ export function SecurityTab() {
   /** ★ v0.21.12：反思全局开关（null = 还没读到） */
   const [reflectEnabled, setReflectEnabled] = useState<boolean | null>(null);
   const [reflectMsg, setReflectMsg] = useState('');
+  const [proxyForm, setProxyForm] = useState<ProxyFormState | null>(null);
+  const [proxyMsg, setProxyMsg] = useState('');
+  const [proxyBusy, setProxyBusy] = useState(false);
   const chatLayout = useStore((s) => s.chatLayout);
   const setChatLayout = useStore((s) => s.setChatLayout);
 
@@ -38,6 +43,36 @@ export function SecurityTab() {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const r = await api.getProxyConfig();
+        setProxyForm(proxyFormFromPublic(r.global));
+      } catch (e) {
+        setProxyMsg(`读取出站代理配置失败：${(e as Error).message}`);
+      }
+    })();
+  }, []);
+
+  async function saveProxy() {
+    if (!proxyForm) return;
+    if (!!proxyForm.username !== !!proxyForm.password) {
+      setProxyMsg('用户名和密码要同时填写');
+      return;
+    }
+    setProxyBusy(true);
+    setProxyMsg('');
+    try {
+      const r = await api.putProxyConfig(proxyInputFromForm(proxyForm));
+      setProxyForm(proxyFormFromPublic(r.global));
+      setProxyMsg('已保存');
+    } catch (e) {
+      setProxyMsg(`保存失败：${(e as Error).message}`);
+    } finally {
+      setProxyBusy(false);
+    }
+  }
 
   async function saveReflectEnabled(next: boolean) {
     setReflectMsg('');
@@ -103,7 +138,7 @@ export function SecurityTab() {
     setMsg('');
     try {
       const r = await api.changePassphrase(oldPass.trim(), newPass.trim());
-      setMsg(`口令已更新${r.rewrapped ? `，重新包裹了 ${r.rewrapped} 条 provider key` : ''}`);
+      setMsg(`口令已更新${r.rewrapped ? `，重新包裹了 ${r.rewrapped} 条密钥` : ''}`);
       setOldPass('');
       setNewPass('');
       setConfirmPass('');
@@ -225,6 +260,26 @@ export function SecurityTab() {
         ⚠ 忘口令 = 永远打不开密钥（没有恢复机制，这是设计的代价）。自动模式下 master.key 存在 configHome，不在 data/ 里——
         备份/分享 data 目录不会连带泄漏密钥。
       </p>
+
+      <div className={styles.sectionTitle} style={{ marginTop: 26 }}>
+        出站代理
+      </div>
+      {proxyForm ? (
+        <ProxyFields
+          form={proxyForm}
+          onChange={setProxyForm}
+          locked={locked}
+          modeLabels={{ inherit: '跟随环境变量', direct: '直连（忽略环境代理）', proxy: '使用代理' }}
+        />
+      ) : (
+        <p className={styles.note}>（读取出站代理配置…）</p>
+      )}
+      <div className={styles.row2}>
+        <button className={styles.primaryButton} onClick={() => void saveProxy()} disabled={proxyBusy || !proxyForm}>
+          {proxyBusy ? '保存中…' : '保存代理配置'}
+        </button>
+        {proxyMsg && <span className={styles.saveMsg}>{proxyMsg}</span>}
+      </div>
 
       <LanSection />
     </div>

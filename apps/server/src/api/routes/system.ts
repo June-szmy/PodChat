@@ -66,6 +66,11 @@ import { BIO_MAX_BYTES, NAME_MAX_BYTES, readUserProfile, writeUserProfile } from
 import { readPrefs, writePrefs, type Prefs } from '../../core/prefs.js';
 import { readFx as readCostFx } from '../../core/cost.js';
 import { backupDb } from '../../core/backup.js';
+import {
+  getProxyPublicView,
+  ProxyConfigError,
+  saveGlobalProxyConfig,
+} from '../../core/proxy-config.js';
 import type { Agent, Chat, ChatRules, Message } from '../../core/types.js';
 
 export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): void {
@@ -392,6 +397,22 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
       return { error: r.error };
     }
     return { ok: true, minutes: readAutolockMinutes(), options: [...AUTOLOCK_OPTIONS] };
+  });
+
+  // ------------------------------------------------------------ 出站代理（R3b，全局）
+  app.get('/api/proxy-config', async () => getProxyPublicView());
+
+  app.put<{ Body: Record<string, unknown> }>('/api/proxy-config', async (req, reply) => {
+    try {
+      const global = saveGlobalProxyConfig(req.body);
+      return { ok: true, global };
+    } catch (e) {
+      if (e instanceof ProxyConfigError) {
+        reply.code(e.status);
+        return { error: e.code, message: e.message };
+      }
+      throw e;
+    }
   });
 
   // ------------------------------------------------------------ 表情库（v0.13）

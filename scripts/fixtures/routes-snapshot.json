@@ -1,7 +1,7 @@
 {
-  "note": "v1.9.1 拆前基线：api/routes.ts 的 144 条路由（method + path）。accept-route-split 逐条比对，域内顺序也必须一致。",
-  "source": "apps/server/src/api/routes.ts @ v1.9.1（2026-12-11 拆分前）",
-  "total": 144,
+  "note": "v1.12.0 基线：147 条路由（method + path）。accept-route-split 逐条比对，域内顺序也必须一致。",
+  "source": "v1.9.1 拆前 144 条 + v1.12.0 R3b 新增 3 条（2026-12-18）",
+  "total": 147,
   "domains": {
     "system": [
       [
@@ -67,6 +67,14 @@
       [
         "PUT",
         "/api/autolock"
+      ],
+      [
+        "GET",
+        "/api/proxy-config"
+      ],
+      [
+        "PUT",
+        "/api/proxy-config"
       ],
       [
         "GET",
@@ -237,6 +245,10 @@
       [
         "DELETE",
         "/api/providers/:id"
+      ],
+      [
+        "PUT",
+        "/api/providers/:id/proxy"
       ],
       [
         "POST",

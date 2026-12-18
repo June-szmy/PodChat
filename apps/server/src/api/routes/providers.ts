@@ -58,6 +58,13 @@ import { adapterFor, capabilitiesFor, providerConfig } from '../../providers/ind
 import { keyring, encryptSecret, decryptSecret, maskSecret, pack } from '../../crypto/envelope.js';
 import { allKnownModels, readModelCache, saveModelList, STALE_MS } from '../../core/models.js';
 import { clearUtilityCircuits } from '../../core/utility.js';
+import { getDb } from '../../db/index.js';
+import {
+  applyProxyConfigChange,
+  clearProviderProxyConfig,
+  ProxyConfigError,
+  saveProviderProxyConfig,
+} from '../../core/proxy-config.js';
 import type { Agent, Chat, ChatRules, Message } from '../../core/types.js';
 
 export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps): void {
@@ -132,9 +139,36 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
 
 
   app.delete<{ Params: { id: string } }>('/api/providers/:id', async (req) => {
-    deleteProvider(req.params.id);
-    clearUtilityCircuits();
+    const db = getDb();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      clearProviderProxyConfig(req.params.id);
+      deleteProvider(req.params.id);
+      db.exec('COMMIT');
+    } catch (e) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* 回滚失败也别掩盖原始错误 */
+      }
+      throw e;
+    }
+    applyProxyConfigChange();
     return { ok: true };
+  });
+
+  // ------------------------------------------------------------ 出站代理覆盖（R3b，按 provider）
+  app.put<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/providers/:id/proxy', async (req, reply) => {
+    try {
+      const config = saveProviderProxyConfig(req.params.id, req.body);
+      return { ok: true, providerId: req.params.id, config };
+    } catch (e) {
+      if (e instanceof ProxyConfigError) {
+        reply.code(e.status);
+        return { error: e.code, message: e.message };
+      }
+      throw e;
+    }
   });
 
 

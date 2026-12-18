@@ -215,6 +215,8 @@ export const SUITES = [
   // ★ v1.10.0（R3a 出站收口与刹车断流）新增两套
   { name: 'v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫）', file: 'scripts/accept-outbound.mjs', tsx: true },
   { name: 'v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数）', file: 'scripts/accept-brake-abort.mjs', tsx: true },
+  // ★ v1.12.0（R3b）新增一套
+  { name: 'v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫）', file: 'scripts/accept-proxy.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

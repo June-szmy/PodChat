@@ -6,20 +6,56 @@
 // ★ 2026-12-11 v1.9.2：从 Settings.tsx（5029 行）拆出（只搬未改）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type AuditAnchorDto } from '../../lib/api.ts';
+import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type AuditAnchorDto, type ProxyPublicConfig } from '../../lib/api.ts';
 import { useStore } from '../../lib/store.ts';
 import type { Agent, Chat, ChatRules, Provider, ThemeMode } from '../../lib/types.ts';
 import styles from '../Settings.module.css';
 import { BASE_URL_PRESETS, PROVIDER_KINDS, refreshStore, emptyProvider } from './shared.tsx';
 import type { ProviderDraft } from './shared.tsx';
+import { ProxyFields, proxyFormFromPublic, proxyInputFromForm } from './ProxyFields.tsx';
+import type { ProxyFormState } from './ProxyFields.tsx';
 
 export function ProvidersTab() {
   const providers = useStore((s) => s.providers);
+  const locked = useStore((s) => s.locked);
   const [draft, setDraft] = useState<ProviderDraft | null>(null);
+  const [proxyDraft, setProxyDraft] = useState<ProxyFormState | null>(null);
+  const [proxyConfigs, setProxyConfigs] = useState<Record<string, ProxyPublicConfig>>({});
+  const [proxyMsg, setProxyMsg] = useState('');
+  const [proxyBusy, setProxyBusy] = useState(false);
   const [testing, setTesting] = useState<Record<string, string>>({});
   const [models, setModels] = useState<Record<string, string[]>>({});
   const [ollama, setOllama] = useState<{ ok: boolean; detail: string; models?: string[] } | null>(null);
   const [msg, setMsg] = useState('');
+
+  const loadProxyConfig = useCallback(async () => {
+    try {
+      const r = await api.getProxyConfig();
+      setProxyConfigs(r.providers);
+    } catch {
+      /* 读不到代理配置时，卡片不显示覆盖标记；不阻塞供应商页 */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadProxyConfig();
+  }, [loadProxyConfig]);
+
+  function openEdit(p: Provider) {
+    const ex = parseExtra(p.extra_json);
+    setDraft({
+      id: p.id,
+      label: p.label,
+      kind: p.kind,
+      base_url: p.base_url,
+      api_key: '',
+      residueRecover: ex.residueRecover === true,
+      extraBase: ex,
+    });
+    setProxyDraft(proxyFormFromPublic(proxyConfigs[p.id]));
+    setProxyMsg('');
+    setMsg('');
+  }
 
   async function test(p: Provider) {
     setTesting((t) => ({ ...t, [p.id]: '测试中…' }));
@@ -48,6 +84,10 @@ export function ProvidersTab() {
       setMsg('名称和 Base URL 必填');
       return;
     }
+    if (draft.id && proxyDraft && !!proxyDraft.username !== !!proxyDraft.password) {
+      setMsg('代理用户名和密码要同时填写');
+      return;
+    }
     setMsg('');
     const nextExtra: Record<string, unknown> = { ...(draft.extraBase ?? {}) };
     if (draft.residueRecover) nextExtra.residueRecover = true;
@@ -62,6 +102,14 @@ export function ProvidersTab() {
           extra: nextExtra,
           ...(draft.api_key.trim() ? { api_key: draft.api_key.trim() } : {}),
         });
+        if (proxyDraft) {
+          setProxyBusy(true);
+          try {
+            await api.putProviderProxy(draft.id, proxyInputFromForm(proxyDraft));
+          } finally {
+            setProxyBusy(false);
+          }
+        }
       } else {
         await api.createProvider({
           label: draft.label.trim(),
@@ -72,7 +120,10 @@ export function ProvidersTab() {
         });
       }
       await refreshStore();
+      await loadProxyConfig();
       setDraft(null);
+      setProxyDraft(null);
+      setProxyMsg('');
       setMsg('');
     } catch (e) {
       setMsg(`保存失败：${(e as Error).message}`);
@@ -84,6 +135,7 @@ export function ProvidersTab() {
     try {
       await api.deleteProvider(p.id);
       await refreshStore();
+      await loadProxyConfig();
     } catch (e) {
       setMsg(`删除失败：${(e as Error).message}`);
     }
@@ -93,7 +145,15 @@ export function ProvidersTab() {
     <div>
       <div className={styles.sectionHead}>
         <span className={styles.sectionTitle}>供应商</span>
-        <button className={styles.primaryButton} onClick={() => { setDraft(emptyProvider()); setMsg(''); }}>
+        <button
+          className={styles.primaryButton}
+          onClick={() => {
+            setDraft(emptyProvider());
+            setProxyDraft(null);
+            setProxyMsg('');
+            setMsg('');
+          }}
+        >
           + 新增供应商
         </button>
       </div>
@@ -178,6 +238,21 @@ export function ProvidersTab() {
             默认关闭。开启后，若中转未解析原生 tool_calls 而把 GLM 工具模板吐进正文，服务端仅自动恢复 L0 零费只读工具并走文本回灌。
           </p>
 
+          {draft.id && proxyDraft ? (
+            <div style={{ marginTop: 14 }}>
+              <div className={styles.formTitle}>代理覆盖</div>
+              <ProxyFields
+                form={proxyDraft}
+                onChange={setProxyDraft}
+                locked={locked}
+                modeLabels={{ inherit: '跟随全局', direct: '直连', proxy: '自定义代理' }}
+              />
+              {proxyMsg && <p className={styles.saveMsg}>{proxyMsg}</p>}
+            </div>
+          ) : (
+            <p className={styles.hint}>代理覆盖：保存供应商后，在编辑表单里配置。</p>
+          )}
+
           {draft.model_hint && (
             <p className={styles.hint}>
               常用模型：<code>{draft.model_hint}</code>（建 Agent 时填这个）
@@ -185,7 +260,7 @@ export function ProvidersTab() {
           )}
 
           <div className={styles.row2}>
-            <button className={styles.primaryButton} onClick={() => void save()}>
+            <button className={styles.primaryButton} onClick={() => void save()} disabled={proxyBusy}>
               保存
             </button>
             <button className={styles.smallButton} onClick={() => setDraft(null)}>
@@ -200,6 +275,8 @@ export function ProvidersTab() {
           <div className={styles.providerHead}>
             <span className={styles.providerName}>{p.label}</span>
             <span className={styles.badge}>{p.kind}</span>
+            {proxyConfigs[p.id]?.mode === 'direct' && <span className={styles.badge}>代理：直连</span>}
+            {proxyConfigs[p.id]?.mode === 'proxy' && <span className={styles.badge}>代理：自定义</span>}
             {parseExtra(p.extra_json).residueRecover === true && <span className={styles.badge}>残渣恢复</span>}
             {p.has_key ? <span className={styles.keyMask}>{p.api_key_masked ?? '已配置'}</span> : <span className={styles.noKey}>无 key</span>}
           </div>
@@ -216,18 +293,7 @@ export function ProvidersTab() {
             </button>
             <button
               className={styles.smallButton}
-              onClick={() => {
-                const ex = parseExtra(p.extra_json);
-                setDraft({
-                  id: p.id,
-                  label: p.label,
-                  kind: p.kind,
-                  base_url: p.base_url,
-                  api_key: '',
-                  residueRecover: ex.residueRecover === true,
-                  extraBase: ex,
-                });
-              }}
+              onClick={() => openEdit(p)}
             >
               编辑
             </button>
@@ -272,4 +338,3 @@ export function ProvidersTab() {
 }
 
 // ---------------------------------------------------------------- Agent
-

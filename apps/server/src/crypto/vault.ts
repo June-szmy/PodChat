@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import { getDb } from '../db/index.js';
 import { getSetting, setSetting } from '../core/repo.js';
+import { listProxyAuthScopes, proxyAuthAad, readProxyAuthRecord } from '../core/proxy-config.js';
+import { resetOutboundProxyAgents } from '../core/outbound.js';
 import {
   checkSentinel,
   deriveKek,
@@ -164,6 +166,25 @@ async function changePassphraseLocked(oldPassphrase: string, newPassphrase: stri
         rewrapped++;
       }
 
+      // ★ R3b：代理凭据的 DEK 也要一起从旧 KEK 换到新 KEK；缺半行跳过并 warn。
+      for (const scope of listProxyAuthScopes()) {
+        const rec = readProxyAuthRecord(scope);
+        if (!rec) continue;
+        const aad = proxyAuthAad(scope);
+        const dek = unwrapDek(oldKek, rec.wrappedDek, aad);
+        let wrapped: Buffer;
+        try {
+          wrapped = wrapDek(newKek, dek, aad);
+          // 立刻用新 KEK 回读验证可解，失败就抛错回滚整个改口令事务
+          const check = unwrapDek(newKek, wrapped, aad);
+          check.fill(0);
+        } finally {
+          dek.fill(0);
+        }
+        db.prepare('UPDATE settings SET value_enc=? WHERE key=?').run(wrapped, rec.dekKey);
+        rewrapped++;
+      }
+
       // 哨兵也换到新 KEK
       const sentinel = makeSentinel(newKek);
       setSetting(SENTINEL_KEY, { enc: sentinel.cipher });
@@ -205,6 +226,7 @@ async function changePassphraseLocked(oldPassphrase: string, newPassphrase: stri
 export function lock(): Promise<void> {
   return withPassphraseOp(() => {
     keyring.lock();
+    resetOutboundProxyAgents();
   });
 }
 

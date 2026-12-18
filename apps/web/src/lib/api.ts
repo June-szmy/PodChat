@@ -14,6 +14,30 @@ export interface ToolBudget {
   toolRounds: number;
 }
 
+/** R3b 出站代理：GET /api/proxy-config 的公开形状（无用户名/密码） */
+export interface ProxyPublicConfig {
+  mode: 'inherit' | 'direct' | 'proxy';
+  url: string | null;
+  noProxyMode: 'inherit' | 'clear' | 'replace';
+  noProxy: string;
+  hasAuth: boolean;
+}
+
+export interface ProxyConfigInput {
+  mode: 'inherit' | 'direct' | 'proxy';
+  url?: string;
+  noProxyMode?: 'inherit' | 'clear' | 'replace';
+  noProxy?: string;
+  username?: string;
+  password?: string;
+  clearAuth?: boolean;
+}
+
+export interface ProxyConfigView {
+  global: ProxyPublicConfig;
+  providers: Record<string, ProxyPublicConfig>;
+}
+
 /** 共享区条目（v0.14.5） */
 export interface SharedEntry {
   name: string;
@@ -562,6 +586,14 @@ export const api = {
     req<Bootstrap['providers'][number]>(`/api/providers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteProvider: (id: string) => req<{ ok: boolean }>(`/api/providers/${id}`, { method: 'DELETE' }),
   testProvider: (id: string) => req<{ ok: boolean; detail: string; models?: string[] }>(`/api/providers/${id}/test`, { method: 'POST', body: '{}' }),
+  getProxyConfig: () => req<ProxyConfigView>('/api/proxy-config'),
+  putProxyConfig: (input: ProxyConfigInput) =>
+    req<{ ok: boolean; global: ProxyPublicConfig }>('/api/proxy-config', { method: 'PUT', body: JSON.stringify(input) }),
+  putProviderProxy: (id: string, input: ProxyConfigInput) =>
+    req<{ ok: boolean; providerId: string; config: ProxyPublicConfig }>(`/api/providers/${id}/proxy`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
   // ★ v0.11.2：模型列表改到上面统一声明了（带缓存字段），这里不再重复
   ollamaStatus: () => req<{ ok: boolean; detail: string; models?: string[]; baseUrl: string }>('/api/ollama/status'),
 

@@ -27,6 +27,8 @@ export function backupDb(): string {
   try {
     tmp.exec('UPDATE providers SET api_key_enc = NULL, key_dek_enc = NULL');
     tmp.exec("DELETE FROM settings WHERE key LIKE 'crypto.sentinel%'");
+    // ★ R3b：备份副本不留代理凭据密文（.auth / .dek 两行整行删掉）
+    tmp.exec("DELETE FROM settings WHERE key LIKE 'outbound.proxy.auth.%'");
   } finally {
     tmp.close();
   }

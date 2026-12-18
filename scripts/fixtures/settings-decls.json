@@ -1,7 +1,7 @@
 {
-  "note": "v1.9.1 拆前基线：Settings.tsx（5029 行）的 47 个顶层声明。accept-settings-split 校验一个不少、kind 不变、只出现一次。",
-  "source": "apps/web/src/components/Settings.tsx @ v1.9.1（2026-12-11 拆分前）",
-  "total": 47,
+  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明；旧 47 条逐条仍查。",
+  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0",
+  "total": 53,
   "decls": [
     {
       "name": "Tab",
@@ -283,6 +283,42 @@
       "name": "LanSection",
       "kind": "function",
       "exported": false,
+      "async": false
+    },
+    {
+      "name": "ProxyFormState",
+      "kind": "interface",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "ProxyModeLabels",
+      "kind": "interface",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "defaultProxyForm",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "proxyFormFromPublic",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "proxyInputFromForm",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "ProxyFields",
+      "kind": "function",
+      "exported": true,
       "async": false
     }
   ]

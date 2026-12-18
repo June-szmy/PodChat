@@ -20,7 +20,8 @@ import { autoUnlockCandidates, unlockAuto } from './crypto/vault.js';
 import { getSetting } from './core/repo.js';
 import { readAutolockMinutes, shouldAutoLock } from './core/autolock.js';
 import { activateLan, lanUrls, localIPv4, readLanConfig } from './core/lan.js';
-import { logOutboundStartupStatus } from './core/outbound.js';
+import { logOutboundStartupStatus, resetOutboundProxyAgents } from './core/outbound.js';
+import { installProxyResolver } from './core/proxy-config.js';
 
 /** ★ v0.21.21：版本号必须和 package.json 的 ersion 一致（发布脚本读它写 SHA256SUMS 旁边的说明） */
 
@@ -135,6 +136,8 @@ async function main(): Promise<void> {
 
   maybeAutoUnlock();
   await seedIfEmpty();
+  // R3b：DB 代理策略只装一个稳定 resolver（每次调用现读 current snapshot）
+  installProxyResolver();
 
   /**
    * ★ v0.19：清理「指向不存在 agent」的省电档 key（幂等）。
@@ -265,6 +268,7 @@ async function main(): Promise<void> {
     const minutes = readAutolockMinutes();
     if (!shouldAutoLock({ locked: keyring.locked, mode: keyring.unlockMode, idleMs: keyring.idleMs(), minutes })) return;
     keyring.lock();
+    resetOutboundProxyAgents();
     log(minutes === 0 ? '[crypto] 已锁定（手动）' : `[crypto] 空闲 ${minutes} 分钟，已自动锁定`);
   }, 60_000).unref();
 
