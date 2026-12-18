@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.11.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.12.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-14（沿用知理整理版）
+> by 知理 · 2026-12-18（沿用知鱼整理版）
+
+## v1.12.0 · 2026-12-18
+
+R3b 出站代理配置（by 知理；DESIGN v2.1 定稿，2 轮小克/小嘎/小白 3/3「能」、阻塞 0，六月 2026-12-18 回「按建议来吧，可以开工了」）：新增 `core/proxy-config.ts`，在 `settings.value_plain` 的 `outbound.proxy` 存全局 + 按 provider 三态策略（`inherit/direct/proxy`、NO_PROXY 三态），`settings.value_enc` 以 `outbound.proxy.auth.global/.dek` 与 `.provider.<id>/.dek` 成对信封存 HTTP Basic 凭据（AAD 分 scope；公开接口只回 `hasAuth`）；Layer 4 优先级为 provider 覆盖 → 无覆盖 Ollama `inherit`（Layer 5 `ollama_default` 直连）→ 全局 DB → Env，`PODCHAT_PROXY_DISABLE` 与回环/forceDirect 仍更高；保存走 `BEGIN IMMEDIATE` 整段事务，commit 后 `swapProxySnapshot()` → `resetOutboundProxyAgents()` → `clearUtilityCircuits()`，唯一稳定 resolver 每次调用读 current snapshot，在途下一跳也生效，当前跳 graceful 收完；`activeProxy` 单槽改 `Map` + LRU16 + 测试环境只读统计，新增 `PROXY_AUTH_LOCKED`（retryable:false，锁态不降级直连）；`changePassphraseLocked` 追加重包代理 `.dek` 并回读校验，`backupDb()` 在副本 DELETE `outbound.proxy.auth.%` 整行，删 provider 同事务清覆盖与凭据，`vault.lock()`/空闲自动锁清代理缓存；新增 3 条路由 `GET/PUT /api/proxy-config`、`PUT /api/providers/:id/proxy`，`设置 → 安全`「出站代理」与 `设置 → 供应商`「代理覆盖」三态 + 卡片 badge；新增 `accept-proxy` 30 项，全量 145 套 4709 项；schema 不变 v14。未打包、未发布。
 
 ## v1.11.0 · 2026-12-14
 

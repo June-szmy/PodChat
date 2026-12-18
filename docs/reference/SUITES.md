@@ -151,5 +151,6 @@
 | v1.10.0 残渣解析恢复执行（线性扫描器 / 仅 L0 零费只读 / 强制文本回灌 / 400·422 降级 / 通用审计写入器） | 24 | `scripts/accept-residue-recover.mjs` |
 | v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫） | 27 | `scripts/accept-outbound.mjs` |
 | v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数） | 21 | `scripts/accept-brake-abort.mjs` |
+| v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫） | 30 | `scripts/accept-proxy.mjs` |
 
-**合计：144 套 / 4679 项**
+**合计：145 套 / 4709 项**

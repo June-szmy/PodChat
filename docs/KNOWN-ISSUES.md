@@ -84,6 +84,7 @@
 | **AI 起名要配识图模型** | 没配 VLM 时「AI 起名」会报「没配识图模型」，纯手写照样能用 |
 | ~~**刹车只停在「子轮之间」**~~ | ✅ **R3a 已修（by 知鱼）**：新增 C13 刹车第三道闸，按红按钮或 `PUT /api/chats/:id` 启用 `safe_mode` 时走唯一同步写口 `engageChatBrake`（落库 → `BrakeEpoch` 单调递增 → 同步中止 `activeTurns`、`roundControllers`、`activeEntryVisions`、`activeGates` 并清空待触发队列），在途流式回复/门控/工具/识图 `< 1s` 真实断流并保留半截正文（`status='aborted'`），快速 `on→off` 也不复活旧代任务 | 见 `docs/design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md`；`accept-brake-abort` 21 项守着（含 6 准入点竞态与单飞引用计数） |
 | **出站代理模式下的下游 DNS 残余边界**（R3a） | 当配置了 `PODCHAT_PROXY` 走代理跳时，目标域名由代理服务器远端解析，PodChat 无法在连接前获知远端实际解析 IP，只能依赖代理侧防火墙/ACL 与 PodChat 本地的私有/敏感后缀与三环规则拦截；直连及重定向直连跳则由 per-chain 一次性 Agent 原子 `lookup` 强制三环棘轮防 DNS rebinding | 见 `apps/server/src/core/outbound.ts`；`accept-outbound` 27 项守着 |
+| **R3b 出站代理的能力边界**（v1.12.0） | 只支持 HTTP/HTTPS 代理与可选 HTTP Basic 用户名密码；不支持 SOCKS、PAC、自动检测、NTLM/Kerberos。DB 全局 `direct/proxy` 在 Layer 4 盖过 `PODCHAT_PROXY`，只有 `inherit` 才落回 Env；无覆盖的 Ollama 不劫持。走代理时远端 DNS 由代理解析（同上 R3a 残余边界）。备份副本删除 `outbound.proxy.auth.%`，恢复后代理凭据需重录。 | `accept-proxy` 30 项守着；设计见 `docs/design/20261218/` |
 | **刹车不阻止你自己发消息** | 刹车的语义是「agent 闭嘴」不是「锁住输入框」。你发的话照常落库、照常进 L1 上下文。解除后只回你最后那一句，不会把刹车期间积压的全回一遍 |
 | **手机端只做到「能开能发能退」** | v0.11.2 补了下钻导航、返回键、成员抽屉、设置竖屏。没有做：手势侧滑返回、下拉刷新、长按菜单、虚拟键盘避让的精细调优。**这一块没有自动化验收**（浏览器行为纯函数验不了），改完必须手测 |
 | **模型列表可能过期** | 缓存 7 天后 UI 会标「已过期」，但**不会自动重新拉**（要手动点刷新）。上游改了模型名而你没刷新时，下拉里可能没有新模型 —— 用「自定义…」手输即可 |
@@ -370,8 +371,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 144 套 / 4679 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「144 套 / 4679 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 145 套 / 4709 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「145 套 / 4709 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

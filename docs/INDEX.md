@@ -1,6 +1,7 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-14 02:00**（by 知鱼 · v1.11.0：新增 `handoff/HANDOFF-20261214-v1.11.0.md` / `changelogs/CHANGELOG-v1.11.0.md` / `design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r3a-outbound-abort.md`；R3a 出站请求统一收口 + C13 刹车第三道闸在途断流）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-18**（by 知理 · v1.12.0：新增 `handoff/HANDOFF-20261218-v1.12.0.md` / `changelogs/CHANGELOG-v1.12.0.md`；设计 `design/20261218/DESIGN-20261218-r3b-proxy-config-draft.md`（v2.1 定稿）/ 评审 `reviews/20261218/REVIEW-20261218-r3b-proxy-config.md`；R3b 出站代理配置、凭据信封加密与按 provider 覆盖）
+> 上一轮（**v1.11.0**）：新增 `handoff/HANDOFF-20261214-v1.11.0.md` / `changelogs/CHANGELOG-v1.11.0.md` / `design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r3a-outbound-abort.md`；R3a 出站请求统一收口 + C13 刹车第三道闸在途断流
 > 上一轮（**v1.10.0**）：新增 `handoff/HANDOFF-20261213-v1.10.0.md` / `changelogs/CHANGELOG-v1.10.0.md` / `design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`；R2b 残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框
 > 上一轮（**v1.9.4**）：新增 `handoff/HANDOFF-20261213-v1.9.4.md` / `changelogs/CHANGELOG-v1.9.4.md`；R2a `core/turn.ts` 拆出 `core/turn/{types,stream-hop,tool-loop}.ts` + 流式残渣 O(N²) 增量守卫 `createStreamResidueGuard`
 > 上一轮（**v1.9.3**）：新增 `handoff/HANDOFF-20261212-v1.9.3.md` / `changelogs/CHANGELOG-v1.9.3.md` / `plans/20261212/PLAN-20261212-R1.5.md` / `reference/CONFIG.md`（生成物）/ `reference/c19/`；R1.5 插空池五件
@@ -53,7 +54,13 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261213-v1.10.0.md`** | ★★ **最新交接**（by 知鱼）：R2b 工具调用残渣解析恢复执行 + 通用审计写入器（线性扫描器 / 仅 L0 9 个零费只读 / 强制非空文本回灌 / 400·422 短路降级 / `data/audit/residue.jsonl` / 供应商开关复选框）；全量 142 套 4631 项 |
+| **`handoff/HANDOFF-20261218-v1.12.0.md`** | ★★ **最新交接**（by 知理）：R3b 出站代理配置、凭据信封加密与按 provider 覆盖（`core/proxy-config.ts` / Layer 4 / 成对信封 / 热切换 / Map+LRU16 / 3 条 API + UI）；全量 145 套 4709 项 |
+| **`changelogs/CHANGELOG-v1.12.0.md`** | v1.12.0 逐项说明（by 知理：R3b 病灶·改法·边界 / `accept-proxy` 30 项 / 升级提示） |
+| **`design/20261218/DESIGN-20261218-r3b-proxy-config-draft.md`** | v1.12.0（R3b）设计方案（**v2.1 定稿**，by 知理）：settings 零 DDL、Layer 4 路由优先级、成对信封凭据、热生效、Map+LRU16、3 条 API 与 30 项断言 |
+| **`reviews/20261218/REVIEW-20261218-r3b-proxy-config.md`** | R3b 群评审采纳表（小克 / 小嘎 / 小白，2 轮 3/3「能」、阻塞 0，六月 2026-12-18 点头） |
+| **`handoff/HANDOFF-20261214-v1.11.0.md`** | 上一份交接（v1.11.0，by 知鱼）：R3a 出站统一收口 + C13 刹车第三道闸；全量 144 套 4679 项 |
+| **`changelogs/CHANGELOG-v1.11.0.md`** | v1.11.0 逐项说明（by 知鱼：R3a / C13 病灶·改法·边界 / `accept-outbound` 27 + `accept-brake-abort` 21） |
+| **`handoff/HANDOFF-20261213-v1.10.0.md`** | 上一份交接（v1.10.0，by 知鱼）：R2b 工具调用残渣解析恢复执行 + 通用审计写入器；全量 142 套 4631 项 |
 | **`changelogs/CHANGELOG-v1.10.0.md`** | v1.10.0 逐项说明（by 知鱼：R2b 病灶·改法·边界 / `accept-residue-recover` 24 项 / 升级提示） |
 | **`design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`** | v1.10.0（R2b）设计方案（**v5.1 定稿**，by 知鱼）：线性扫描解析器、L0 双闸白名单、`catch` 降级顺位、通用审计写入器与 24 组强断言 |
 | **`reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`** | R2b 群评审采纳表（小克 / 小白，5 轮，17 条意见逐条处理，2/2「能」、阻塞项 0） |
