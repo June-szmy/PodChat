@@ -1,7 +1,7 @@
 # CHANGELOG · v1.12.0-remote.1
 
 > 分支：**`remote`**（自用分支，基线 v1.12.0 / `30d525d`）· 主线 `main` 不含本版 · schema **v14**（不变）· by 知理
-> 发布日期：2026-12-19 · 状态：已验收、未打包、未部署
+> 发布日期：2026-12-19 · 状态：已验收、云端已部署（2026-12-19 02:20，见 `docs/reference/REMOTE-DEPLOY.md` §7）、未打包
 > 设计定稿：[`docs/design/20261218/DESIGN-20261218-remote-access-draft.md`](../design/20261218/DESIGN-20261218-remote-access-draft.md)（v2.2 / 定稿）
 > 评审存档：[`docs/reviews/20261218/REVIEW-20261218-remote-access.md`](../reviews/20261218/REVIEW-20261218-remote-access.md)
 
@@ -90,4 +90,4 @@
 - **访问令牌 = 全部权限**：单用户，拿到令牌的人就是「你」；没有按设备撤销、没有二次验证。
 - **`Secure` 只是浏览器属性**：PodChat 看不到 TLS；「只接受 https origin」是配置校验，链路安全靠云端反代 + 端口收口。
 - 未做：多 origin / 通配符 / 路径前缀反代、主机名重写、SOCKS 代理、Tailscale / Cloudflare Tunnel 集成（以后想换入口只改 origin，不改代码）。
-- 真机手测（iPhone / Android 蜂窝 + 自带 VPN 不影响）尚未做，需要云端配置就位后由六月完成。
+- 真机手测（iPhone / Android 蜂窝 + 自带 VPN 不影响）尚未做；云端、HTTPS、wss、Secure cookie 已在本机经公网入口实测通过，真手机留待六月。

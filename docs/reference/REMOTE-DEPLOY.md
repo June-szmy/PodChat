@@ -2,7 +2,7 @@
 
 > by 知理 · 2026-12-19 · 对应 v1.12.0-remote.1 远程访问模式（`remote` 自用分支；工作目录 `D:\PodChat-remote`；主线 `D:\PodChat` 在 `main` v1.12.0，不含远程）
 > 拓扑：手机 → `https://34.84.231.214`（443）→ 云服务器 Caddy（Let's Encrypt IP 证书）→ `127.0.0.1:1967`（frps）→ frp 隧道 → 家里 `frpc` → `127.0.0.1:2333`（PodChat）
-> 当前状态（2026-12-19 00:00 实测）：本机 frpc 已停；云端 1967 不可连；云端 22、7000 对公网开着。下面 ①~⑤ 在云服务器执行（需要六月 SSH）；⑥ 在本机/设置页执行。
+> 当前状态（2026-12-19 02:20 已部署）：Caddy 2.11.9 + frps + 本机 frpc 已按本文件 §1~§4 配好，PodChat 已启用 `https://34.84.231.214`；HTTPS / WSS / Secure cookie 已实测。真手机手测未做。下面 §1~§4 留作复现步骤，实做记录见 §7。
 
 ## 0. 前置条件
 
@@ -98,3 +98,13 @@ remotePort = 1967
 - **Host 403**：`PUT /api/remote` 的 origin 写成 `https://34.84.231.214:443` 会被归一为不带端口；Caddy 要保留原始 Host（上面配置默认保留）。确认访问地址与设置的一致。
 - **证书申请失败**：Caddy < 2.11.4 不支持 IP 证书；80/443 未在安全组放行；IP 不固定。看 `journalctl -u caddy`。
 - **以后有域名想换 Cloudflare Tunnel**：在设置里改 origin 为新 HTTPS 域名即可，代码不动。
+
+## 7. 本次实做记录（2026-12-19 02:20，by 知理，经 Chrome SSH-in-browser）
+
+- 云服务器：Debian 13 (trixie)，`june971021`（sudo 免密）。Caddy 用官方 Cloudsmith apt 源装的 **2.11.9**，systemd `caddy` enabled/active；frps 是 systemd `frps`（enabled/active），配置 `/opt/frp/frps.toml`。
+- 备份：`/etc/caddy/Caddyfile.bak-20261219`、`/etc/caddy/Caddyfile.bak2-20261219`；`/opt/frp/frps.toml.bak-20261219`；本机 `G:\frp\frpc.toml.bak-20261219-remote`。
+- `/etc/caddy/Caddyfile`：全局块加了 `default_sni 34.84.231.214`（IP 的 HTTPS 无 SNI，不加会 TLS internal error），站点块 `34.84.231.214 { tls { issuer acme { profile shortlived } } reverse_proxy 127.0.0.1:1967 }`。证书已签发成功：Let's Encrypt，SAN `IP Address:34.84.231.214`，本轮 notAfter `Dec 25 09:20:21 2026 GMT`，Caddy 自动续期。日志 `journalctl -u caddy`。
+- `frps.toml` 追加 `proxyBindAddr = "127.0.0.1"`、`transport.tls.force = true`（原 `auth.method/token` 未改，token 不在文档里）。重启后 `ss` 见 `127.0.0.1:1967` 与 `*:7000`；1967 从家里打不开。
+- 本机 `G:\frp\frpc.toml`：新增 `auth.method/token`（沿用云端现有 token）与 `transport.tls.enable = true`；proxy 名改为 `podchat-web`，`type=tcp`、`localPort=2333`、`remotePort=1967`。frpc 用 `Start-Process ... -WindowStyle Hidden` 从 `G:\frp` 启动（本轮 pid 25768），日志 `G:\frp\frpc.out.log` / `frpc.err.log`，登录成功并 `start proxy success`。
+- PodChat：`remote.access` 已写入本机 `data\app.db`，`enabled=true active=true origin=https://34.84.231.214`；服务从 `D:\PodChat-remote\dist\server.js` 跑 **v1.12.0-remote.1**（schema 14），已重启并解锁 vault。实做验证：HTTPS `/api/health` 无令牌 401、带 Bearer 200（`local:false`）；`/api/lan/required` → `required:true,remote:true`；`POST /api/lan/auth` 200 且 `Set-Cookie … Secure`；`wss://34.84.231.214/ws` 带 cookie+Origin 101 并收到 `hello`，错 scheme / 错 host Origin 403，无凭证 401；`/api/files/open` 403；`/api/__mock__/calls` 404；`https://34.84.231.214/` 200 SPA。
+- **未做**：真手机手测（蜂窝 + 挂 Google VPN）还没做；没打包 / 没 GitHub release。`frps` 的 7000 仍对公网（已有 token + TLS；token 是旧值且较短，后续可换强随机串或限来源 IP）；本机 frpc 是普通进程不是服务，重启电脑后需重新起（`G:\frp\run.ps1` 或上面的 Start-Process）。
