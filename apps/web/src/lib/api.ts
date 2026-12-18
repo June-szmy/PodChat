@@ -154,6 +154,19 @@ export interface FileTreeResult {
   quota?: { bytes: number; files: number };
 }
 
+/** v1.13.0 远程访问模式（DESIGN-20261218-remote-access-draft.md v2.2） */
+export interface RemoteAccessState {
+  /** 库里保存的开关值 */
+  enabled: boolean;
+  /** 有效时为归一化 https origin；坏 origin 时保留原值 */
+  origin: string;
+  /** 本进程实际是否在远程模式 */
+  active: boolean;
+  problem: '' | 'REMOTE_ORIGIN_INVALID' | 'REMOTE_CONFIG_INVALID';
+  /** 生效时带 #token= 的外部入口；未生效 null */
+  link: string | null;
+}
+
 /**
  * 局域网模式下的令牌（DESIGN §11.3 / §25）。
  *
@@ -1036,6 +1049,13 @@ export const api = {
     }>('/api/lan'),
   setLan: (body: { enabled?: boolean; rotate?: boolean }) =>
     req<{ ok: boolean; enabled: boolean; binding: 'loopback' | 'lan'; needsRestart: boolean; token: string; urls: string[] }>('/api/lan', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  // v1.13.0 远程访问模式（经 HTTPS 反代 / 云端隧道）
+  remote: () => req<RemoteAccessState>('/api/remote'),
+  setRemote: (body: { enabled: boolean; origin?: string }) =>
+    req<RemoteAccessState>('/api/remote', {
       method: 'PUT',
       body: JSON.stringify(body),
     }),

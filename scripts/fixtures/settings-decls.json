@@ -1,7 +1,7 @@
 {
-  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明；旧 47 条逐条仍查。",
-  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0",
-  "total": 53,
+  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明 + v1.13.0 新增 SecurityTab.tsx 的 RemoteSection；旧 53 条逐条仍查。",
+  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0 + SecurityTab.tsx @ v1.13.0",
+  "total": 54,
   "decls": [
     {
       "name": "Tab",
@@ -317,6 +317,12 @@
     },
     {
       "name": "ProxyFields",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "RemoteSection",
       "kind": "function",
       "exported": true,
       "async": false

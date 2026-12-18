@@ -11,6 +11,7 @@ import path from 'node:path';
 import { dataDir, ensureDirs, appRoot } from '../../config.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../../core/dto.js';
 import { activeBindingOf, COOKIE_NAME, lanActive, lanUrls, localIPv4, readLanConfig, rotateLanToken, setLanEnabled, tokenCookieValue } from '../../core/lan.js';
+import { remoteActive } from '../../core/remote.js';
 import { isFileError, listDirOp, usageOf, SELF_QUOTA_BYTES, SELF_QUOTA_FILES } from '../../core/files.js';
 import { readExtraRoots } from '../../core/extrapaths.js';
 import type { Agent, Chat, ChatRules, Message } from '../../core/types.js';
@@ -118,7 +119,7 @@ export const extraList = async (): Promise<{ roots: { alias: string; path: strin
   return { roots };
 };
 export const mockDisabled = (reply: FastifyReply): boolean => {
-  if (!lanActive()) return false;
+  if (!lanActive() && !remoteActive()) return false;
   reply.code(404).send({ error: 'not found' });
   return true;
 };
@@ -134,6 +135,7 @@ export const HIGH_RISK_EXT = new Set([
   '.hta', '.url', '.msc', '.cpl', '.jar', '.chm',
 ]);
 export function localOnlyReason(req: { ip?: string; headers: Record<string, unknown> }): string | null {
+  if (remoteActive()) return '远程访问模式已开启：本机专属操作对所有请求关闭（关掉远程模式后恢复）';
   const ip = String(req.ip ?? '');
   const loopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
   if (!loopback) return LOCAL_ONLY_MSG;

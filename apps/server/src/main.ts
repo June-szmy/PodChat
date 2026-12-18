@@ -20,6 +20,7 @@ import { autoUnlockCandidates, unlockAuto } from './crypto/vault.js';
 import { getSetting } from './core/repo.js';
 import { readAutolockMinutes, shouldAutoLock } from './core/autolock.js';
 import { activateLan, lanUrls, localIPv4, readLanConfig } from './core/lan.js';
+import { bootRemoteAccess, getRemoteStatus } from './core/remote.js';
 import { logOutboundStartupStatus, resetOutboundProxyAgents } from './core/outbound.js';
 import { installProxyResolver } from './core/proxy-config.js';
 
@@ -209,6 +210,8 @@ async function main(): Promise<void> {
   const bindHost = process.env.HOST || (useLan ? '0.0.0.0' : '127.0.0.1');
   const binding: 'loopback' | 'lan' = bindHost === '0.0.0.0' || bindHost === '::' ? 'lan' : 'loopback';
   activateLan(binding, lanCfg.token, strictLoop);
+  // v1.13.0 远程访问模式：读库里的 remote.access → 进程快照；坏配置降级为未激活并 WARN。
+  bootRemoteAccess(log);
 
   const port = await findFreePort(DEFAULT_PORT, 20, bindHost);
   logOutboundStartupStatus();
@@ -228,6 +231,10 @@ async function main(): Promise<void> {
     extra.push('⚠ 已暴露到局域网：只有带令牌的地址能用，别把这个端口映射到公网');
     for (const u of lanUrls(port, lanCfg.token)) extra.push(`  ${u}`);
     if (localIPv4().length === 0) extra.push('  （没探到局域网 IPv4 地址，可能没连网）');
+  }
+  {
+    const rs = getRemoteStatus();
+    if (rs.active) extra.push(`远程访问已启用：${rs.origin}（所有入口都要访问令牌）`);
   }
   bigBanner(url, extra);
   /**

@@ -116,7 +116,7 @@ function LanAuthOverlay() {
     <div className={styles.overlay}>
       <div className={styles.lockCard}>
         <div className={styles.logo}>PodChat</div>
-        <p className={styles.lockHint}>这台服务开了局域网访问，先贴一下访问令牌</p>
+        <p className={styles.lockHint}>这台服务需要访问令牌，先贴一下访问令牌</p>
         <input
           type="text"
           value={tok}

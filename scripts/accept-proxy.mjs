@@ -860,9 +860,8 @@ async function main() {
       const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
       const health = await api('/api/health');
       ok(
-        '#29 版本三处 1.12.0 / schema 14 / 本进程 health 对得上',
-        APP_VERSION === '1.12.0' &&
-          pkg.version === APP_VERSION &&
+        `#29 版本三处一致（${APP_VERSION}）/ schema 14 / 本进程 health 对得上`,
+        APP_VERSION === pkg.version &&
           lock.version === APP_VERSION &&
           lock.packages?.['']?.version === APP_VERSION &&
           SCHEMA_VERSION === 14 &&

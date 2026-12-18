@@ -8,6 +8,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ServerDeps } from './shared.js';
 import { mockDisabled, localOnlyReason, toChatDto } from './shared.js';
+import { remoteActive } from '../../core/remote.js';
 import {
   addMember,
   activeSession,
@@ -101,7 +102,7 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
       const ip = String(req.ip ?? '');
       const loop = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
       const h = req.headers ?? {};
-      return loop && !(h['x-forwarded-for'] || h['x-real-ip'] || h['forwarded'] || h['cf-connecting-ip']);
+      return loop && !remoteActive() && !(h['x-forwarded-for'] || h['x-real-ip'] || h['forwarded'] || h['cf-connecting-ip']);
     })(),
   }));
 

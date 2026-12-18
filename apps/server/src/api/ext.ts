@@ -47,6 +47,7 @@ import { matchMentions } from '../core/strategy.js';
 import { sweepStaleRounds, tryClaimExternalRound, unregisterRound, activeRounds, isRoundActive, roundEpoch } from '../core/roundreg.js';
 import { readExtraRoots } from '../core/extrapaths.js';
 import { isLoopbackAddress } from '../core/lan.js';
+import { remoteActive } from '../core/remote.js';
 import { ulid } from '../core/ulid.js';
 import { logExtAdmin, payloadFingerprint, findRecentChatCreate } from '../core/extaudit.js';
 import { adminGate, chatStats, findExternalNote } from '../core/extadmin.js';
@@ -862,7 +863,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
      *   `192.168.x.x`、天然不是回环；只有反向代理/隧道会让它「看起来是回环」，
      *   而那种部署里 `expose_paths` 就是用户自己的选择 —— 写进 KNOWN-ISSUES 二·十六 #6，不再多加一道。
      */
-    const canExposeRoot = s.exposePaths && isLoopbackAddress(req.socket?.remoteAddress);
+    const canExposeRoot = s.exposePaths && isLoopbackAddress(req.socket?.remoteAddress) && !remoteActive();
     const extraRoots = readExtraRoots().map((r) => ({ alias: r.alias, ...(canExposeRoot ? { root: r.path } : {}) }));
     const sharedRoot = path.join(dataDir(), 'files', 'shared');
     return {
@@ -1711,13 +1712,4 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       };
     },
   );
-}
-
-/** `/api/ext/*` 的路径判定（app.ts 用它跳过局域网令牌 / CSRF）。★ 必须先规范化再判前缀。 */
-export function isExtPath(rawUrl: string): boolean {
-  try {
-    return new URL(rawUrl, 'http://x').pathname.startsWith('/api/ext/');
-  } catch {
-    return (rawUrl.split('?')[0] ?? '').startsWith('/api/ext/');
-  }
 }

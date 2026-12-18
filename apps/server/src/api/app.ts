@@ -1,27 +1,22 @@
-// 简易 HTTP 层：Fastify 实例 + 安全头（Host/Origin 校验 + 局域网令牌，DESIGN §11.3 / §25）
+// 简易 HTTP 层：Fastify 实例 + 安全头（Host/Origin 校验 + 局域网/远程令牌，DESIGN §11.3 / §25 / §25.8）
 //
 // Created by Zhili
 // Executive Produced by June
 import Fastify, { type FastifyInstance } from 'fastify';
-import { isExtPath } from './ext.js';
 import {
-  COOKIE_NAME,
-  activeBindingOf,
-  activeTokenOf,
-  authBlockedFor,
-  clearAuthFailures,
-  cookieMatches,
-  isAllowedHost,
-  isLoopbackAddress,
-  lanActive,
-  noteAuthFailure,
-  normalizeAddr,
-  strictLoopback,
-  tokenCookieValue,
-} from '../core/lan.js';
+  hostAllowed,
+  isExtPath,
+  loopbackFree,
+  needsToken,
+  originAllowed,
+  tokenFromRequest,
+  tokensEqual,
+  verifyCredentialWithLimit,
+} from './access.js';
+import { COOKIE_NAME, activeTokenOf, cookieMatches, lanActive, strictLoopback, tokenCookieValue } from '../core/lan.js';
+import { isRemoteHostHeader, remoteActive } from '../core/remote.js';
 
-/** 不需要令牌的接口：登录本身，以及「我到底要不要令牌」这一个只回一个布尔值的探针 */
-const AUTH_EXEMPT = new Set(['/api/lan/auth', '/api/lan/required']);
+export { tokenFromRequest };
 
 /** 头可能是数组（set-cookie 那种），统一压成单个字符串 */
 function headerString(v: string | string[] | undefined): string | undefined {
@@ -29,40 +24,9 @@ function headerString(v: string | string[] | undefined): string | undefined {
   return v;
 }
 
-/** 从请求里取候选令牌：Authorization → 自定义头 → cookie → query */
-export function tokenFromRequest(req: {
-  headers: Record<string, string | string[] | undefined>;
-  query?: unknown;
-}): { token: string; via: 'header' | 'cookie' | 'query' | 'none' } {
-  const auth = req.headers['authorization'];
-  if (typeof auth === 'string' && /^Bearer\s+/i.test(auth)) {
-    return { token: auth.replace(/^Bearer\s+/i, '').trim(), via: 'header' };
-  }
-  const custom = req.headers['x-podchat-token'];
-  if (typeof custom === 'string' && custom.trim()) return { token: custom.trim(), via: 'header' };
-  if (cookieMatches(headerString(req.headers['cookie']), activeTokenOf())) {
-    return { token: activeTokenOf(), via: 'cookie' };
-  }
-  const q = req.query as { token?: string } | undefined;
-  if (q && typeof q.token === 'string' && q.token) return { token: q.token, via: 'query' };
-  return { token: '', via: 'none' };
-}
-
-/**
- * 这次请求需不需要令牌。
- *
- * ★ 判据是「**本进程实际怎么绑的**」，不是数据库里那个期望值 ——
- *   用户在设置页打开局域网但还没重启时，服务仍在回环上跑，此时要求令牌
- *   只会把用户自己锁在门外（而且他手里还没有那个令牌）。
- */
+/** 兼容旧导出：这条 URL 要不要令牌（唯一口径在 access.ts 的 needsToken）。 */
 export function authRequiredFor(reqUrl: string): boolean {
-  if (!lanActive() && !strictLoopback()) return false;
-  // ★ v0.20：/api/ext/* 有自己的一套 key 认证，不吃局域网令牌（§3.4）。
-  //   必须先规范化再判前缀 —— `/api/ext/../chats` 归一化后是 `/api/chats`，不能被误放行（E-14）。
-  if (isExtPath(reqUrl)) return false;
-  const path = reqUrl.split('?')[0] ?? '';
-  if (!path.startsWith('/api/')) return false; // 静态壳子放行：不然连「输入令牌」的页面都打不开
-  return !AUTH_EXEMPT.has(path);
+  return needsToken(reqUrl);
 }
 
 /** 校验令牌与封禁；返回 null = 放行，否则返回该回给客户端的东西 */
@@ -72,73 +36,27 @@ export function checkLanAuth(req: {
   headers: Record<string, string | string[] | undefined>;
   query?: unknown;
 }): { status: number; body: Record<string, unknown> } | null {
-  if (!authRequiredFor(req.url)) return null;
+  if (!needsToken(req.url)) return null;
+  // 回环免令牌只属于非远程、非严格测试的旧形态；远程激活时回环与隧道同一套令牌。
+  if (loopbackFree(req.ip)) return null;
 
-  // ★ 本机回环放行：局域网模式下「我在自己这台电脑上打开」不该被令牌挡。
-  //   能用 127.0.0.1 打过来的，本来就有这台机器的权限，令牌对他没有增量防护。
-  //   （PODCHAT_LAN_STRICT_LOOPBACK=1 可以让回环也要求令牌 —— 验收脚本靠它验真身。）
-  if (!strictLoopback() && isLoopbackAddress(req.ip)) return null;
-
-  const wait = authBlockedFor(req.ip);
-  if (wait > 0) {
+  const r = verifyCredentialWithLimit({ headers: req.headers, url: req.url }, req.ip);
+  if (r.ok) return null;
+  if (r.status === 429) {
+    const sec = r.retryAfterSec ?? 300;
     return {
       status: 429,
-      body: { error: 'LAN_RATE_LIMITED', message: `令牌连续错误，已临时封禁 ${Math.ceil(wait / 1000)} 秒`, retryAfterSec: Math.ceil(wait / 1000) },
+      body: { error: 'LAN_RATE_LIMITED', message: `令牌连续错误，已临时封禁 ${sec} 秒`, retryAfterSec: sec },
     };
   }
-
-  const fromHeaderOrCookie = tokenFromRequest({ headers: req.headers });
-  const fromQuery = queryToken(req.url);
-  const okHeader = validToken(fromHeaderOrCookie.token);
-  const okQuery = validToken(fromQuery);
-
-  if (!okHeader && !okQuery) {
-    const r = noteAuthFailure(req.ip);
-    if (r.blocked) {
-      return {
-        status: 429,
-        body: { error: 'LAN_RATE_LIMITED', message: '令牌连续错误，已临时封禁 5 分钟', retryAfterSec: Math.ceil(r.retryAfterMs / 1000) },
-      };
-    }
-    const hadAny = !!fromHeaderOrCookie.token || !!fromQuery;
-    return {
-      status: 401,
-      body: {
-        error: 'LAN_UNAUTHORIZED',
-        message: hadAny ? '访问令牌不对' : '需要访问令牌（打开时用带 #token= 的地址）',
-        hint: 'lan',
-      },
-    };
-  }
-
-  clearAuthFailures(req.ip);
-  return null;
-}
-
-/**
- * 从原始 URL 里抠 `?token=`。
- *
- * ★ 为什么自己 parse 而不是读 `req.query`：
- *   `onRequest` 阶段 Fastify 还没解析查询串，`req.query` 恒为 `{}`。
- *   验收里「查询串带令牌也放行」那条就是这么假红过一次的 ——
- *   好在这套脚本的断言本来就要求它必须能红。
- */
-export function queryToken(rawUrl: string): string {
-  const q = rawUrl.indexOf('?');
-  if (q < 0) return '';
-  const params = new URLSearchParams(rawUrl.slice(q + 1));
-  return params.get('token') ?? '';
-}
-
-function validToken(t: string): boolean {
-  const want = activeTokenOf();
-  return !!t && !!want && t.length === want.length && timingSafe(t, want);
-}
-
-function timingSafe(a: string, b: string): boolean {
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  return {
+    status: 401,
+    body: {
+      error: 'LAN_UNAUTHORIZED',
+      message: r.hadAny ? '访问令牌不对' : '需要访问令牌（打开时用带 #token= 的地址）',
+      hint: 'lan',
+    },
+  };
 }
 
 export function buildFastify(port: number): FastifyInstance {
@@ -166,23 +84,29 @@ export function buildFastify(port: number): FastifyInstance {
   app.addContentTypeParser(['text/markdown', 'text/csv', 'application/pdf', 'application/zip'], { parseAs: 'buffer' }, asBuffer);
 
   app.addHook('onRequest', async (req, reply) => {
-    const lan = lanActive();
-
-    // ---------- ① DNS rebinding 防护：Host 只认本机名 / 私网字面 IP（LAN 模式）
-    const host = normalizeAddr((req.headers.host ?? '').split(':')[0]);
-    if (!isAllowedHost(host, lan)) {
+    // ---------- ① DNS rebinding 防护：Host 只认本机名 / 私网字面 IP（LAN）/ 配置的远程 host
+    if (!hostAllowed(req.headers.host)) {
       reply.code(403).send({
         error: 'FORBIDDEN_HOST',
-        message: lan
-          ? `Host 头不被允许：${req.headers.host}（局域网模式只认字面私网 IP / 本机名，不认域名）`
-          : `Host 头不被允许：${req.headers.host}`,
+        message: remoteActive()
+          ? `Host 头不被允许：${req.headers.host}（远程访问模式只认配置的远程 host 和本机名）`
+          : lanActive()
+            ? `Host 头不被允许：${req.headers.host}（局域网模式只认字面私网 IP / 本机名，不认域名）`
+            : `Host 头不被允许：${req.headers.host}`,
       });
       return;
     }
 
-    // ---------- ② 局域网令牌：没它就 401，错误攒够就 429
-    //   ★ 三种带法（Authorization / cookie / 查询串）都在 checkLanAuth 里判，
-    //     查询串从 req.url 自己 parse —— onRequest 阶段 Fastify 还没解析 `req.query`。
+    // ---------- ①b 远程 Host 不开放外部自动化面：/api/ext/* 只允许本机 Host 调用
+    if (isRemoteHostHeader(req.headers.host) && isExtPath(req.url)) {
+      reply.code(403).send({
+        error: 'REMOTE_EXT_DISABLED',
+        message: '远程访问模式只开放 Web UI；/api/ext/* 只能通过本机 Host 调用',
+      });
+      return;
+    }
+
+    // ---------- ② 令牌：HTTP / WS / auth 共用 access.ts 的判定与限流
     const denied = checkLanAuth({ ip: req.ip, url: req.url, headers: req.headers });
     if (denied) {
       if (denied.status === 429) reply.header('Retry-After', String((denied.body.retryAfterSec as number) ?? 300));
@@ -190,32 +114,26 @@ export function buildFastify(port: number): FastifyInstance {
       return;
     }
 
-    // ---------- ③ CSRF：写操作校验 Origin 同源
+    // ---------- ③ CSRF：写操作校验 Origin 同源（远程 Host 只认配置的精确 origin）
     //   ★ v0.20：外部通道的写请求不带浏览器 Origin（脚本发的），跳过；它们靠 Bearer key 认证。
     const method = req.method.toUpperCase();
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !isExtPath(req.url)) {
       const origin = req.headers.origin;
       if (origin) {
-        try {
-          const u = new URL(origin);
-          const originPortOk = u.port === String(port) || u.port === '';
-          const okHost = isAllowedHost(u.hostname, lan) && originPortOk;
-          if (!okHost) {
-            reply.code(403).send({ error: 'CSRF', message: `Origin 不同源：${origin}` });
-            return;
-          }
-        } catch {
-          reply.code(403).send({ error: 'CSRF', message: 'Origin 头无法解析' });
+        if (!originAllowed(origin, req.headers.host, port)) {
+          reply.code(403).send({ error: 'CSRF', message: `Origin 不同源：${origin}` });
           return;
         }
       }
     }
 
     // ---------- ④ 令牌换成 cookie：`<img src>` / `<a download>` 带不上自定义头
-    if ((lanActive() || strictLoopback()) && !cookieMatches(headerString(req.headers['cookie']), activeTokenOf())) {
-      const { token } = tokenFromRequest({ headers: req.headers });
-      if (token && token === activeTokenOf()) {
-        reply.header('Set-Cookie', `${COOKIE_NAME}=${tokenCookieValue(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000`);
+    //   远程激活时不读查询串令牌；远程 Host 下发的 cookie 追加 Secure（本地 HTTP 不加）。
+    if ((lanActive() || strictLoopback() || remoteActive()) && !cookieMatches(headerString(req.headers['cookie']), activeTokenOf())) {
+      const { token } = tokenFromRequest({ headers: req.headers, url: req.url }, !remoteActive());
+      if (token && tokensEqual(token, activeTokenOf())) {
+        const secure = isRemoteHostHeader(req.headers.host) ? '; Secure' : '';
+        reply.header('Set-Cookie', `${COOKIE_NAME}=${tokenCookieValue(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}`);
       }
     }
 

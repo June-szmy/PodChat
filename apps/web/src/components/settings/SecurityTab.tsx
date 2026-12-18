@@ -6,7 +6,8 @@
 // ★ 2026-12-11 v1.9.2：从 Settings.tsx（5029 行）拆出（只搬未改）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type AuditAnchorDto } from '../../lib/api.ts';
+import { api, setLanToken, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type AuditAnchorDto, type RemoteAccessState } from '../../lib/api.ts';
+import { exchangeToken } from '../../lib/lan.ts';
 import { useStore } from '../../lib/store.ts';
 import { PasswordField } from '../PasswordField.tsx';
 import styles from '../Settings.module.css';
@@ -282,6 +283,7 @@ export function SecurityTab() {
       </div>
 
       <LanSection />
+      <RemoteSection />
     </div>
   );
 }
@@ -453,6 +455,139 @@ export function LanSection() {
         也别把这个端口映射到公网 —— 它只按设计防到「同一个局域网」这一层。
       </p>
       {msg && <p className={styles.saveMsg}>{msg}</p>}
+    </>
+  );
+}
+
+/**
+ * 远程访问（DESIGN §25.8 / v1.13.0）。
+ *
+ * ★ 与局域网开关的两个不同：
+ *   - 保存即生效（不换监听地址）；开启后连本机回环也要访问令牌
+ *   - Host / Origin 只认这里填的一个 https origin；TLS 由云端反代 / 隧道负责
+ */
+export function RemoteSection() {
+  const [info, setInfo] = useState<RemoteAccessState | null>(null);
+  const [origin, setOrigin] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.remote();
+      setInfo(r);
+      setOrigin(r.origin);
+    } catch (e) {
+      setMsg(`读不到远程访问配置：${(e as Error).message}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  function copy(text: string) {
+    void navigator.clipboard?.writeText(text).then(
+      () => setMsg('已复制'),
+      () => setMsg('浏览器不让剪贴板，手动选一下吧'),
+    );
+  }
+
+  async function save(enabled: boolean) {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await api.setRemote(enabled ? { enabled: true, origin: origin.trim() } : { enabled: false });
+      setInfo(r);
+      setOrigin(r.origin);
+      if (r.active && r.link) {
+        const m = /#token=([A-Za-z0-9_-]+)/.exec(r.link);
+        if (m?.[1]) {
+          // 开启后本页也落入「所有请求要令牌」：用响应 link 里的令牌接上当前页，免得立刻弹令牌卡。
+          setLanToken(m[1]);
+          try {
+            await exchangeToken(m[1]);
+          } catch {
+            /* 换不到 cookie 时 Authorization 头那条路还在 */
+          }
+        }
+      }
+      setMsg(enabled ? (r.active ? '已启用并热生效；当前页已带上令牌，远程入口见下方。' : '已保存，但当前未生效。') : '已关闭远程访问，本机恢复原有访问方式。');
+    } catch (e) {
+      setMsg(`保存失败：${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const problemText =
+    info?.problem === 'REMOTE_ORIGIN_INVALID'
+      ? '保存的远程地址无效（只接受 https://host[:port]）'
+      : info?.problem === 'REMOTE_CONFIG_INVALID'
+        ? '保存的配置损坏（不是 v1 JSON），当前按关闭处理'
+        : '';
+
+  return (
+    <>
+      <div className={styles.sectionTitle} style={{ marginTop: 26 }}>
+        远程访问（反代 / 隧道）
+      </div>
+      <p className={styles.note} style={{ marginTop: 0 }}>
+        默认关。只接受一个外部 HTTPS 地址（<code>https://host[:port]</code>，不带路径、查询串或账号密码）。
+        开启后所有 API 与 WebSocket（包括本机 127.0.0.1）都要访问令牌；本机专属按钮与外部通道的 <code>files.root</code>
+        在远程访问期间关闭；外部通道 <code>/api/ext/*</code> 只允许本机 Host 调用；<code>/api/__mock__/*</code> 返回
+        404。保存即生效，不需要重启；开启、关闭、改地址或轮换令牌会断开已有 WS 让客户端重连。
+        TLS 证书由云端反代负责（例如 Caddy 给公网 IP 申请 Let&apos;s Encrypt IP 证书，经 frp 转回本机）。
+      </p>
+
+      {info ? (
+        <>
+          <div className={styles.kv}>
+            <span className={styles.label}>当前状态</span>
+            <span>
+              {info.active ? '已生效' : info.enabled ? '已保存但未生效' : '关闭'}
+              {problemText ? `（${problemText}）` : ''}
+            </span>
+          </div>
+          <div className={styles.row2}>
+            <label className={styles.field}>
+              <span className={styles.label}>外部访问地址（https:// 开头）</span>
+              <input
+                className={styles.input}
+                value={origin}
+                disabled={busy}
+                onChange={(e) => setOrigin(e.target.value)}
+                placeholder="https://34.84.231.214"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+          <div className={styles.row2}>
+            <button className={styles.primaryButton} onClick={() => void save(true)} disabled={busy}>
+              {busy ? '处理中…' : info.active ? '更新远程地址' : '启用远程访问'}
+            </button>
+            {info.active && (
+              <button className={styles.smallButton} onClick={() => void save(false)} disabled={busy}>
+                关闭远程访问
+              </button>
+            )}
+          </div>
+          {info.active && info.link && (
+            <div className={styles.kv}>
+              <span className={styles.label}>远程入口（带令牌）</span>
+              <span>
+                <code style={{ wordBreak: 'break-all' }}>{info.link}</code>{' '}
+                <button className={styles.smallButton} onClick={() => copy(info.link ?? '')}>
+                  复制
+                </button>
+              </span>
+            </div>
+          )}
+          {msg && <p className={styles.saveMsg}>{msg}</p>}
+        </>
+      ) : (
+        <p className={styles.note}>{msg || '（读取远程访问配置…）'}</p>
+      )}
     </>
   );
 }

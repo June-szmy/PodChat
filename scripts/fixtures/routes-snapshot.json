@@ -1,7 +1,7 @@
 {
-  "note": "v1.12.0 基线：147 条路由（method + path）。accept-route-split 逐条比对，域内顺序也必须一致。",
-  "source": "v1.9.1 拆前 144 条 + v1.12.0 R3b 新增 3 条（2026-12-18）",
-  "total": 147,
+  "note": "v1.13.0 基线：149 条路由（method + path）。accept-route-split 逐条比对，域内顺序也必须一致。",
+  "source": "v1.9.1 拆前 144 条 + v1.12.0 R3b 新增 3 条（2026-12-18）+ v1.13.0 远程访问新增 2 条（2026-12-18）",
+  "total": 149,
   "domains": {
     "system": [
       [
@@ -605,6 +605,14 @@
       [
         "PUT",
         "/api/lan"
+      ],
+      [
+        "GET",
+        "/api/remote"
+      ],
+      [
+        "PUT",
+        "/api/remote"
       ]
     ],
     "static": [
