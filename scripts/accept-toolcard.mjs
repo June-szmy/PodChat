@@ -16,6 +16,8 @@
 //
 // Created by Zhili
 // Executive Produced by June
+import fs from 'node:fs';
+import path from 'node:path';
 import { groupToolCalls, splitToolResults, toToolItem } from '../apps/web/src/lib/toolcards.ts';
 
 const results = [];
@@ -29,7 +31,7 @@ function mkMsg(o) {
   return {
     id: o.id,
     chatId: 'c1',
-    sessionId: 's1',
+    sessionId: o.sessionId ?? 's1',
     seq: o.seq,
     senderKind: o.senderKind ?? 'agent',
     senderId: o.senderId ?? 'a1',
@@ -161,6 +163,21 @@ function main() {
   ok('★ 真实形态能挂上', g8.has('r1') && g8.get('r1')?.items.length === 1, [...g8.keys()].join(','));
   ok('brief 保留了后端写的多行摘要', String(g8.get('r1')?.items[0]?.brief).includes('千问提议'), '');
   ok('原始载荷能带出去（展开时用）', Array.isArray(g8.get('r1')?.items[0]?.result ?? null), '');
+
+  // ---------------------------------------------------------------- ⑨ 跨 session 隔离与 MessageList 按段归组
+  console.log('\n--- ⑨ 跨会话段不串台 & 旧段游离记录不跨段泄露 ---');
+  const crossSeg = [
+    mkMsg({ id: 'old1', sessionId: 's_old', seq: 1, senderId: 'a1', kind: 'text', text: '旧会话回复' }),
+    { ...toolMsg(2, 'a1', [{ name: 'read_file' }], 'read_file → 旧'), sessionId: 's_new' },
+  ];
+  const g9 = groupToolCalls(crossSeg);
+  ok('★ 不同 session 的 tool_result 不会错挂到旧会话同 sender 回复上', !g9.has('old1') && g9.has('__orphan__'), [...g9.keys()].join(','));
+  const msgListSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../apps/web/src/components/MessageList.tsx'), 'utf8');
+  ok(
+    '★ MessageList.tsx 按 view.segments 逐段调用 groupToolCalls(seg.messages)，绝不对全量未过滤 messages 挂全局 __orphan__',
+    msgListSrc.includes('groupToolCalls(seg.messages)') && !msgListSrc.includes('groupToolCalls(messages)'),
+    '',
+  );
 
   finish();
 }

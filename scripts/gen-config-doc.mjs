@@ -232,7 +232,7 @@ export function buildDoc() {
   const SEARCH_CLAMP = {
     maxResults: '1..50',
     maxCallsPerTurn: '不小于 1',
-    timeoutMs: '不小于 3000',
+    timeoutMs: '3000..120000',
   };
   for (const key of Object.keys(DEFAULT_SEARCH)) {
     globalRows.push([
