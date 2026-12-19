@@ -364,30 +364,26 @@
 | 3 | **`extension` 合并只增不减** | tags 取并集、importance 取 max —— 合并**不会**删掉旧标签，也**不会**把重要度调低 | 合并语义是「旧条 + 新信息」；要删标签只能 `memory_replace` 整条改写（那条路不合并）。想降重要度也没有入口 |
 | 4 | **`CONFIG.md` 是生成物，代码一动行号就可能漂** | 改了 `core/*` 里任何带默认值的文件后，`accept-config-doc` 会因为「行号/值」对不上而红，直到重跑 `gen-config-doc --write` | 有意的：文档要么与代码同源，要么就会撒谎。代价是每次改完配置相关代码要重生成一次（一条命令） |
 | 5 | **`turnStart` 计时只在 `PODCHAT_DEBUG_TIMING=1` 时有意义** | 关掉时 `turnStarts` 这张 Map 只做登记与清理，不输出任何东西 | 它是排障用的时间线，不是业务状态；按 msgId 记只是为了让并发轮次不串 |
-| 6 | **`EXTERNAL-API.md` 与 `api/ext.ts` 有出入（2026-12-12 核对）** | 抬头写着 v1.8.0；`wait` 的第六个 `reason:'closed'` 漏写；`/messages` 的 `limit` 上限实际是 **200**（文档写 50）；`chat.roundActive` 是硬编码 `false` 却被当状态字段写；`maxChars` 是桥自己的渲染参数，服务端没有这个字段 | 逐条对照记录在 [`reference/c19/C19-zcode-mcp-notes.md`](reference/c19/C19-zcode-mcp-notes.md) §6；这一轮只交 diff 给 zcode 桥，文档正文的回写与 `mask` 留给下一轮 |
+| ~~6~~ | ~~**`EXTERNAL-API.md` 与 `api/ext.ts` 有出入（2026-12-12 核对）**~~ | ✅ **v1.13.0 已修（2026-12-19，by 知鱼）**：6 处全部同步对齐 `apps/server/src/api/ext.ts`（抬头版本、`/messages` `limit` 上限 `200`、`/wait` 第 6 个 `reason:'closed'`、`chat.roundActive` 恒 `false` 说明、`/me` `files.root` 两道闸、`maxChars` 客户端桥归属），由 `accept-v113-ui-and-small` 守着 | 见 `docs/changelogs/CHANGELOG-v1.13.0.md` |
 
 ---
 
-## 二·二十一、v1.12.0-remote.1 新增的边界（2026-12-19）
+## 二·二十一、v1.13.0 新增的边界（2026-12-19 · by 知鱼）
 
-| # | 边界 | 说明 |
-|---|---|---|
-| 1 | **远程访问只支持一个外部 `https://host[:port]`** | `remote.access` 一行 JSON；不接受 http、路径 / 查询 / userinfo、通配符、多个 origin；用域名还是公网 IP 由用户填。要换入口只需改 origin。 |
-| 2 | **远程激活时回环也强制令牌、不认 `?token=`** | 这是对旧「本机回环免令牌」的局部收口（只在远程模式开着时生效）；本地模式 / LAN 模式的既有行为不变。`?token=` 仍只在非远程模式可用。 |
-| 3 | **`remote` 限流桶是全局单桶** | 隧道后服务端看到的源地址都是回环；先验凭证、正确放行并清桶。攻击者可慢速无限试（令牌 256-bit 随机，在线枚举不可行）；429 只延迟无效尝试。 |
-| 4 | **远程期间本机专属操作全部 403** | `/api/files/open`、`/api/files/reveal`、`/api/agents/:id/open-workspace` 拒绝；`/api/health.local=false`；`/api/ext/me` 不给 `files.root` / 只读区 `root`；`/api/__mock__/*` 404。聊天的上传、看图、搜索不受影响；关远程模式立即恢复。 |
-| 5 | **远程 Host 的 `/api/ext/*` 一律 403 `REMOTE_EXT_DISABLED`** | 公网只开放 Web UI；本机 Host 的 `pk_ext_*` key 通道照旧（本机时也少了 `files.root`）。 |
-| 6 | **TLS 在云端反代终止** | Caddy 能看到明文流量与 `/api/unlock` 的 vault 口令（服务端派生）；没有端到端 / 前端派生。`Secure` 是浏览器属性，本服务不识别 TLS；「只收 https origin」是配置校验，链路靠云端反代 + 1967 只绑回环。 |
-| 7 | **公网 IP 证书约 6 天有效期（Let's Encrypt `shortlived`）** | 需要 Caddy ≥ 2.11.4 且持续在线自动续期；IP 是临时（停机可能变）→ 变了要在设置里改 origin，否则全部 403 `FORBIDDEN_HOST`。当前 IP 34.84.231.214。 |
-| 8 | **未做真手机手测 / 云端部署（2026-12-19 代码交接时）** | 自动验收只在本机伪造 Host / Origin；Caddy / frp / IP 证书 / 手机蜂窝（含挂 Google VPN）手测清单在 `docs/reference/REMOTE-DEPLOY.md`，要云端配置就位后做。当前本机 frpc 已停，云端 1967 未监听。 |
-| 9 | **管理入口只有一把令牌** | 访问令牌 = 全部权限（单用户无账号体系）；没有按设备撤销 / 二次验证；轮换令牌会断开 WS 并使旧 cookie 失效。 |
-| 10 | **未做**：多入口 / 通配符域 / 路径前缀反代、host 头重写、云厂商动态 DNS、Tailscale / Cloudflare Tunnel 集成（以后换入口只改 origin；代码不动）。 |
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **存量 `kind='gemini'` 配 `/openai` URL 升级即 fail-closed 报 `CONFIG`** | 此前按「P1 暂按兼容端点走」建的 `kind='gemini'` 若 URL 指向 `.../openai`，发请求前即拒并提示改法 | 避免静默猜测改写路径或发错端点 404；前端同步给黄色警示与一键切换 |
+| 2 | **`providerBlocks` 仅活在单 turn 内存，不落库** | 跨 turn 续写或重启恢复后不复用前序思考签名；同 turn 多跳工具循环（含 `maxTokensLimit` 重试）内完整保留 | 思考签名与原始思考块体积大且仅用于同一轮次内工具回灌；保持 schema v14 不变 |
+| 3 | **反思模型维持 v0.19 固定主档口径（C17）** | 即使配置了用途档（`pickUtility('summary')`），`reflect.ts` 仍用主档模型 | 经评审与六月确认维持 v0.19 旧决定，避免廉价模型往长期记忆写空话或操作流水 |
+| 4 | **OpenAI Responses / Azure / Vertex OAuth（ADC）与 Interactions API 未含在本版** | 当前专用原生 adapter 为 `openai-compat` / `anthropic` / `gemini`（含 AI Studio 与 Google Cloud Gemini 平台 API 密钥 `.../publishers/google` 路径）/ `ollama` / `mock` | 聚焦静态 API 密钥协议，OAuth/ADC 与其余协议留待后续评估 |
+
+---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 146 套 / 4736 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「146 套 / 4736 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 151 套 / 4838 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「151 套 / 4838 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

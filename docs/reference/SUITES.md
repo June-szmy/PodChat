@@ -28,7 +28,7 @@
 | 会话段时间线（点新会话真的「打开」新会话：分段 / 切换 / 广播） | 53 | `scripts/accept-timeline.mjs` |
 | @ 的边界 + 调用数上界 + 抽签可复现（无效@ / 截断 / @all / 代码块 / 引用块） | 33 | `scripts/accept-mention-edges.mjs` |
 | 用户资料卡 + 群编辑 + L3 块调整（改名流到各处 / user 块搬迁 / 成员边界） | 56 | `scripts/accept-user-profile.mjs` |
-| 工具调用折叠卡片（归属规则 / 游离不丢 / 失败标红 / 并行多工具） | 21 | `scripts/accept-toolcard.mjs` |
+| 工具调用折叠卡片（归属规则 / 游离不丢 / 失败标红 / 并行多工具） | 23 | `scripts/accept-toolcard.mjs` |
 | 手机端会话段抽屉（CSS 覆盖生效 / 只滚一处 / 桌面下拉没被误伤 / 死代码已删） | 10 | `scripts/accept-mobile-sheet.mjs` |
 | 外部 agent 审计（两条开轮路径都记 / 失败也记 / 不含正文与完整 key / ok 口径一致） | 23 | `scripts/accept-ext-audit.mjs` |
 | 外部 agent 自助建群（结构口开关 / 成员与规则校验 / 幂等含重启 / 配额 / 审计指纹 / 读窗口 / 身份 / 并发） | 59 | `scripts/accept-ext-chats.mjs` |
@@ -153,5 +153,10 @@
 | v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数） | 21 | `scripts/accept-brake-abort.mjs` |
 | v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫） | 30 | `scripts/accept-proxy.mjs` |
 | v1.12.0-remote.1 远程访问（IP/HTTPS origin / 回环强制令牌 / Host·Origin / remote 桶 / WS 断开 / 本机专属关闭 / 坏配置降级） | 27 | `scripts/accept-remote.mjs` |
+| 工具签名透传（extra_content 两跳回灌 / 阴性零副作用 / 并行与缺 index 聚合 / 跨帧合并 / 源码接线） | 16 | `scripts/accept-tool-thought-signature.mjs` |
+| v1.13.0 Anthropic 原生 Adapter（请求头与缓存控制 / tool_result 前置 / 思考防 400 / 覆盖式 usage / redacted_thinking 签名两跳与重试保块 / tokens_cache_write 精确记账） | 26 | `scripts/accept-provider-anthropic.mjs` |
+| v1.13.0 Gemini 原生 Adapter（URL 规范化与 /openai fail-closed / 思考世代分派与 off 防 400 / 分片合并与 thoughtSignature 两跳全量独占 / listModels 翻页过滤） | 24 | `scripts/accept-provider-gemini.mjs` |
+| v1.13.0 UI 与顺路小项（原生预设联动与 /openai 警告 / 搜索 timeoutMs 钳位与 UI / 路径前缀报错回显与提示 / EXTERNAL-API 六处对账） | 18 | `scripts/accept-v113-ui-and-small.mjs` |
+| v1.13.1 排障修补与气泡时间（上下文去重与前缀稳定 / 原生合并换行 / 表情头像与 me 同步 / 旧段按需拉取与计数统一 / 气泡时间） | 16 | `scripts/accept-v1131-fixes.mjs` |
 
-**合计：146 套 / 4736 项**
+**合计：151 套 / 4838 项**

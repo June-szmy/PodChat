@@ -21,7 +21,8 @@ import {
 import type { Message } from './types.js';
 import { isVisionMode, type VisionMode, type VisionDropReason } from './visionmode.js';
 import { resolveBlob } from '../media/blobs.js';
-import { providerConfig } from '../providers/index.js';
+import { adapterFor, providerConfig } from '../providers/index.js';
+import { ProviderError } from '../providers/types.js';
 import { recordCost } from './cost.js';
 import { OutboundError, outboundJson, sanitizeErrorText } from './outbound.js';
 import { getDb } from '../db/index.js';
@@ -338,10 +339,78 @@ export async function callVision(
     return { ok: true, text, cached: false, tokensIn: 850, tokensOut: 24, cost: 0 };
   }
 
+  const dataUrl = `data:${img.mime};base64,${img.bytes.toString('base64')}`;
+  const secrets = prov.apiKey ? [prov.apiKey] : [];
+
+  if (prov.kind === 'anthropic' || prov.kind === 'gemini' || prov.kind === 'ollama') {
+    let raw = '';
+    let tokensIn = 0;
+    let tokensOut = 0;
+    try {
+      const stream = adapterFor(prov.kind).stream(
+        {
+          model: cfg.model_id,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: usePrompt },
+                { type: 'image_url', image_url: { url: dataUrl } },
+              ],
+            },
+          ],
+          params: { max_tokens: cfg.maxTokens }, // 绝不传 reasoning:'off'，防 Gemini 2.5 Pro / 4 报 400
+          signal: opts.signal,
+          purpose: 'vision',
+          timeoutMs: cfg.timeoutMs,
+        },
+        prov,
+      );
+      for await (const chunk of stream) {
+        if (chunk.delta) raw += chunk.delta;
+        if (chunk.usage) {
+          tokensIn = chunk.usage.tokens_in ?? 0;
+          tokensOut = chunk.usage.tokens_out ?? 0;
+        }
+      }
+      const clean = raw.replace(/\s+/g, ' ').trim();
+      if (!clean) return { ok: false, failure: 'error', detail: '模型返回空' };
+      return {
+        ok: true,
+        text: clean.slice(0, 1000),
+        cached: false,
+        tokensIn,
+        tokensOut,
+      };
+    } catch (e) {
+      if (e instanceof OutboundError) {
+        if (e.abortCause === 'external' || e.code === 'ABORTED') throw e;
+        if (e.abortCause === 'timeout' || e.code === 'TIMEOUT') {
+          return { ok: false, failure: 'timeout', detail: sanitizeErrorText(e.message, secrets) };
+        }
+        return { ok: false, failure: 'error', detail: sanitizeErrorText(e.message, secrets) };
+      }
+      if (e instanceof ProviderError) {
+        if (e.code === 'ABORTED' || opts.signal?.aborted) throw e;
+        if (e.code === 'TIMEOUT' || /timeout|abort/i.test(e.message)) {
+          return { ok: false, failure: 'timeout', detail: sanitizeErrorText(e.message, secrets) };
+        }
+        return { ok: false, failure: 'error', detail: sanitizeErrorText(e.message, secrets) };
+      }
+      if (opts.signal?.aborted) {
+        const abortErr = new Error('出站请求已中止');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      const msg = (e as Error)?.message ?? String(e);
+      const isTimeout = (e as Error)?.name === 'AbortError' || /timeout|abort/i.test(msg);
+      return { ok: false, failure: isTimeout ? 'timeout' : 'error', detail: sanitizeErrorText(msg, secrets) };
+    }
+  }
+
   const base = prov.baseUrl.replace(/\/+$/, '');
   const url = /\/chat\/completions$/.test(base) ? base : /\/v\d+(\.\d+)?$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
 
-  const dataUrl = `data:${img.mime};base64,${img.bytes.toString('base64')}`;
   const body = {
     model: cfg.model_id,
     max_tokens: cfg.maxTokens,
@@ -356,7 +425,6 @@ export async function callVision(
     ],
   };
 
-  const secrets = prov.apiKey ? [prov.apiKey] : [];
   try {
     const res = await outboundJson<{
       choices?: { message?: { content?: unknown } }[];

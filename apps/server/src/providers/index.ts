@@ -5,10 +5,14 @@
 import { getProvider } from '../core/repo.js';
 import { decryptSecret, keyring } from '../crypto/envelope.js';
 import type { Adapter, Capabilities, ProviderConfig } from './types.js';
+import { AnthropicNativeAdapter } from './anthropic.js';
+import { GeminiNativeAdapter } from './gemini.js';
 import { MockAdapter } from './mock.js';
 import { OllamaAdapter } from './ollama.js';
 import { OpenAiCompatAdapter } from './openai.js';
 
+const anthropic = new AnthropicNativeAdapter();
+const gemini = new GeminiNativeAdapter();
 const mock = new MockAdapter();
 const ollama = new OllamaAdapter();
 const openai = new OpenAiCompatAdapter();
@@ -17,8 +21,8 @@ const registry: Record<string, Adapter> = {
   mock,
   ollama,
   'openai-compat': openai,
-  anthropic: openai, // P1 换成独立 adapter；P0 先按兼容端点走
-  gemini: openai,
+  anthropic,
+  gemini,
   custom: openai,
 };
 
@@ -91,4 +95,4 @@ export function providerConfig(providerId: string): ProviderConfig {
   return { id: row.id, kind: row.kind, baseUrl: row.base_url, apiKey, extra };
 }
 
-export { mock, ollama, openai };
+export { anthropic, gemini, mock, ollama, openai };

@@ -13,7 +13,7 @@
 // Executive Produced by June
 import fs from 'node:fs';
 import path from 'node:path';
-import { isFileError, resolvePath, TEXT_EXTS, fileError, type FileError, type ResolvedPath } from './files.js';
+import { formatPathOutsidePrefixError, isFileError, resolvePath, TEXT_EXTS, fileError, type FileError, type ResolvedPath } from './files.js';
 import { extractPdfText } from './pdftext.js';
 
 /** 文本预览上限：64KB（够看一屏多的正文，又不至于把浏览器卡住） */
@@ -66,7 +66,7 @@ function rootOf(virtual: string): 'self' | 'shared' | 'extra' | null {
 
 function resolveForUser(rawPath: string, opts: { agent?: string }): { r: ResolvedPath; root: 'self' | 'shared' | 'extra'; agentId: string } | FileError {
   const root = rootOf(rawPath);
-  if (!root) return fileError('path_outside', '路径必须以 self/、shared/ 或 extra/ 开头');
+  if (!root) return formatPathOutsidePrefixError(rawPath);
   if (root === 'self' && !opts.agent) {
     return fileError('invalid_path', '看 self/ 里的文件要带 agent（不猜归属 —— 每个 agent 都有自己的 self/）');
   }

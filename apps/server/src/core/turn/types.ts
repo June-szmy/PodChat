@@ -55,6 +55,10 @@ export interface TurnOptions {
   sessionId: string;
   roundToken: string;
   triggerText: string;
+  /** ★ v1.13.1（P1）：本轮触发消息 id（用于上下文去重） */
+  triggerMessageId?: string;
+  /** ★ v1.13.1（P1）：强迫发言等附加到易变 tail 的提示 */
+  forcedNotice?: string;
   /** 已存在的占位消息 id（orchestrator 预先建好 queued 消息） */
   msgId: string;
   /** ★ v1.11.0（R3a C13）：必填刹车代际，仅由入口同步块捕获并向下透传 */
@@ -128,7 +132,7 @@ export type ToolOutcome = {
 
 export type SentFile = { path: string; name: string; mime: string; bytes: number; data: Buffer };
 
-export type HopUsage = { modelId: string | null; tokensIn: number; tokensOut: number; tokensCached: number };
+export type HopUsage = { modelId: string | null; tokensIn: number; tokensOut: number; tokensCached: number; tokensCacheWrite?: number };
 
 export type TruncationEntry = { finish: string; tokensOut: number; round: number };
 

@@ -7,4 +7,4 @@
 //
 // Created by Zhili
 // Executive Produced by June
-export const APP_VERSION = '1.12.0-remote.1';
+export const APP_VERSION = '1.13.1-remote.1';

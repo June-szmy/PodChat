@@ -105,14 +105,15 @@ export function groupToolCalls(messages: Message[]): Map<string, ToolCallGroup> 
   const out = new Map<string, ToolCallGroup>();
   const orphans: ToolCallItem[] = [];
 
-  // 按 seq 升序走一遍，记「每个 sender 最近的那条 agent 消息」
+  // 按 seq 升序走一遍，记「同会话段内每个 sender 最近的那条 agent 消息」（跨 session 不串台）
   const lastAgentBySender = new Map<string, string>();
   const sorted = [...messages].sort((a, b) => a.seq - b.seq);
 
   for (const m of sorted) {
     if (isToolResult(m)) {
       const sender = m.senderId ?? '';
-      const anchor = lastAgentBySender.get(sender) ?? null;
+      const key = `${m.sessionId ?? ''}\0${sender}`;
+      const anchor = lastAgentBySender.get(key) ?? null;
       if (!anchor) {
         orphans.push(toToolItem(m));
         continue;
@@ -124,7 +125,7 @@ export function groupToolCalls(messages: Message[]): Map<string, ToolCallGroup> 
     }
     // agent 的正常消息（text/pass/image…）都算「最近一条」
     if (m.senderKind === 'agent' && m.senderId) {
-      lastAgentBySender.set(m.senderId, m.id);
+      lastAgentBySender.set(`${m.sessionId ?? ''}\0${m.senderId}`, m.id);
     }
   }
 

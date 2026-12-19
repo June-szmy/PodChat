@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { resolveBlob } from '../../media/blobs.js';
 import { capabilitiesFor } from '../../providers/index.js';
-import type { ContentPart } from '../../providers/types.js';
+import type { ContentPart, ProviderOpaqueBlock } from '../../providers/types.js';
 import { roundsWithBonus } from '../budgets.js';
 import { emit } from '../bus.js';
 import { toMessageDtoForWire } from '../dto.js';
@@ -125,11 +125,12 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
   };
   const allowRounds = (): number => roundsWithBonus(baseToolRounds, sawTruncated);
 
-  const rawToolAcc = new Map<number, { id?: string; name?: string; argsText: string }>();
+  const rawToolAcc = new Map<number, { id?: string; name?: string; argsText: string; extraContent?: Record<string, unknown> }>();
   const hopAcc: HopAccumulator = {
     text,
     reasoning,
     rawToolAcc,
+    providerBlocks: [],
     roundUsage: null,
     lastFinishReason: null,
     streamDebug,
@@ -144,6 +145,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
       hopAcc.streamDebug = streamDebug;
 
       let toolCalls: ParsedToolCall[] = [];
+      let providerBlocks: ProviderOpaqueBlock[] = [];
       try {
         const hop = await runStreamHop({
           adapter,
@@ -162,6 +164,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         reasoning = hopAcc.reasoning;
         streamDebug = hopAcc.streamDebug;
         toolCalls = hop.toolCalls;
+        providerBlocks = hop.providerBlocks;
       } catch (e) {
         // 先同步这一跳抛错前已吐出的部分正文与思考（超时/断流/中止出口需要）
         text = hopAcc.text;
@@ -195,6 +198,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           markTurn(msgId, 'max_tokens too large -> downgrade', { from: requestParams.max_tokens, to: lim });
           requestParams = { ...requestParams, max_tokens: lim };
           rawToolAcc.clear();
+          hopAcc.providerBlocks = [];
           /**
            * ★★ v0.21.17：这里**不往 `spoken` 累加**：
            *   `maxTokensLimit` 是从**请求级 400** 的报错体里抠出来的，adapter 一个 delta 都没收到。
@@ -223,6 +227,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           break;
         }
         if (
+          toolRound === 0 &&
           !imageRetryDone &&
           imgStatus !== undefined &&
           [400, 413, 415, 422].includes(imgStatus) &&
@@ -255,6 +260,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           visionPrepareFailed += prep.failed;
           ctx = buildCtx(new Map(visionPlan.status));
           rawToolAcc.clear();
+          hopAcc.providerBlocks = [];
           continue;
         }
         if (code === 'NOT_FOUND' && choice.tier === 'alt' && !latchedFlag && agent.model_id && model !== agent.model_id && !text && !reasoning && rawToolAcc.size === 0) {
@@ -266,6 +272,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           // 回退主档：思考值也回主档的，不夹带省电档的
           requestParams = { ...params };
           folded = true;
+          hopAcc.providerBlocks = [];
           continue;
         }
         throw e;
@@ -283,6 +290,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           tokensIn: roundUsage.tokens_in ?? 0,
           tokensOut: roundUsage.tokens_out ?? 0,
           tokensCached: roundUsage.cached ?? 0,
+          ...(roundUsage.tokens_cache_write ? { tokensCacheWrite: roundUsage.tokens_cache_write } : {}),
         });
       }
       usage = addUsage(usage, roundUsage);
@@ -459,7 +467,13 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           ctx.messages.push({
             role: 'assistant',
             content: text || '',
-            toolCalls: toolCalls.map((c) => ({ id: c.id, name: c.name, args: c.args })),
+            toolCalls: toolCalls.map((c) => ({
+              id: c.id,
+              name: c.name,
+              args: c.args,
+              ...(c.extraContent ? { extraContent: c.extraContent } : {}),
+            })),
+            ...(providerBlocks.length ? { providerBlocks } : {}),
           });
           for (const o of outcomes) {
             ctx.messages.push({ role: 'tool', toolCallId: o.callId, content: o.modelText });
@@ -480,6 +494,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           lastHopWasRecovered = true;
         }
         rawToolAcc.clear();
+        hopAcc.providerBlocks = [];
         if (text.trim() && !startsWithPass(text)) {
           spoken.push(text.trim());
           // ★ v1.1：记下这一跳的**拼接后偏移**（UTF-16 code unit，和前端 slice 同口径）
@@ -518,6 +533,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               '也不要把「调用工具」这几个字当正文写出来 —— 用户要看的是结论，不是你的动作。',
           });
           rawToolAcc.clear();
+          hopAcc.providerBlocks = [];
           if (text.trim() && !startsWithPass(text)) {
             spoken.push(text.trim());
             spokenBreaks.push(spoken.reduce((n, s) => n + s.length, 0) + 2 * (spoken.length - 1));
@@ -549,6 +565,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
             '请直接用两三句话回答用户的问题：把查到的关键结论说出来；如果确实答不了，就说清缺什么。不要再调用工具，也不要把「调用工具」这几个字当正文写出来。',
         });
         rawToolAcc.clear();
+        hopAcc.providerBlocks = [];
         if (text.trim() && !startsWithPass(text)) {
           spoken.push(text.trim());
           spokenBreaks.push(spoken.reduce((n, s) => n + s.length, 0) + 2 * (spoken.length - 1));

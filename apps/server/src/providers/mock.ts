@@ -126,7 +126,16 @@ function lastUserText(req: StreamRequest): string {
     if (m.role !== 'user' && m.role !== 'tool') continue;
     const content = contentText(m.content);
     const idx = content.lastIndexOf('## 现在');
-    return idx >= 0 ? content.slice(idx + '## 现在'.length).trim() : content.trim();
+    if (idx >= 0) {
+      let rest = content.slice(idx + '## 现在'.length);
+      rest = rest.replace(/^(?:[（(][^）)\n]*[）)])?[ \t]*\r?\n?/, '');
+      rest = rest.replace(/^【本轮其他人都选择了不发言[^\n]*】\r?\n?/, '');
+      const trimmed = rest.trim();
+      if (trimmed) return trimmed;
+      continue;
+    }
+    const trimmed = content.trim();
+    if (trimmed) return trimmed;
   }
   return '';
 }

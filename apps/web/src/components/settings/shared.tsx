@@ -36,21 +36,25 @@ export const PRESETS = [
 /** 常见端点的 Base URL 快填（填错 /v1 是最常见的踩坑点） */
 
 export const BASE_URL_PRESETS = [
-  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { label: '通义千问（兼容模式）', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-  { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  { label: 'Moonshot / Kimi', url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
-  { label: '智谱 GLM', url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
-  { label: '硅基流动', url: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
-  { label: 'Ollama（本机）', url: 'http://127.0.0.1:11434', model: 'deepseek-r1:7b' },
+  { label: 'DeepSeek', kind: 'openai-compat', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'Anthropic（原生）', kind: 'anthropic', url: 'https://api.anthropic.com', model: 'claude-sonnet-4-6' },
+  { label: 'Gemini（原生 AI Studio）', kind: 'gemini', url: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-4-neon' },
+  { label: 'Gemini 平台（Google Cloud）', kind: 'gemini', url: 'https://aiplatform.googleapis.com/v1/publishers/google', model: 'gemini-4-hydrogen' },
+  { label: 'Gemini（OpenAI 兼容）', kind: 'openai-compat', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'models/gemini-4-neon' },
+  { label: '通义千问（兼容模式）', kind: 'openai-compat', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  { label: 'OpenAI', kind: 'openai-compat', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { label: 'Moonshot / Kimi', kind: 'openai-compat', url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  { label: '智谱 GLM', kind: 'openai-compat', url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+  { label: '硅基流动', kind: 'openai-compat', url: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
+  { label: 'Ollama（本机）', kind: 'ollama', url: 'http://127.0.0.1:11434', model: 'deepseek-r1:7b' },
 ];
 
 
 export const PROVIDER_KINDS = [
   { value: 'openai-compat', label: 'openai-compat（绝大多数兼容端点）' },
   { value: 'ollama', label: 'ollama（本机）' },
-  { value: 'anthropic', label: 'anthropic（P1 暂按兼容端点走）' },
-  { value: 'gemini', label: 'gemini（P1 暂按兼容端点走）' },
+  { value: 'anthropic', label: 'anthropic（Anthropic 原生 Messages API）' },
+  { value: 'gemini', label: 'gemini（Google Gemini 原生 API / Google Cloud）' },
   { value: 'mock', label: 'mock（开发/验收）' },
   { value: 'custom', label: 'custom' },
 ];

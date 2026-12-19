@@ -897,6 +897,10 @@ export function assemble(args: {
   members: Agent[];
   caps: Capabilities;
   currentText: string;
+  /** ★ v1.13.1（P1）：本轮触发消息 id；已进 picked 时 tail 仅放易变时间/提示，不复读正文 */
+  triggerMessageId?: string;
+  /** ★ v1.13.1（P1）：附加到末尾易变 tail 的提示（如强迫发言指令） */
+  forcedNotice?: string;
   /**
    * ★★ v1.7.2：谁触发的那一轮（`'user'` / `'external:<agentId>'` / `'system:<用途>'`）。
    *   只用于给「## 现在」块标说话人 —— 外部 agent 的话在这个位置**必须**带前缀，
@@ -936,7 +940,7 @@ export function assemble(args: {
    */
   outOfContext?: { msgId: string; imageIndex: number; name?: string }[];
 }): AssembledContext {
-  const { agent, chat, members, caps, currentText, triggerSource } = args;
+  const { agent, chat, members, caps, currentText, triggerSource, triggerMessageId, forcedNotice } = args;
   const rules = chatRules(chat);
   const total = Math.floor(caps.contextWindow * 0.75);
 
@@ -1161,18 +1165,23 @@ export function assemble(args: {
    */
   const tail: string[] = [];
   if (searchText) tail.push(searchText);
-  /**
-   * ★★ v1.7.2：「## 现在」块也要标说话人。
-   *   外部 agent 发的消息既是触发本轮的那条、又会以「现在」的形式出现 —— 以前这里只有裸正文，
-   *   内部 agent 分不清「这是用户说的」还是「群外进程说的」（12-07 猫猫就是这么把「67」当六月的）。
-   *   只在 `external:` 前缀时加，用户自己说话保持原样（不加任何前缀，别让模型以为用户在自称）。
-   */
-  let currentLabel = '';
-  if (triggerSource?.startsWith('external:')) {
-    const extSender = lookupSender(triggerSource.slice('external:'.length));
-    if (extSender) currentLabel = `【${extSender.name}·外部】`;
+  const triggerInPicked = Boolean(triggerMessageId && picked.some((m) => m.id === triggerMessageId));
+  if (triggerInPicked) {
+    tail.push(`## 现在（${nowStamp()}）${forcedNotice ? `\n${forcedNotice}` : ''}`);
+  } else {
+    /**
+     * ★★ v1.7.2：「## 现在」块也要标说话人。
+     *   外部 agent 发的消息既是触发本轮的那条、又会以「现在」的形式出现 —— 以前这里只有裸正文，
+     *   内部 agent 分不清「这是用户说的」还是「群外进程说的」（12-07 猫猫就是这么把「67」当六月的）。
+     *   只在 `external:` 前缀时加，用户自己说话保持原样（不加任何前缀，别让模型以为用户在自称）。
+     */
+    let currentLabel = '';
+    if (triggerSource?.startsWith('external:')) {
+      const extSender = lookupSender(triggerSource.slice('external:'.length));
+      if (extSender) currentLabel = `【${extSender.name}·外部】`;
+    }
+    tail.push(`## 现在（${nowStamp()}）\n${forcedNotice ? `${forcedNotice}\n` : ''}${currentLabel}${currentText}`);
   }
-  tail.push(`## 现在（${nowStamp()}）\n${currentLabel}${currentText}`);
   messages.push({ role: 'user', content: tail.join('\n\n') });
 
   const currentTokens = estimateTokens(tail.join('\n\n'));

@@ -27,6 +27,11 @@ export interface AltModelEntry {
    *   房间切到 alt 时才生效；值原样进 `reasoning_effort`。
    */
   reasoning?: string;
+  /**
+   * ★ v1.13.0：用户显式手填的自定义模型（用于不支持拉取模型列表的端点或列表外新模型）。
+   *   仅 `custom === true` 跳过 `isKnownModel` 校验，未标记时仍保持原有 400 / bad_alt 防呆。
+   */
+  custom?: boolean;
 }
 
 export type TierFallback = 'no_alt' | 'bad_alt' | 'bad_tier';
@@ -58,7 +63,8 @@ function parseEntry(raw: unknown): AltModelEntry | null {
   const mid = typeof o.model_id === 'string' ? o.model_id.trim() : '';
   if (!pid || !mid) return null;
   const rs = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, REASONING_MAX) : '';
-  return { provider_id: pid, model_id: mid, ...(rs ? { reasoning: rs } : {}) };
+  const custom = o.custom === true;
+  return { provider_id: pid, model_id: mid, ...(rs ? { reasoning: rs } : {}), ...(custom ? { custom: true } : {}) };
 }
 
 /** 读省电档（脏数据静默剔掉，不把坏形状传给调用方） */
@@ -157,7 +163,7 @@ export function resolveModel(agent: Agent, rules: ChatRules | null | undefined):
   if (!providerId || alt.provider_id !== providerId) {
     return { providerId, modelId: primary, tier: 'primary', fallback: 'bad_alt' };
   }
-  if (!isKnownModel(providerId, alt.model_id)) {
+  if (!alt.custom && !isKnownModel(providerId, alt.model_id)) {
     return { providerId, modelId: primary, tier: 'primary', fallback: 'bad_alt' };
   }
   return { providerId, modelId: alt.model_id, tier: 'alt', ...(alt.reasoning ? { reasoning: alt.reasoning } : {}) };
@@ -220,10 +226,13 @@ export function checkAltModel(agent: Agent, entry: AltModelEntry | null): SaveRe
       warnings,
     };
   }
-  if (!isKnownModel(entry.provider_id, entry.model_id)) {
+  if (entry.model_id.length > 200) {
+    return { ok: false, error: { code: 'model_too_long', message: '模型 ID 最多 200 个字符' }, warnings };
+  }
+  if (!entry.custom && !isKnownModel(entry.provider_id, entry.model_id)) {
     return {
       ok: false,
-      error: { code: 'unknown_model', message: '模型不在已拉取的列表里：先点「刷新」拉一次模型列表' },
+      error: { code: 'unknown_model', message: '模型不在已拉取的列表里：先点「刷新」拉一次模型列表，或选「自定义…」手动输入' },
       warnings,
     };
   }

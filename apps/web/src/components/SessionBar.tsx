@@ -95,7 +95,10 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
   // 每段有几条消息（下拉里标出来，免得点进一个空段）
   const counts = useMemo(() => {
     const m = new Map<string, number>();
-    for (const msg of messages) m.set(msg.sessionId, (m.get(msg.sessionId) ?? 0) + 1);
+    for (const msg of messages) {
+      if (msg.kind === 'tool_result') continue;
+      m.set(msg.sessionId, (m.get(msg.sessionId) ?? 0) + 1);
+    }
     return m;
   }, [messages]);
 
@@ -123,7 +126,7 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
    */
   const filterId = filterSessionId(filter === 'auto' ? resolveAutoFilter(sessions) : filter);
   const current = filterId ? sessions.find((s) => s.id === filterId) : null;
-  const total = messages.length;
+  const totalAll = sessions.reduce((sum, s) => sum + (s.message_count ?? 0), 0) || messages.length;
 
   const closeMenu = () => {
     if (!inline) setOpen(false);
@@ -135,7 +138,9 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
       {!inline && (
         <button className={styles.trigger} onClick={() => setOpen((v) => !v)} title="按会话段筛选 / 跳转">
           <span className={styles.triggerText}>
-            {current ? `${current.title}（${counts.get(current.id) ?? 0} 条）` : `全部 ${sessions.length} 段 · ${total} 条`}
+            {current
+              ? `${current.title}（${current.message_count ?? counts.get(current.id) ?? 0} 条）`
+              : `全部 ${sessions.length} 段 · ${totalAll} 条`}
           </span>
           <span className={styles.caret}>{open ? '▴' : '▾'}</span>
         </button>
@@ -151,7 +156,7 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
             }}
           >
             <span className={styles.itemName}>全部（按时间线）</span>
-            <span className={styles.itemMeta}>{total} 条</span>
+            <span className={styles.itemMeta}>{totalAll} 条</span>
           </button>
           {/**
             * ★★ v0.23.3（六月）：「会话列表按时间倒序排，最近会话在最前」。

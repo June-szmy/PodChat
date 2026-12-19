@@ -398,7 +398,7 @@ export const api = {
   // ★ v0.19 模型档位：省电档（每 agent）+ 用途档（全局后台）
   modelTiers: () =>
     req<{
-      alt_models: Record<string, { provider_id: string; model_id: string; reasoning?: string }>;
+      alt_models: Record<string, { provider_id: string; model_id: string; reasoning?: string; custom?: boolean }>;
       utility_model: { provider_id: string; model_id: string } | null;
       agents: {
         id: string;
@@ -410,7 +410,7 @@ export const api = {
       }[];
     }>('/api/model-tiers'),
   setModelTiers: (body: {
-    alt_models?: Record<string, { provider_id: string; model_id: string; reasoning?: string } | null>;
+    alt_models?: Record<string, { provider_id: string; model_id: string; reasoning?: string; custom?: boolean } | null>;
     utility_model?: { provider_id: string; model_id: string } | null;
   }) =>
     req<{ ok: boolean; warnings: { agentId?: string; code: string; message: string }[] }>('/api/model-tiers', {
@@ -478,12 +478,13 @@ export const api = {
     return (await res.json()) as { ok: boolean; avatar_blob: string; avatar_thumb_blob: string };
   },
 
-  /** 某 chat 的时间线：全部消息（不带 session 过滤；分组交给前端 timeline.ts） */
-  messages: (chatId: string, opts: { before?: number; limit?: number; session?: string } = {}) => {
+  /** 某 chat 的时间线：支持按 session / before / limit / read=0 查询 */
+  messages: (chatId: string, opts: { before?: number; limit?: number; session?: string; read?: 0 } = {}) => {
     const qs = new URLSearchParams();
     if (opts.before) qs.set('before', String(opts.before));
     if (opts.limit) qs.set('limit', String(opts.limit));
     if (opts.session) qs.set('session', opts.session);
+    if (opts.read === 0) qs.set('read', '0');
     return req<{ messages: Message[]; hasMore: boolean }>(`/api/chats/${chatId}/messages?${qs}`);
   },
   /**

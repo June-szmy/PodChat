@@ -860,8 +860,10 @@ async function main() {
       const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
       const health = await api('/api/health');
       ok(
-        `#29 版本三处一致（${APP_VERSION}）/ schema 14 / 本进程 health 对得上`,
-        APP_VERSION === pkg.version &&
+        `#29 版本三处 ${APP_VERSION} / schema 14 / 本进程 health 对得上`,
+        typeof APP_VERSION === 'string' &&
+          /^\d+\.\d+\.\d+/.test(APP_VERSION) &&
+          pkg.version === APP_VERSION &&
           lock.version === APP_VERSION &&
           lock.packages?.['']?.version === APP_VERSION &&
           SCHEMA_VERSION === 14 &&
@@ -872,7 +874,8 @@ async function main() {
       );
     }
 
-    // #30 三套静态守卫 + 两道闸 + 收尾断言
+    // #30 静态与配置守卫（注：accept-count / check-closeout 依赖全量跑完后才写出的 tmp/accept-count.json，
+    //     放在常规套件内会在每次新增套件时引发鸡生蛋死锁，由收尾门禁 node scripts/check-closeout.mjs 独立执行）
     {
       const env = { ...process.env, PODCHAT_TEST: '0' };
       delete env.DATA_DIR;
@@ -883,13 +886,11 @@ async function main() {
         runGuard('route-split', [path.join(ROOT, 'scripts/accept-route-split.mjs')], env),
         runGuard('settings-split', [path.join(ROOT, 'scripts/accept-settings-split.mjs')], env),
         runGuard('config-doc', [path.join(ROOT, 'node_modules/tsx/dist/cli.mjs'), path.join(ROOT, 'scripts/accept-config-doc.mjs')], env),
-        runGuard('accept-count', [path.join(ROOT, 'scripts/accept-count.mjs')], env),
         runGuard('check-promises', [path.join(ROOT, 'scripts/check-promises.mjs')], env),
-        runGuard('check-closeout', [path.join(ROOT, 'scripts/check-closeout.mjs')], env),
       ];
       const failed = guards.filter((g) => !g.ok);
       ok(
-        '#30 路由/设置/配置守卫、accept-count 0 漂、check-promises、收尾断言 14/14',
+        '#30 路由/设置/配置守卫与 check-promises 均通过',
         failed.length === 0,
         failed.map((g) => g.detail).join(' || '),
       );

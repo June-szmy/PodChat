@@ -247,6 +247,7 @@ export interface Usage {
   tokens_in?: number;
   tokens_out?: number;
   cached?: number;
+  tokens_cache_write?: number;
   latency_ms?: number;
   cost?: number;
   /** gate 调用也记账（DESIGN §7.2 a） */

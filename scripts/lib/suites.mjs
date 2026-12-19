@@ -219,6 +219,16 @@ export const SUITES = [
   { name: 'v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫）', file: 'scripts/accept-proxy.mjs', tsx: true },
   // ★ v1.12.0-remote.1 远程访问模式新增一套
   { name: 'v1.12.0-remote.1 远程访问（IP/HTTPS origin / 回环强制令牌 / Host·Origin / remote 桶 / WS 断开 / 本机专属关闭 / 坏配置降级）', file: 'scripts/accept-remote.mjs', tsx: false },
+  // ★ OpenAI 兼容层工具调用 extra_content / thought_signature 透传（by 知鱼）
+  { name: '工具签名透传（extra_content 两跳回灌 / 阴性零副作用 / 并行与缺 index 聚合 / 跨帧合并 / 源码接线）', file: 'scripts/accept-tool-thought-signature.mjs', tsx: true },
+  // ★ v1.13.0 批 2：Anthropic 原生 Messages API Adapter
+  { name: 'v1.13.0 Anthropic 原生 Adapter（请求头与缓存控制 / tool_result 前置 / 思考防 400 / 覆盖式 usage / redacted_thinking 签名两跳与重试保块 / tokens_cache_write 精确记账）', file: 'scripts/accept-provider-anthropic.mjs', tsx: true },
+  // ★ v1.13.0 批 3：Google Gemini 原生 GenerateContent Adapter
+  { name: 'v1.13.0 Gemini 原生 Adapter（URL 规范化与 /openai fail-closed / 思考世代分派与 off 防 400 / 分片合并与 thoughtSignature 两跳全量独占 / listModels 翻页过滤）', file: 'scripts/accept-provider-gemini.mjs', tsx: true },
+  // ★ v1.13.0 批 4：前端原生预设与联动 + 搜索超时 + 路径前缀报错 + 外部 API 对账
+  { name: 'v1.13.0 UI 与顺路小项（原生预设联动与 /openai 警告 / 搜索 timeoutMs 钳位与 UI / 路径前缀报错回显与提示 / EXTERNAL-API 六处对账）', file: 'scripts/accept-v113-ui-and-small.mjs', tsx: true },
+  // ★ v1.13.1：排障修补（上下文去重与前缀稳定 / 纯表情头像与 me 同步 / 旧归档段按需拉取与计数统一 / 气泡时间）
+  { name: 'v1.13.1 排障修补与气泡时间（上下文去重与前缀稳定 / 原生合并换行 / 表情头像与 me 同步 / 旧段按需拉取与计数统一 / 气泡时间）', file: 'scripts/accept-v1131-fixes.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

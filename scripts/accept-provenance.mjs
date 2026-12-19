@@ -458,13 +458,19 @@ async function main() {
   });
   ok('（前置）外部 agent 用 trigger:"round" 开了一轮', trig.status === 200 && trig.body?.trigger?.started === true, JSON.stringify(trig.body?.trigger ?? {}).slice(0, 80));
   await idle(groupId);
-  const nowBlocks = prompts
-    .flatMap((p) => (p.messages ?? []).map((m) => String(m.content ?? '')))
-    .filter((c) => c.includes('## 现在') && c.includes(EXT_TRIGGER));
+  const perPromptTrig = prompts.map((p) =>
+    (p.messages ?? []).map((m) => String(m.content ?? '')).filter((c) => c.includes(EXT_TRIGGER)),
+  );
+  const perPromptTail = prompts.map((p) => {
+    const msgs = p.messages ?? [];
+    return String(msgs[msgs.length - 1]?.content ?? '');
+  });
   ok(
-    '★★ 「## 现在」块里外部 agent 的话也带【名字·外部】（不然会被当成用户说的）',
-    nowBlocks.length > 0 && nowBlocks.every((c) => /## 现在[^\n]*\n【外部来源·外部】/.test(c)),
-    nowBlocks[0]?.split('\n').slice(-2).join(' | ') ?? '（没找到现在块）',
+    '★★ 外部 agent 触发消息在每次请求里只出现 1 次且以【外部来源·外部】开头（不重复不裸奔），末尾保留独立「## 现在（」',
+    prompts.length > 0 &&
+      perPromptTrig.every((hits) => hits.length === 1 && hits[0].startsWith('【外部来源·外部】')) &&
+      perPromptTail.every((t) => t.includes('## 现在（')),
+    `prompts=${prompts.length} hits=${JSON.stringify(perPromptTrig.map((h) => h.length))} first=${perPromptTrig[0]?.[0]?.slice(0, 40) ?? 'none'} tail=${perPromptTail[0]?.slice(0, 40) ?? 'none'}`,
   );
 
   srv.child.kill('SIGTERM');

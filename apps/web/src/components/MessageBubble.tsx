@@ -153,10 +153,16 @@ function VisionNotes({ msg }: { msg: Message }) {
   );
 }
 
-function fmtTime(ts: number): string {
+export function fmtTime(ts: number): string {
   const d = new Date(ts);
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+export function fmtHoverTime(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 function usageLine(u: Message['usage'], tier?: Message['body']['tier']): string {
@@ -370,6 +376,7 @@ export function MessageBubble({ msg, showName }: Props) {
             </span>
           )}
         </div>
+        {mine && <Avatar size={28} isUser name={me.name} blob={me.avatar ?? null} />}
       </div>
     );
   }
@@ -398,6 +405,7 @@ export function MessageBubble({ msg, showName }: Props) {
             ))}
           </div>
         </div>
+        {mine && <Avatar size={28} isUser name={me.name} blob={me.avatar ?? null} />}
       </div>
     );
   }
@@ -832,7 +840,7 @@ export function MessageBubble({ msg, showName }: Props) {
                 停止生成
               </button>
             )}
-            <span className={styles.time}>{fmtTime(msg.createdAt)}</span>
+            <span className={styles.time} title={fmtHoverTime(msg.createdAt)}>{fmtTime(msg.createdAt)}</span>
             {mine && <span className={styles.ticks}>✓✓</span>}
           </div>
         </div>

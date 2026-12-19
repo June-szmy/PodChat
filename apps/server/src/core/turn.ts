@@ -33,7 +33,7 @@ import { newViewImageState } from './viewimage.js';
 import { resolveVisionMode, type VisionDecision } from './visionmode.js';
 import { buildContentParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
 import { EXTRA_CLOSE, EXTRA_OPEN, runToolLoop, SHARED_CLOSE, SHARED_OPEN, startsWithPass, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, wrapExtra, wrapShared, wrapUntrusted } from './turn/tool-loop.js';
-import { REASONING_KEEP_CHARS, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
+import { REASONING_KEEP_CHARS, type HopUsage, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
 
 export { startsWithPass, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, wrapUntrusted, SHARED_OPEN, SHARED_CLOSE, EXTRA_OPEN, EXTRA_CLOSE, wrapShared, wrapExtra };
 export type { TurnOptions, TurnOutcome, TurnResult };
@@ -288,6 +288,8 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
       members,
       caps,
       currentText: opts.triggerText,
+      triggerMessageId: opts.triggerMessageId,
+      forcedNotice: opts.forcedNotice,
       /** ★ v1.7.2：把触发者传下去 —— 「## 现在」块要据此标【名字·外部】 */
       triggerSource: opts.triggerSource,
       // ★ v0.6.1：显式把本轮 session 传进去，别让 assemble 自己猜 activeSession
@@ -508,7 +510,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *     · `usage`      —— **每次 request 结束累加一次**（这才是整个 turn 的真实消耗）
    */
   let usage: Usage | null = null;
-  const hopUsages: { modelId: string | null; tokensIn: number; tokensOut: number; tokensCached: number }[] = [];
+  const hopUsages: HopUsage[] = [];
   let streamDebug: import('../providers/types.js').StreamDebug | null = null;
   let status: TurnResult['status'] = 'done';
   let error: TurnResult['error'];
@@ -849,10 +851,11 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     tokens_in: usage?.tokens_in ?? 0,
     tokens_out: usage?.tokens_out ?? 0,
     cached: usage?.cached ?? 0,
+    ...(usage?.tokens_cache_write !== undefined ? { tokens_cache_write: usage.tokens_cache_write } : {}),
     latency_ms: latency,
     cost: hopUsages.length > 1
       ? costOfHops(hopUsages.map((h) => ({ providerId: agent.provider_id, ...h }))).cost
-      : estimateCost(usage?.tokens_in ?? 0, usage?.tokens_out ?? 0, agent.provider_id, model, usage?.cached ?? 0),
+      : estimateCost(usage?.tokens_in ?? 0, usage?.tokens_out ?? 0, agent.provider_id, model, usage?.cached ?? 0, usage?.tokens_cache_write ?? 0),
   };
 
   /**
@@ -1260,6 +1263,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     tokensIn: finalUsage.tokens_in,
     tokensOut: finalUsage.tokens_out,
     tokensCached: finalUsage.cached,
+    tokensCacheWrite: finalUsage.tokens_cache_write ?? 0,
     detail: isPass
       ? 'pass（gate 未拦，agent 自己放弃）'
       : hopUsages.length > 1
@@ -1468,14 +1472,21 @@ function attachVisionParts(ctx: AssembledContext, plan: InlinePlan): void {
 }
 
 /** 粗略成本估算（price 在 models 表里；没配价时返回 0 且账本标 unpriced，面板会提示「未配价」） */
-function estimateCost(tokensIn: number, tokensOut: number, providerId: string | null, modelId: string | null, cached = 0): number {
+function estimateCost(
+  tokensIn: number,
+  tokensOut: number,
+  providerId: string | null,
+  modelId: string | null,
+  cached = 0,
+  cacheWrite = 0,
+): number {
   // ★ v0.6：接上真实价目（元/百万 token）。以前这里直接 return 0 ——
   //   数据一直在采、面板一直算不出钱，等于「烧不烧钱看不见」。
   //   没配价时返回 0，但账本里会标 unpriced，不假装是免费。
   // ★ v0.6.1：把缓存命中的 token 一起传进去分开计价（3S 就是吃 cache 的，
   //   按普通价算会系统性高估，详见 core/cost.ts 的 costOf 注释）。
   // ★ v0.19：按**实际模型**算（省电档不能按主档单价记账）。
-  const c = costForCall(providerId, modelId, tokensIn, tokensOut, { cached });
+  const c = costForCall(providerId, modelId, tokensIn, tokensOut, { cached, cacheWrite });
   return c ?? 0;
 }
 
