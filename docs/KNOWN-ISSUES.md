@@ -364,15 +364,26 @@
 | 3 | **`extension` 合并只增不减** | tags 取并集、importance 取 max —— 合并**不会**删掉旧标签，也**不会**把重要度调低 | 合并语义是「旧条 + 新信息」；要删标签只能 `memory_replace` 整条改写（那条路不合并）。想降重要度也没有入口 |
 | 4 | **`CONFIG.md` 是生成物，代码一动行号就可能漂** | 改了 `core/*` 里任何带默认值的文件后，`accept-config-doc` 会因为「行号/值」对不上而红，直到重跑 `gen-config-doc --write` | 有意的：文档要么与代码同源，要么就会撒谎。代价是每次改完配置相关代码要重生成一次（一条命令） |
 | 5 | **`turnStart` 计时只在 `PODCHAT_DEBUG_TIMING=1` 时有意义** | 关掉时 `turnStarts` 这张 Map 只做登记与清理，不输出任何东西 | 它是排障用的时间线，不是业务状态；按 msgId 记只是为了让并发轮次不串 |
-| 6 | **`EXTERNAL-API.md` 与 `api/ext.ts` 有出入（2026-12-12 核对）** | 抬头写着 v1.8.0；`wait` 的第六个 `reason:'closed'` 漏写；`/messages` 的 `limit` 上限实际是 **200**（文档写 50）；`chat.roundActive` 是硬编码 `false` 却被当状态字段写；`maxChars` 是桥自己的渲染参数，服务端没有这个字段 | 逐条对照记录在 [`reference/c19/C19-zcode-mcp-notes.md`](reference/c19/C19-zcode-mcp-notes.md) §6；这一轮只交 diff 给 zcode 桥，文档正文的回写与 `mask` 留给下一轮 |
+| ~~6~~ | ~~**`EXTERNAL-API.md` 与 `api/ext.ts` 有出入（2026-12-12 核对）**~~ | ✅ **v1.13.0 已修（2026-12-19，by 知鱼）**：6 处全部同步对齐 `apps/server/src/api/ext.ts`（抬头版本、`/messages` `limit` 上限 `200`、`/wait` 第 6 个 `reason:'closed'`、`chat.roundActive` 恒 `false` 说明、`/me` `files.root` 两道闸、`maxChars` 客户端桥归属），由 `accept-v113-ui-and-small` 守着 | 见 `docs/changelogs/CHANGELOG-v1.13.0.md` |
+
+---
+
+## 二·二十一、v1.13.0 新增的边界（2026-12-19 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **存量 `kind='gemini'` 配 `/openai` URL 升级即 fail-closed 报 `CONFIG`** | 此前按「P1 暂按兼容端点走」建的 `kind='gemini'` 若 URL 指向 `.../openai`，发请求前即拒并提示改法 | 避免静默猜测改写路径或发错端点 404；前端同步给黄色警示与一键切换 |
+| 2 | **`providerBlocks` 仅活在单 turn 内存，不落库** | 跨 turn 续写或重启恢复后不复用前序思考签名；同 turn 多跳工具循环（含 `maxTokensLimit` 重试）内完整保留 | 思考签名与原始思考块体积大且仅用于同一轮次内工具回灌；保持 schema v14 不变 |
+| 3 | **反思模型维持 v0.19 固定主档口径（C17）** | 即使配置了用途档（`pickUtility('summary')`），`reflect.ts` 仍用主档模型 | 经评审与六月确认维持 v0.19 旧决定，避免廉价模型往长期记忆写空话或操作流水 |
+| 4 | **OpenAI Responses / Azure / Vertex OAuth（ADC）与 Interactions API 未含在本版** | 当前专用原生 adapter 为 `openai-compat` / `anthropic` / `gemini`（含 AI Studio 与 Google Cloud Gemini 平台 API 密钥 `.../publishers/google` 路径）/ `ollama` / `mock` | 聚焦静态 API 密钥协议，OAuth/ADC 与其余协议留待后续评估 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 145 套 / 4709 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「145 套 / 4709 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 150 套 / 4811 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「150 套 / 4811 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

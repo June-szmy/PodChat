@@ -1,10 +1,18 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.12.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.13.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知理 · 2026-12-18（沿用知鱼整理版）
+> by 知鱼 · 2026-12-19（沿用知理整理版）
+
+## v1.13.1 · 2026-12-19
+
+排障修补与气泡时间调整（by 知鱼；PLAN v2.2 定稿，2 轮小克/小嘎/小白 3/3「能」、阻塞 0，六月 2026-12-19 拍板开工）：修复上下文重复发送本轮触发消息与群聊后手复读（`picked` 零改写保护原图索引与 Prompt Cache 前缀，末尾独立易变 `tail` 按 `triggerMessageId` 走 2 态，`startRoundFromMessage` 新增显式必传 `sourceIsTrigger`，`repo.ts` 新增无深度上限 `findTriggerMessageForReply` 替代 `retry`/`continue` 原 `lastN(6)`，`mock.ts` 加固 `lastUserText`）；修复 `providers/gemini.ts` 与 `providers/anthropic.ts` 合并相邻同 role 消息时纯文本无换行紧贴（保留多块、仅给后块纯文本前置 `\n\n`，不动前块与 `thought`/`thoughtSignature`/`cache_control`/`inlineData`/`tool_result`）；补齐 `MessageBubble.tsx` 两个纯表情分支的右侧用户头像并修复 `store.ts` `refreshStore`/`onReconnect` 漏同步 `me: b.me`；抽出共用 `timelineVisibleWhereSql` 对齐 `listSessions` 与 `visibleMessages` 计数口径，前端补齐 `fetchMessagesForView` 按 `?session=&read=0` 按需拉取、`messagesReqId` + `inFlightWsMsgs` 护栏、`loadMoreMessages` 向上翻页、停旧段发消息自动切落点、WS 分段隔离与计数同步、`SessionBar` 顶部/下拉同源计数与 `MessageList` 顶部翻页按钮；聊天气泡时间改为正文 `HH:MM:SS` + 悬停 `title` `MM-DD HH:MM:SS`（不加年份）。新增 `accept-v1131-fixes`(16)，同步 `accept-provenance` / `accept-provider-gemini` 各 1 处，全量 150 套 4811 项；schema 不变 v14。
+
+## v1.13.0 · 2026-12-19
+
+Provider 原生 Adapter 补全（Gemini / Anthropic）与顺路小项（by 知鱼；DESIGN v3.1 定稿，3 轮小克/小嘎/小白 3/3「能」、阻塞 0，六月 2026-12-19 拍板并回「开工」）：修复 `openai-compat` 流式工具调用丢失 `extra_content`（含 `thought_signature`）与缺 `index` 聚合问题（`mergeExtraContent`）；新增内存多跳载体 `ProviderOpaqueBlock` / `ChatMessage.providerBlocks`（全量独占回灌、跨 adapter 隔离、`toolRound === 0` 去图重试守卫）；修正 `core/cost.ts:360` 为 `tokensIn - cached - cacheWrite` 并全链打通 `tokens_cache_write`；落地 `providers/anthropic.ts`（Messages API、`x-api-key`、`cache_control: ephemeral`、`tool_result` 前置与首条补位留痕、`thinking` 预算防 400 护栏、`redacted_thinking` 字节保真、覆盖式 `message_delta` usage）与 `providers/gemini.ts`（GenerateContent SSE、`x-goog-api-key`、`models/` 剥离、`/openai` fail-closed 抛 `CONFIG`、世代自适应 `thinkingConfig` 与 `off` 防 400、分片合并与 flush 产出 `providerBlock`、`usageMetadata` 含 `thoughtsTokenCount`）；`core/vision.ts` 复用原生 adapter 识图（`purpose: 'vision'`）；前端 `ProvidersTab`/`shared.tsx` 更新原生预设联动与误配警示；顺路补齐 `SearchTab`/`websearch.ts` 超时 `[3000, 120000]`（同步 `CONFIG.md`）、`files.ts`/`preview.ts` 路径前缀报错回显与 `shared/` 安全提示、`EXTERNAL-API.md` 6 处对账、`accept-proxy.mjs` #29 动态版本校验。新增 `accept-tool-thought-signature`(16) / `accept-provider-anthropic`(26) / `accept-provider-gemini`(21) / `accept-v113-ui-and-small`(16)，全量 149 套 4788 项；schema 不变 v14。
 
 ## v1.12.0 · 2026-12-18
 

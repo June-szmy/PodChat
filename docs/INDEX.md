@@ -1,6 +1,8 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-18**（by 知理 · v1.12.0：新增 `handoff/HANDOFF-20261218-v1.12.0.md` / `changelogs/CHANGELOG-v1.12.0.md`；设计 `design/20261218/DESIGN-20261218-r3b-proxy-config-draft.md`（v2.1 定稿）/ 评审 `reviews/20261218/REVIEW-20261218-r3b-proxy-config.md`；R3b 出站代理配置、凭据信封加密与按 provider 覆盖）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-19**（by 知鱼 · v1.13.1：新增 `handoff/HANDOFF-20261219-v1.13.1.md` / `changelogs/CHANGELOG-v1.13.1.md` / `plans/20261219/PLAN-20261219-v1.13.1.md` / `reviews/20261219/REVIEW-20261219-v1.13.1.md`；排障修补与气泡时间调整：上下文去重与前缀稳定、原生 Gemini/Anthropic 合并换行、纯表情头像与 `me` 同步、旧归档段按需拉取/翻页/WS 隔离与计数统一、气泡时间 `HH:MM:SS` + 悬停 `MM-DD HH:MM:SS`）
+> 上一轮（**v1.13.0**）：新增 `handoff/HANDOFF-20261219-v1.13.0.md` / `changelogs/CHANGELOG-v1.13.0.md`；设计 `design/20261219/DESIGN-20261219-provider-adapters-draft.md`（v3.1 定稿）/ 评审 `reviews/20261219/REVIEW-20261219-provider-adapters.md`；Gemini / Anthropic 原生 Provider Adapter 补全、`openai-compat` `thought_signature` 透传、`cost.ts` 缓存写扣减修正、原生 Vision、搜索超时与路径提示
+> 上一轮（**v1.12.0**）：新增 `handoff/HANDOFF-20261218-v1.12.0.md` / `changelogs/CHANGELOG-v1.12.0.md`；设计 `design/20261218/DESIGN-20261218-r3b-proxy-config-draft.md`（v2.1 定稿）/ 评审 `reviews/20261218/REVIEW-20261218-r3b-proxy-config.md`；R3b 出站代理配置、凭据信封加密与按 provider 覆盖
 > 上一轮（**v1.11.0**）：新增 `handoff/HANDOFF-20261214-v1.11.0.md` / `changelogs/CHANGELOG-v1.11.0.md` / `design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r3a-outbound-abort.md`；R3a 出站请求统一收口 + C13 刹车第三道闸在途断流
 > 上一轮（**v1.10.0**）：新增 `handoff/HANDOFF-20261213-v1.10.0.md` / `changelogs/CHANGELOG-v1.10.0.md` / `design/20261213/DESIGN-20261213-r2b-residue-recover-draft.md`（v5.1 定稿）/ `reviews/20261213/REVIEW-20261213-r2b-residue-recover.md`；R2b 残渣解析恢复执行 + 通用审计写入器 + 供应商开关复选框
 > 上一轮（**v1.9.4**）：新增 `handoff/HANDOFF-20261213-v1.9.4.md` / `changelogs/CHANGELOG-v1.9.4.md`；R2a `core/turn.ts` 拆出 `core/turn/{types,stream-hop,tool-loop}.ts` + 流式残渣 O(N²) 增量守卫 `createStreamResidueGuard`
@@ -54,7 +56,11 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261218-v1.12.0.md`** | ★★ **最新交接**（by 知理）：R3b 出站代理配置、凭据信封加密与按 provider 覆盖（`core/proxy-config.ts` / Layer 4 / 成对信封 / 热切换 / Map+LRU16 / 3 条 API + UI）；全量 145 套 4709 项 |
+| **`handoff/HANDOFF-20261219-v1.13.0.md`** | ★★ **最新交接**（by 知鱼）：Gemini / Anthropic 原生 Provider Adapter、`openai-compat` `thought_signature` 透传、`cost.ts` 缓存写扣减修正、原生 Vision、搜索超时、路径前缀提示与 `EXTERNAL-API.md` 6 处对账；全量 149 套 4788 项 |
+| **`changelogs/CHANGELOG-v1.13.0.md`** | v1.13.0 逐项说明（by 知鱼：双原生 Adapter + `thought_signature` + `cost.ts` 修正 + 顺路小项 / 新增 4 套 79 项 / 升级提示） |
+| **`design/20261219/DESIGN-20261219-provider-adapters-draft.md`** | v1.13.0 设计方案（**v3.1 定稿**，by 知鱼）：`ProviderOpaqueBlock` 全量独占回灌、Anthropic Messages 与 Gemini GenerateContent 原生适配器、`cost.ts` 扣减修正与顺路小项 |
+| **`reviews/20261219/REVIEW-20261219-provider-adapters.md`** | v1.13.0 群评审采纳表（小克 / 小嘎 / 小白，3 轮 3/3「能」、阻塞 0，六月 2026-12-19 点头） |
+| **`handoff/HANDOFF-20261218-v1.12.0.md`** | 上一份交接（v1.12.0，by 知理）：R3b 出站代理配置、凭据信封加密与按 provider 覆盖（`core/proxy-config.ts` / Layer 4 / 成对信封 / 热切换 / Map+LRU16 / 3 条 API + UI）；全量 145 套 4709 项 |
 | **`changelogs/CHANGELOG-v1.12.0.md`** | v1.12.0 逐项说明（by 知理：R3b 病灶·改法·边界 / `accept-proxy` 30 项 / 升级提示） |
 | **`design/20261218/DESIGN-20261218-r3b-proxy-config-draft.md`** | v1.12.0（R3b）设计方案（**v2.1 定稿**，by 知理）：settings 零 DDL、Layer 4 路由优先级、成对信封凭据、热生效、Map+LRU16、3 条 API 与 30 项断言 |
 | **`reviews/20261218/REVIEW-20261218-r3b-proxy-config.md`** | R3b 群评审采纳表（小克 / 小嘎 / 小白，2 轮 3/3「能」、阻塞 0，六月 2026-12-18 点头） |

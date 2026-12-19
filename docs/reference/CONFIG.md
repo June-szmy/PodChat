@@ -19,34 +19,34 @@
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
-| speak_policy | mention | 无 | apps/server/src/core/types.ts:533 |
-| mention_mode | exclusive | 无 | apps/server/src/core/types.ts:534 |
-| pool_window | 10 | 1..200 | apps/server/src/core/types.ts:535；夹取 apps/server/src/core/brakes.ts:16 |
-| pool_size | 2 | 1..8 | apps/server/src/core/types.ts:536；夹取 apps/server/src/core/brakes.ts:15 |
-| pool_mode | once | 无 | apps/server/src/core/types.ts:537 |
-| agent_can_pass | true | 无 | apps/server/src/core/types.ts:538 |
-| gate_mode | llm | 无 | apps/server/src/core/types.ts:539 |
-| summary_mode | inherit | 无 | apps/server/src/core/types.ts:540 |
-| rules_mode | custom | 无 | apps/server/src/core/types.ts:541 |
-| min_speakers | 0 | 0..5 | apps/server/src/core/types.ts:542；夹取 apps/server/src/core/brakes.ts:32 |
-| max_speakers_per_round | 5 | 1..10 | apps/server/src/core/types.ts:543；夹取 apps/server/src/core/brakes.ts:17 |
-| max_speaks_per_agent | 1 | 1..5 | apps/server/src/core/types.ts:545；夹取 apps/server/src/core/brakes.ts:28 |
-| max_agent_chain | 2 | 0..10 | apps/server/src/core/types.ts:546；夹取 apps/server/src/core/brakes.ts:29 |
-| maxAutoTurns | 6 | 1..50 | apps/server/src/core/types.ts:547；夹取 apps/server/src/core/brakes.ts:30 |
-| poolBudget | 3 | 1..10 | apps/server/src/core/types.ts:548；夹取 apps/server/src/core/brakes.ts:31 |
-| round_seed | 0 | 无 | apps/server/src/core/types.ts:549 |
-| auto_continue | true | 无 | apps/server/src/core/types.ts:550 |
-| cooldown_seconds | 30 | 0..3600 | apps/server/src/core/types.ts:551；夹取 apps/server/src/core/brakes.ts:33 |
-| cooldown_max | 2 | 0..50 | apps/server/src/core/types.ts:552；夹取 apps/server/src/core/brakes.ts:34 |
-| cooldown_scope | continue | 无 | apps/server/src/core/types.ts:553 |
-| budget_max_tokens | 0 | 无 | apps/server/src/core/types.ts:554 |
-| budget_max_cost | 0 | 无 | apps/server/src/core/types.ts:555 |
-| safe_mode | false | 无 | apps/server/src/core/types.ts:557 |
-| safe_mode_until | null | 无 | apps/server/src/core/types.ts:558 |
-| safe_mode_reason | '' | 无 | apps/server/src/core/types.ts:559 |
-| safe_mode_at | null | 无 | apps/server/src/core/types.ts:560 |
-| model_tier | primary | 无 | apps/server/src/core/types.ts:562 |
-| external_admin | false | 无 | apps/server/src/core/types.ts:574 |
+| speak_policy | mention | 无 | apps/server/src/core/types.ts:534 |
+| mention_mode | exclusive | 无 | apps/server/src/core/types.ts:535 |
+| pool_window | 10 | 1..200 | apps/server/src/core/types.ts:536；夹取 apps/server/src/core/brakes.ts:16 |
+| pool_size | 2 | 1..8 | apps/server/src/core/types.ts:537；夹取 apps/server/src/core/brakes.ts:15 |
+| pool_mode | once | 无 | apps/server/src/core/types.ts:538 |
+| agent_can_pass | true | 无 | apps/server/src/core/types.ts:539 |
+| gate_mode | llm | 无 | apps/server/src/core/types.ts:540 |
+| summary_mode | inherit | 无 | apps/server/src/core/types.ts:541 |
+| rules_mode | custom | 无 | apps/server/src/core/types.ts:542 |
+| min_speakers | 0 | 0..5 | apps/server/src/core/types.ts:543；夹取 apps/server/src/core/brakes.ts:32 |
+| max_speakers_per_round | 5 | 1..10 | apps/server/src/core/types.ts:544；夹取 apps/server/src/core/brakes.ts:17 |
+| max_speaks_per_agent | 1 | 1..5 | apps/server/src/core/types.ts:546；夹取 apps/server/src/core/brakes.ts:28 |
+| max_agent_chain | 2 | 0..10 | apps/server/src/core/types.ts:547；夹取 apps/server/src/core/brakes.ts:29 |
+| maxAutoTurns | 6 | 1..50 | apps/server/src/core/types.ts:548；夹取 apps/server/src/core/brakes.ts:30 |
+| poolBudget | 3 | 1..10 | apps/server/src/core/types.ts:549；夹取 apps/server/src/core/brakes.ts:31 |
+| round_seed | 0 | 无 | apps/server/src/core/types.ts:550 |
+| auto_continue | true | 无 | apps/server/src/core/types.ts:551 |
+| cooldown_seconds | 30 | 0..3600 | apps/server/src/core/types.ts:552；夹取 apps/server/src/core/brakes.ts:33 |
+| cooldown_max | 2 | 0..50 | apps/server/src/core/types.ts:553；夹取 apps/server/src/core/brakes.ts:34 |
+| cooldown_scope | continue | 无 | apps/server/src/core/types.ts:554 |
+| budget_max_tokens | 0 | 无 | apps/server/src/core/types.ts:555 |
+| budget_max_cost | 0 | 无 | apps/server/src/core/types.ts:556 |
+| safe_mode | false | 无 | apps/server/src/core/types.ts:558 |
+| safe_mode_until | null | 无 | apps/server/src/core/types.ts:559 |
+| safe_mode_reason | '' | 无 | apps/server/src/core/types.ts:560 |
+| safe_mode_at | null | 无 | apps/server/src/core/types.ts:561 |
+| model_tier | primary | 无 | apps/server/src/core/types.ts:563 |
+| external_admin | false | 无 | apps/server/src/core/types.ts:575 |
 
 ## ② 全局设置（settings 表，24 键）
 
@@ -64,18 +64,18 @@
 | search.config.maxResults | 5 | 1..50 | apps/server/src/core/websearch.ts:42 |
 | search.config.needContent | false | 无 | apps/server/src/core/websearch.ts:43 |
 | search.config.maxCallsPerTurn | 3 | 不小于 1 | apps/server/src/core/websearch.ts:44 |
-| search.config.timeoutMs | 20000 | 不小于 3000 | apps/server/src/core/websearch.ts:45 |
-| vision.config.mode | off | 无 | apps/server/src/core/vision.ts:58 |
-| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:59 |
-| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:60 |
-| vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:61 |
-| vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:62 |
-| vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:63 |
-| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:64 |
-| vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:65 |
-| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:66 |
-| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:67 |
-| vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:68 |
+| search.config.timeoutMs | 20000 | 3000..120000 | apps/server/src/core/websearch.ts:45 |
+| vision.config.mode | off | 无 | apps/server/src/core/vision.ts:59 |
+| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:60 |
+| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:61 |
+| vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:62 |
+| vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:63 |
+| vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:64 |
+| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:65 |
+| vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:66 |
+| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:67 |
+| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:68 |
+| vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:69 |
 
 ## ③ 环境变量（process.env，22 个）
 
@@ -86,14 +86,14 @@
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
 | PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:46 |
-| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1141 |
+| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1143 |
 | PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:340 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
 | PODCHAT_GREP_TOTAL_MS | 20000（毫秒） | 大于 0；否则回落 20000 | apps/server/src/core/grepfile.ts:35 |
 | PODCHAT_KEY_IN_DATA | 关；只认 1 | 无 | apps/server/src/config.ts:38 |
 | PODCHAT_LAN_STRICT_LOOPBACK | 关；只认 1 | 无 | apps/server/src/api/routes/lan.ts:14 |
-| PODCHAT_MOCK_CHUNK_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:222 |
-| PODCHAT_MOCK_DELAY_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:174 |
+| PODCHAT_MOCK_CHUNK_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:231 |
+| PODCHAT_MOCK_DELAY_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:183 |
 | PODCHAT_NO_BROWSER | 开浏览器；只认 1 才不打开 | 无 | scripts/portable/launcher.mjs:168 |
 | PODCHAT_NO_PROXY | 空（逗号分隔主机/后缀/IPv4 CIDR 豁免列表；默认不继承系统 NO_PROXY） | 无（仅支持 IPv4 CIDR，其余 / 项保守忽略并打一次性 WARN） | apps/server/src/core/outbound.ts:777 |
 | PODCHAT_PDF_TIMEOUT_MS | 30000（毫秒） | 大于 0；否则回落 30000 | apps/server/src/core/pdftext.ts:32 |

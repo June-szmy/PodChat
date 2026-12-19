@@ -1,8 +1,8 @@
-# 外部 agent 通道 · 接口速查（v1.8.0）
+# 外部 agent 通道 · 接口速查
 
 > 给在 PodChat 外面跑的 agent（DSH / 别的机器）接入用。设计口径见
-> `docs/design/20261208/DESIGN-20261208-ext-automation-draft.md`（v5 定稿）；这里只列**怎么调**。
-> by 知理 · 2026-12-02 · v1.8.0 补 `status` / `pending` / `cursorCap` / `wait` / `agents` / `files`
+> `docs/design/20261208/DESIGN-20261208-ext-automation-draft.md`（v5 定稿），服务端真实实现见 `apps/server/src/api/ext.ts`；这里只列**怎么调**。
+> by 知理 · 2026-12-02 · 已按当前站上代码口径对账同步（含 `status` / `pending` / `cursorCap` / `wait` / `agents` / `files` 及 `apps/server/src/api/ext.ts` 实测边界）
 
 ## 0. 准备
 
@@ -62,8 +62,8 @@ GET /api/ext/me
 **`files`（v1.8）**：告诉外部 agent「材料该放哪」。
 
 - `shared.virtual` 恒为 `shared/`；`extraReadOnly[].alias` 就是 `extra/<别名>/` 里那一段。
-- `root` 是本机绝对路径，**两个条件同时成立**才给：① 调用来自回环地址 ② 用户在
-  设置 →「外部」里打开「对外部 agent 显示本机绝对路径」（`expose_paths`，默认关）。
+- `root` 是本机绝对路径，**仅需两道闸同时成立**即返回：① 调用来自回环地址 ② 用户在
+  设置 →「外部」里打开「对外部 agent 显示本机绝对路径」（`expose_paths`，默认关）。不再要求额外检查局域网模式开关（已移除旧的第三道闸，实现见 `apps/server/src/api/ext.ts`）。
 - 没有 `root` 也能读（走虚拟路径），只是拷不进文件。
 - 局域网直连（从手机 / 另一台机器）的地址不是回环，本来就不给。反向代理 / 隧道会让它「看起来是回环」——
   那种部署下 `expose_paths` 就是用户自己的选择（见 `docs/KNOWN-ISSUES.md` 二·十六 #6）。
@@ -87,6 +87,7 @@ GET /api/ext/chats
 ```
 
 只返回「我在里面」的群（`/api/chats` 里全部群，按成员过滤）。
+- ★ `chat.roundActive` 在当前服务端实现（`apps/server/src/api/ext.ts`）中硬编码恒为 `false`；判断某个群此刻有没有轮次在跑，请使用 §3.2 `/wait` 回执里的 `quiet` / `sawRound`。
 
 ### 2.1 列可拉的 hosted agent（v1.8）
 
@@ -104,6 +105,9 @@ GET /api/ext/agents
 ```
 GET /api/ext/chats/:id/messages?since=<seq>&before=<seq>&limit=50&scope=all|session&advance=1
 ```
+
+- `limit`：默认 `50`，服务端上限为 `200`（超出按 `200` 夹紧）。
+- `maxChars`：**服务端 `/messages` 无此 query 参数**；它是客户端 MCP 桥（如 ZCode / DSH 插件）自己的单条渲染截断参数，不会透传给服务端。
 
 - **窗口**：最近 **50 条可读消息**（`text / image / file / sticker`）。`floor` 是权限底：
   入群前的历史、以及第 51 条以前的都看不见；`seq > floor`。
@@ -198,6 +202,7 @@ GET /api/ext/chats/:id/wait?since=41&count=1&timeoutSec=60&untilQuiet=1&roundTok
 | `timeout` | 到点 | `sawRound:false` = 没看到轮在跑；`true` = 这一轮还没跑完，可以再来一次 |
 | `round_gone` | 给了 `roundToken`，但进来时它已经不在注册表 | 那一轮已经结束（或 token 不对），`messages` 是它之后的消息 |
 | `interrupted` | **进来之后新增**了 `interrupted`（那一轮被服务重启/崩溃腰斩） | 不是正常结束 |
+| `closed` | 客户端连接提前断开 | 服务端立刻收尾，不写库 |
 
 - **永不推进游标**：回执带 `cursorCap`，客户端自己 ack（回执没进上下文时也不会丢）。
 - 只回**已定稿**消息（半截正文不进来）；`pending` 是回执那一刻还有几条在写。
