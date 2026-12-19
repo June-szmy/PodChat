@@ -234,7 +234,12 @@ async function main(): Promise<void> {
   }
   {
     const rs = getRemoteStatus();
-    if (rs.active) extra.push(`远程访问已启用：${rs.origin}（所有入口都要访问令牌）`);
+    if (rs.active) {
+      extra.push(`远程访问已启用：${rs.origin}（所有入口都要访问令牌）`);
+      // 控制台直接给出带令牌的入口（本机 / 远程同一把令牌），供首次登录或 cookie 失效时取用。
+      extra.push(`本机入口：${url}/#token=${lanCfg.token}`);
+      extra.push(`远程入口：${rs.origin}/#token=${lanCfg.token}`);
+    }
   }
   bigBanner(url, extra);
   /**

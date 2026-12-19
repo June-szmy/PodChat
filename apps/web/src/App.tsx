@@ -131,7 +131,7 @@ function LanAuthOverlay() {
           {busy ? '验证中…' : '进入'}
         </button>
         <p className={styles.lockNote}>
-          令牌在跑服务那台机器的设置页「安全」页签里；也可以直接用家里发给你的带 <code>#token=</code> 的地址打开。
+          令牌在跑服务那台机器的控制台启动横幅里（带 <code>#token=</code> 的地址）；也可以在服务目录运行 <code>node scripts/show-token.mjs</code> 查看。已登录的设备可在「设置 → 安全」里抄带令牌的地址。
         </p>
       </div>
     </div>

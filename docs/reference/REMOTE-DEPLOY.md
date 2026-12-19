@@ -108,3 +108,12 @@ remotePort = 1967
 - 本机 `G:\frp\frpc.toml`：新增 `auth.method/token`（沿用云端现有 token）与 `transport.tls.enable = true`；proxy 名改为 `podchat-web`，`type=tcp`、`localPort=2333`、`remotePort=1967`。frpc 用 `Start-Process ... -WindowStyle Hidden` 从 `G:\frp` 启动（本轮 pid 25768），日志 `G:\frp\frpc.out.log` / `frpc.err.log`，登录成功并 `start proxy success`。
 - PodChat：`remote.access` 已写入本机 `data\app.db`，`enabled=true active=true origin=https://34.84.231.214`；服务从 `D:\PodChat-remote\dist\server.js` 跑 **v1.12.0-remote.1**（schema 14），已重启并解锁 vault。实做验证：HTTPS `/api/health` 无令牌 401、带 Bearer 200（`local:false`）；`/api/lan/required` → `required:true,remote:true`；`POST /api/lan/auth` 200 且 `Set-Cookie … Secure`；`wss://34.84.231.214/ws` 带 cookie+Origin 101 并收到 `hello`，错 scheme / 错 host Origin 403，无凭证 401；`/api/files/open` 403；`/api/__mock__/calls` 404；`https://34.84.231.214/` 200 SPA。
 - **未做**：真手机手测（蜂窝 + 挂 Google VPN）还没做；没打包 / 没 GitHub release。`frps` 的 7000 仍对公网（已有 token + TLS；token 是旧值且较短，后续可换强随机串或限来源 IP）；本机 frpc 是普通进程不是服务，重启电脑后需重新起（`G:\frp\run.ps1` 或上面的 Start-Process）。
+
+## 8. 令牌找回（本机控制台入口，2026-12-19 补）
+
+远程模式下所有 HTTP 接口都要令牌，所以「去设置页抄令牌」在未登录时是走不通的。取令牌走本机文件系统 / 控制台，不走 HTTP：
+
+- **启动横幅**：远程模式激活时，控制台（`tmp\podchat-remote.out.log`）会直接打印两行带令牌的地址——`本机入口：http://127.0.0.1:<port>/#token=…` 与 `远程入口：https://<origin>/#token=…`。
+- **随时查看**：在 `D:\PodChat-remote` 运行 `node scripts/show-token.mjs`（或双击 `show-token.cmd`）。它只读本机 `data/app.db` 的 `settings`（`lan.token`、`remote.access`）并打印令牌 + 本机 / 远程带 `#token=` 的入口，不打开浏览器、不监听端口、不经过 HTTP 鉴权。
+- **已登录的设备**：设置 → 安全 → 远程访问 / 局域网访问 里能复制带令牌的地址；令牌卡上的提示也改成指向上面的控制台入口。
+- 打开一次带 `#token=` 的地址后，前端把令牌存进 localStorage 并换 30 天 cookie；之后该浏览器不必再贴。
