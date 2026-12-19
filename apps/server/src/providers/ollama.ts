@@ -113,9 +113,10 @@ export class OllamaAdapter implements Adapter {
           signal: req.signal,
         },
         {
-          purpose: 'llm_stream',
+          purpose: req.purpose ?? 'llm_stream',
           providerId: cfg.id,
           providerKind: 'ollama',
+          ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}),
         },
       );
     } catch (e) {

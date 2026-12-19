@@ -320,7 +320,7 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
   });
 
 
-  app.put<{ Body: { alt_models?: Record<string, { provider_id?: string; model_id?: string; reasoning?: string } | null>; utility_model?: { provider_id?: string; model_id?: string } | null } }>(
+  app.put<{ Body: { alt_models?: Record<string, { provider_id?: string; model_id?: string; reasoning?: string; custom?: boolean } | null>; utility_model?: { provider_id?: string; model_id?: string } | null } }>(
     '/api/model-tiers',
     async (req, reply) => {
       const b = req.body ?? {};
@@ -331,7 +331,7 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
        */
       const pending: {
         agent: NonNullable<ReturnType<typeof getAgent>>;
-        entry: { provider_id: string; model_id: string; reasoning?: string } | null;
+        entry: { provider_id: string; model_id: string; reasoning?: string; custom?: boolean } | null;
       }[] = [];
       if (b.alt_models && typeof b.alt_models === 'object') {
         for (const [agentId, raw] of Object.entries(b.alt_models)) {
@@ -341,7 +341,15 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
             return { error: `agent 不存在：${agentId}` };
           }
           const rs = raw?.reasoning ? String(raw.reasoning).trim().slice(0, 40) : '';
-          const entry = raw ? { provider_id: String(raw.provider_id ?? ''), model_id: String(raw.model_id ?? ''), ...(rs ? { reasoning: rs } : {}) } : null;
+          const custom = raw?.custom === true;
+          const entry = raw
+            ? {
+                provider_id: String(raw.provider_id ?? '').trim(),
+                model_id: String(raw.model_id ?? '').trim(),
+                ...(rs ? { reasoning: rs } : {}),
+                ...(custom ? { custom: true } : {}),
+              }
+            : null;
           if (entry && (!entry.provider_id || !entry.model_id)) {
             reply.code(400);
             return { error: `省电档缺 provider_id / model_id：${agentId}` };

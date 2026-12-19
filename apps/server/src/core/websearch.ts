@@ -57,7 +57,7 @@ export function readSearchConfig(): SearchConfig {
       ...p,
       maxResults: Math.min(50, Math.max(1, Number(p.maxResults ?? DEFAULT_SEARCH.maxResults) || 5)),
       maxCallsPerTurn: Math.max(1, Number(p.maxCallsPerTurn ?? DEFAULT_SEARCH.maxCallsPerTurn) || 3),
-      timeoutMs: Math.max(3000, Number(p.timeoutMs ?? DEFAULT_SEARCH.timeoutMs) || 20000),
+      timeoutMs: Math.min(120000, Math.max(3000, Number(p.timeoutMs ?? DEFAULT_SEARCH.timeoutMs) || DEFAULT_SEARCH.timeoutMs)),
     };
   } catch {
     return { ...DEFAULT_SEARCH };
@@ -71,7 +71,7 @@ export function writeSearchConfig(patch: Partial<SearchConfig>): SearchConfig {
     ...patch,
     maxResults: Math.min(50, Math.max(1, Number(patch.maxResults ?? cur.maxResults) || cur.maxResults)),
     maxCallsPerTurn: Math.max(1, Number(patch.maxCallsPerTurn ?? cur.maxCallsPerTurn) || cur.maxCallsPerTurn),
-    timeoutMs: Math.max(3000, Number(patch.timeoutMs ?? cur.timeoutMs) || cur.timeoutMs),
+    timeoutMs: Math.min(120000, Math.max(3000, Number(patch.timeoutMs ?? cur.timeoutMs) || cur.timeoutMs)),
   };
   setSetting(SETTING_KEY, { plain: JSON.stringify(next) });
   return next;

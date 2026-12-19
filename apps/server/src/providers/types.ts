@@ -56,6 +56,8 @@ export interface ToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** 厂商扩展元数据（如 Google AI Studio OpenAI 兼容层的 `extra_content.google.thought_signature`） */
+  extraContent?: Record<string, unknown>;
 }
 
 /**
@@ -65,6 +67,11 @@ export interface ToolCall {
  */
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
+/** 厂商原生多跳内容块（如 Anthropic thinking.signature / redacted_thinking、Gemini thoughtSignature），仅用于当前 turn 内存回灌，绝不落库 */
+export type ProviderOpaqueBlock =
+  | { provider: 'anthropic'; block: Record<string, unknown> }
+  | { provider: 'gemini'; part: Record<string, unknown> };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   /** 纯文本是常态；self/both 档带图时是 part 数组 */
@@ -72,6 +79,8 @@ export interface ChatMessage {
   name?: string;
   toolCallId?: string;
   toolCalls?: ToolCall[];
+  /** 仅用于当前 turn 内存多跳回灌，绝不落库 */
+  providerBlocks?: ProviderOpaqueBlock[];
 }
 
 export interface GenerateParams {
@@ -92,13 +101,18 @@ export interface StreamRequest {
   tools?: ToolSchema[];
   params?: GenerateParams;
   signal?: AbortSignal;
+  /** 出站用途标记（默认 'llm_stream'；识图复用原生 adapter 时传 'vision'） */
+  purpose?: 'llm_stream' | 'vision';
+  /** 可选单次出站超时覆盖（ms） */
+  timeoutMs?: number;
 }
 
 export interface StreamChunk {
   delta?: string;
   reasoning?: string;
-  toolCallDelta?: { index: number; id?: string; name?: string; argsText?: string };
-  usage?: { tokens_in?: number; tokens_out?: number; cached?: number; model?: string };
+  toolCallDelta?: { index: number; id?: string; name?: string; argsText?: string; extraContent?: Record<string, unknown> };
+  providerBlock?: ProviderOpaqueBlock;
+  usage?: { tokens_in?: number; tokens_out?: number; cached?: number; tokens_cache_write?: number; model?: string };
   done?: boolean;
   finishReason?: string;
   /**

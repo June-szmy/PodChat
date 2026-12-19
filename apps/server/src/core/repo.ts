@@ -47,6 +47,16 @@ export const L1_EFFECTIVE_EXCLUDED_KINDS = [...L1_QUERY_EXCLUDED_KINDS, 'pass', 
 /** 给 SQL 用的 IN 列表（常量集中在一处，别让两条 SQL 各拼各的） */
 const L1_EFFECTIVE_KIND_SQL = L1_EFFECTIVE_EXCLUDED_KINDS.map((k) => `'${k}'`).join(',');
 
+/**
+ * ★★ v1.13.1（P3）：时间线可见消息的唯一 SQL 谓词真源（`visibleMessages` 与 `listSessions` 共用）。
+ *   - 基础条件：未删除，或已撤回的 text/sticker 墓碑；排除 pass。
+ *   - `includeToolResult === false` 时额外排除 `tool_result`（与 UI 时间线可见条数对齐）。
+ */
+export function timelineVisibleWhereSql(opts: { includeToolResult: boolean }): string {
+  const base = "(deleted = 0 OR (deleted = 1 AND kind IN ('text','sticker'))) AND kind <> 'pass'";
+  return opts.includeToolResult ? base : `${base} AND kind <> 'tool_result'`;
+}
+
 /** 预设头像池（与 apps/web/public/preset-avatars 对应；原图在 avatar/） */
 const PRESET_POOL: { slug: string; accent: string }[] = [
   { slug: 'deepseek', accent: '#4D6BFE' },
@@ -911,7 +921,7 @@ export function listSessions(chatId: string): (Session & { message_count: number
                   AND m.seq > COALESCE(s.summary_until_seq, 0)) AS after_anchor,
               COALESCE(cnt.c, 0) AS message_count
          FROM sessions s
-         LEFT JOIN (SELECT session_id, COUNT(*) AS c FROM messages WHERE chat_id = ? GROUP BY session_id) cnt
+         LEFT JOIN (SELECT session_id, COUNT(*) AS c FROM messages WHERE chat_id = ? AND ${timelineVisibleWhereSql({ includeToolResult: false })} GROUP BY session_id) cnt
            ON cnt.session_id = s.id
         WHERE s.chat_id = ?
         ORDER BY s.started_at ASC`,
@@ -1375,18 +1385,22 @@ export function visibleMessages(
   const excludePass = opts.excludePass ?? true;
   const where: string[] = ['chat_id = ?'];
   const args: unknown[] = [chatId];
-  if (!opts.includeDeleted) {
-    if (opts.tombstones) {
-      /**
-       * 墓碑只给「人说的话」：tool_result / system_note / summary_marker 这些
-       * 撤回之后留个「（已撤回）」没有意义，反而把时间线搅乱。
-       */
-      where.push("(deleted = 0 OR (deleted = 1 AND kind IN ('text','sticker')))");
-    } else {
-      where.push('deleted = 0');
+  if (!opts.includeDeleted && opts.tombstones && excludePass) {
+    where.push(timelineVisibleWhereSql({ includeToolResult: true }));
+  } else {
+    if (!opts.includeDeleted) {
+      if (opts.tombstones) {
+        /**
+         * 墓碑只给「人说的话」：tool_result / system_note / summary_marker 这些
+         * 撤回之后留个「（已撤回）」没有意义，反而把时间线搅乱。
+         */
+        where.push("(deleted = 0 OR (deleted = 1 AND kind IN ('text','sticker')))");
+      } else {
+        where.push('deleted = 0');
+      }
     }
+    if (excludePass) where.push("kind <> 'pass'");
   }
-  if (excludePass) where.push("kind <> 'pass'");
   /**
    * ★★ v1.8.1（F2）：默认排掉「未定稿」和「占位」。
    *
@@ -1452,6 +1466,42 @@ export function lastN(chatId: string, n: number, opts: { excludePass?: boolean; 
     excludeKinds: opts.excludeKinds,
     includeUnfinished: opts.includeUnfinished,
   });
+}
+
+/**
+ * ★★ v1.13.1（P1）：为重试 / 续写精确回查本轮触发消息（不限 6 条深度）。
+ *   1) 若 `roundToken` 非空，优先查同 chat + session + round_token 且 seq < beforeSeq 的用户或外部 agent 触发消息；
+ *   2) 未命中时兜底查同 chat + session 且 seq < beforeSeq 的最近一条未删除用户消息。
+ */
+export function findTriggerMessageForReply(
+  chatId: string,
+  sessionId: string,
+  beforeSeq: number,
+  roundToken?: string | null,
+): Message | null {
+  const db = getDb();
+  if (roundToken) {
+    const byRound = db
+      .prepare(
+        `SELECT * FROM messages
+          WHERE chat_id = ? AND session_id = ? AND round_token = ? AND seq < ?
+            AND deleted = 0
+            AND kind NOT IN ('pass','tool_result','system_note','summary_marker','memory_op')
+            AND (sender_kind = 'user' OR (sender_kind = 'agent' AND sender_id IN (SELECT id FROM agents WHERE kind = 'external')))
+          ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(chatId, sessionId, roundToken, beforeSeq) as unknown as MessageRow | undefined;
+    if (byRound) return toMessage(byRound);
+  }
+  const fallback = db
+    .prepare(
+      `SELECT * FROM messages
+        WHERE chat_id = ? AND session_id = ? AND seq < ?
+          AND sender_kind = 'user' AND deleted = 0
+        ORDER BY seq DESC LIMIT 1`,
+    )
+    .get(chatId, sessionId, beforeSeq) as unknown as MessageRow | undefined;
+  return fallback ? toMessage(fallback) : null;
 }
 
 export function updateMessageStatus(id: string, status: MessageStatus): void {

@@ -10,6 +10,32 @@
   padding: 12px 0 16px;
 }
 
+.loadMoreWrap {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 10px;
+}
+
+.loadMoreBtn {
+  font-size: 12px;
+  color: var(--text-sub);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 14px;
+  cursor: pointer;
+}
+
+.loadMoreBtn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--text-dim);
+}
+
+.loadMoreBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .segment {
   display: block;
 }

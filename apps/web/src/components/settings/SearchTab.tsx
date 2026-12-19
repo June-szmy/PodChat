@@ -126,6 +126,19 @@ export function SearchTab() {
           />
           次
         </label>
+        <label className={styles.keyMask}>
+          单次超时
+          <input
+            type="number"
+            min={3}
+            max={120}
+            value={Math.round((c?.timeoutMs ?? 20000) / 1000)}
+            onChange={(e) => void save({ timeoutMs: Math.min(120, Math.max(3, Math.round(Number(e.target.value) || 20))) * 1000 })}
+            className={styles.input}
+            style={{ width: 70 }}
+          />
+          秒
+        </label>
       </div>
       <label className={styles.keyMask} style={{ marginTop: 8 }}>
         <input type="checkbox" checked={!!c?.needContent} onChange={(e) => void save({ needContent: e.target.checked })} />

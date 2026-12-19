@@ -309,6 +309,36 @@ export function safeAgentId(agentId: string): string | null {
  *   `extra` 后面必须跟一个别名 —— 但**根本身**（`extra`）是合法的，用于 `list_dir('extra')`
  *   列出有哪些只读区；所以这里只做段的净化，要不要别名交给 resolvePath 判。
  */
+function pathPrefixHint(raw: string): string {
+  const s = String(raw ?? '').trim();
+  if (!s || /[\u0000-\u001f]/.test(s) || s.includes(':') || s.includes('..')) return '';
+  const stripped = s.replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '');
+  const segs = stripped.split('/').filter((p) => p.length > 0);
+  if (segs.length === 0 || segs.some((seg) => seg === '.' || seg === '..')) return '';
+  const cleaned = segs.join('/');
+  const head = segs[0]!.toLowerCase();
+  if (head === 'self' || head === 'shared' || head === 'extra') {
+    return `；去掉前导符号后应为 "${cleaned}"`;
+  }
+  try {
+    const root = sharedRoot();
+    const candidate = path.resolve(root, cleaned);
+    if (isInside(candidate, root) && fs.existsSync(candidate)) {
+      return `；是不是想访问 "shared/${cleaned}"？`;
+    }
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
+export function formatPathOutsidePrefixError(rawPath: string): FileError {
+  const full = String(rawPath ?? '').trim();
+  const received = full.length > 120 ? `${full.slice(0, 120)}…` : full;
+  const base = `路径必须以 self/、shared/ 或 extra/ 开头（收到 "${received}"；示例：shared/xxx/file.md、self/notes.md、extra/docs/...）`;
+  return fileError('path_outside', base + pathPrefixHint(full));
+}
+
 export function splitVirtualPath(raw: string): { root: 'self' | 'shared' | 'extra'; segments: string[]; rel: string } | FileError {
   const s0 = String(raw ?? '').trim();
   /**
@@ -320,7 +350,10 @@ export function splitVirtualPath(raw: string): { root: 'self' | 'shared' | 'extr
   // NUL / 控制字符
   if (/[\u0000-\u001f]/.test(s0)) return fileError('invalid_path', '路径里有控制字符，重给一个');
   // 绝对路径 / 盘符 / UNC
-  if (/^[\\/]/.test(s0)) return fileError('path_outside', '只能访问 self/、shared/ 和 extra/；你给的是绝对路径');
+  if (/^[\\/]/.test(s0)) {
+    const shown = s0.length > 120 ? `${s0.slice(0, 120)}…` : s0;
+    return fileError('path_outside', `只能访问 self/、shared/ 和 extra/；你给的是绝对路径（收到 "${shown}"）${pathPrefixHint(s0)}`);
+  }
   if (/^[A-Za-z]:/.test(s0)) return fileError('path_outside', '只能访问 self/、shared/ 和 extra/；你给的是盘符路径');
   if (s0.includes(':')) return fileError('invalid_path', '文件名里不能有冒号（Windows 的 ADS 会绕过扩展名检查）');
 
@@ -328,7 +361,7 @@ export function splitVirtualPath(raw: string): { root: 'self' | 'shared' | 'extr
   if (parts.length === 0) return fileError('invalid_path', '路径为空');
   const head = parts[0]!.toLowerCase();
   if (head !== 'self' && head !== 'shared' && head !== 'extra') {
-    return fileError('path_outside', '路径必须以 self/、shared/ 或 extra/ 开头');
+    return formatPathOutsidePrefixError(raw);
   }
   const segments: string[] = [];
   for (const rawSeg of parts.slice(1)) {

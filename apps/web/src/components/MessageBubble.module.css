@@ -283,6 +283,8 @@
 .time {
   font-size: 10px;
   color: var(--text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .ticks {

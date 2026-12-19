@@ -14,7 +14,52 @@ export interface OpenAiCompatOptions {
   extraHeaders?: Record<string, string>;
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function clonePlainObject(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(obj)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const v = obj[k];
+    if (v === undefined) continue;
+    out[k] = isPlainObject(v) ? clonePlainObject(v) : v;
+  }
+  return out;
+}
+
+/**
+ * 合并工具调用的厂商扩展元数据（如 Google AI Studio `extra_content.google.thought_signature`）。
+ * 只接受普通对象（非 null、非数组），两层均为普通对象时递归深合并，保留已有键不被后续空帧覆盖。
+ */
+export function mergeExtraContent(
+  prev: Record<string, unknown> | undefined,
+  next: unknown,
+): Record<string, unknown> | undefined {
+  const base = isPlainObject(prev) && Object.keys(prev).length > 0 ? prev : undefined;
+  if (!isPlainObject(next) || Object.keys(next).length === 0) return base;
+  const out: Record<string, unknown> = base ? clonePlainObject(base) : {};
+  for (const k of Object.keys(next)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const nv = next[k];
+    if (nv === undefined) continue;
+    const pv = out[k];
+    if (isPlainObject(pv) && isPlainObject(nv)) {
+      out[k] = mergeExtraContent(pv, nv) ?? pv;
+    } else if (isPlainObject(nv)) {
+      out[k] = clonePlainObject(nv);
+    } else {
+      out[k] = nv;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : base;
+}
+
 function toApiMessages(messages: ChatMessage[]): unknown[] {
+  // 跨 adapter 隔离约束：OpenAI 兼容协议严格忽略 m.providerBlocks，绝不写入请求体
   return messages.map((m) => {
     if (m.role === 'tool') {
       /**
@@ -30,11 +75,15 @@ function toApiMessages(messages: ChatMessage[]): unknown[] {
       return {
         role: 'assistant',
         content: m.content || null,
-        tool_calls: m.toolCalls.map((c) => ({
-          id: c.id,
-          type: 'function',
-          function: { name: c.name, arguments: JSON.stringify(c.args) },
-        })),
+        tool_calls: m.toolCalls.map((c) => {
+          const extra = isPlainObject(c.extraContent) && Object.keys(c.extraContent).length > 0 ? c.extraContent : undefined;
+          return {
+            id: c.id,
+            type: 'function',
+            function: { name: c.name, arguments: JSON.stringify(c.args) },
+            ...(extra ? { extra_content: extra } : {}),
+          };
+        }),
       };
     }
     // ★ v0.21：content 可能是 part 数组（self/both 带原图），原样透传
@@ -144,10 +193,11 @@ export class OpenAiCompatAdapter implements Adapter {
           signal: req.signal,
         },
         {
-          purpose: 'llm_stream',
+          purpose: req.purpose ?? 'llm_stream',
           providerId: cfg.id,
           providerKind: cfg.kind,
           redactSecrets: secrets,
+          ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}),
         },
       );
     } catch (e) {
@@ -174,7 +224,7 @@ export class OpenAiCompatAdapter implements Adapter {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
-    const toolAcc = new Map<number, { id?: string; name?: string; argsText: string }>();
+    const toolAcc = new Map<number, { id?: string; name?: string; argsText: string; extraContent?: Record<string, unknown> }>();
     let usageOut: StreamChunk['usage'];
     let finishReason = 'stop';
 
@@ -294,13 +344,45 @@ export class OpenAiCompatAdapter implements Adapter {
           if (delta.content) yield { delta: String(delta.content) };
           if (delta.tool_calls) {
             for (const tc of delta.tool_calls) {
-              const i = tc.index ?? 0;
+              let i: number;
+              if (typeof tc.index === 'number' && Number.isFinite(tc.index)) {
+                i = tc.index;
+              } else if (tc.id) {
+                let found: number | undefined;
+                for (const [slot, existing] of toolAcc) {
+                  if (existing.id === tc.id) {
+                    found = slot;
+                    break;
+                  }
+                }
+                if (found !== undefined) {
+                  i = found;
+                } else {
+                  let next = toolAcc.size;
+                  while (toolAcc.has(next)) next += 1;
+                  i = next;
+                }
+              } else {
+                i = Math.max(0, toolAcc.size - 1);
+              }
               const cur = toolAcc.get(i) ?? { argsText: '' };
               if (tc.id) cur.id = tc.id;
               if (tc.function?.name) cur.name = tc.function.name;
               if (tc.function?.arguments) cur.argsText += tc.function.arguments;
+              const extraContent = mergeExtraContent(undefined, tc.extra_content);
+              if (extraContent) {
+                cur.extraContent = mergeExtraContent(cur.extraContent, extraContent);
+              }
               toolAcc.set(i, cur);
-              yield { toolCallDelta: { index: i, id: tc.id, name: tc.function?.name, argsText: tc.function?.arguments } };
+              yield {
+                toolCallDelta: {
+                  index: i,
+                  id: tc.id,
+                  name: tc.function?.name,
+                  argsText: tc.function?.arguments,
+                  ...(extraContent ? { extraContent } : {}),
+                },
+              };
             }
           }
           if (choice.finish_reason) {
@@ -404,7 +486,9 @@ function httpErrorCode(status: number): string {
   return 'HTTP';
 }
 
-export function parseToolCalls(acc: Map<number, { id?: string; name?: string; argsText: string }>): ToolCall[] {
+export function parseToolCalls(
+  acc: Map<number, { id?: string; name?: string; argsText: string; extraContent?: Record<string, unknown> }>,
+): ToolCall[] {
   const out: ToolCall[] = [];
   for (const [i, v] of acc) {
     if (!v.name) continue;
@@ -414,7 +498,13 @@ export function parseToolCalls(acc: Map<number, { id?: string; name?: string; ar
     } catch {
       args = { _raw: v.argsText };
     }
-    out.push({ id: v.id ?? `call_${i}`, name: v.name, args });
+    const extraContent = mergeExtraContent(undefined, v.extraContent);
+    out.push({
+      id: v.id ?? `call_${i}`,
+      name: v.name,
+      args,
+      ...(extraContent ? { extraContent } : {}),
+    });
   }
   return out;
 }

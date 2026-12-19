@@ -4,7 +4,7 @@
 // Executive Produced by June
 import { create } from 'zustand';
 import { api, connectWs } from './api.ts';
-import { activeSessionIdOf, assembleView, resolveAutoFilter } from './timeline.ts';
+import { activeSessionIdOf, assembleView, filterSessionId, resolveAutoFilter } from './timeline.ts';
 import type { SessionFilter, SessionMeta } from './timeline.ts';
 import { anchorTailHint, newestActiveId, resolveWriteSessionId, shouldWarnAnchorTail } from './sendtarget.ts';
 import type { WriteTarget } from './sendtarget.ts';
@@ -60,6 +60,8 @@ interface State {
   fxRate: number;
   activeChatId: string | null;
   messages: Message[];
+  messagesHasMore: boolean;
+  loadingMore: boolean;
   /** 当前 chat 的所有 session（按 started_at 升序，后端来什么就存什么） */
   sessions: SessionMeta[];
   /**
@@ -165,6 +167,7 @@ interface State {
   refreshStore: () => Promise<void>;
   selectChat: (id: string) => Promise<void>;
   loadMessages: (chatId: string) => Promise<void>;
+  loadMoreMessages: () => Promise<void>;
   /** 顶部切换器：选 null = 全部 */
   setSessionFilter: (sessionId: string | null) => void;
   /**
@@ -215,14 +218,89 @@ function sortMessages(list: Message[]): Message[] {
   return [...list].sort((a, b) => a.seq - b.seq);
 }
 
+function isCountableMessage(msg: Message): boolean {
+  return msg.kind !== 'pass' && msg.kind !== 'tool_result' && (msg.deleted === 0 || msg.kind === 'text' || msg.kind === 'sticker');
+}
+
+function matchesSessionFilter(msg: Message, filter: SessionFilter): boolean {
+  const sid = filterSessionId(filter);
+  return !sid || msg.sessionId === sid;
+}
+
+function mergeMessagesById(base: Message[], extra: Iterable<Message>): Message[] {
+  const map = new Map<string, Message>();
+  for (const m of base) map.set(m.id, m);
+  for (const m of extra) map.set(m.id, m);
+  return sortMessages([...map.values()]);
+}
+
 /**
  * ★★ v0.21.18：`boot()` 的重入闸（评审 P1-4）。
  *   React `<StrictMode>` 下挂载即双 boot，加上 7 处手动调用，
  *   没有这道闸就会在 socket 连上之前又造出第二条。
  */
 let booting = false;
+let messagesReqId = 0;
+let inFlightWsMsgs = new Map<string, Message>();
+const countedWsMsgIds = new Set<string>();
 
-export const useStore = create<State>((set, get) => ({
+export const useStore = create<State>((set, get) => {
+  async function fetchMessagesForView(
+    chatId: string,
+    targetFilter: SessionFilter,
+    opts?: { refreshSessions?: boolean },
+  ): Promise<void> {
+    const reqId = ++messagesReqId;
+    inFlightWsMsgs.clear();
+    set({ loading: true });
+    try {
+      let sessions = get().sessions;
+      if (targetFilter === 'auto' || opts?.refreshSessions) {
+        const fetched = await api.sessions(chatId).catch(() => null);
+        if (fetched) {
+          sessions = fetched;
+          countedWsMsgIds.clear();
+        }
+      }
+      const resolvedFilter: SessionFilter = targetFilter === 'auto' ? resolveAutoFilter(sessions) : targetFilter;
+      const targetSid = filterSessionId(resolvedFilter);
+      const meta = targetSid ? sessions.find((x) => x.id === targetSid) : null;
+      const isArchivedView = Boolean(meta && meta.status !== 'active');
+      const r = await api.messages(chatId, {
+        limit: 200,
+        ...(targetSid ? { session: targetSid } : {}),
+        ...(isArchivedView ? { read: 0 } : {}),
+      });
+      set((s) => {
+        if (s.activeChatId !== chatId) return {};
+        if (reqId !== messagesReqId) return {};
+        const nextFilter: SessionFilter = s.sessionFilter === 'auto' ? resolveAutoFilter(sessions) : resolvedFilter;
+        const extras: Message[] = [];
+        for (const m of inFlightWsMsgs.values()) {
+          if (m.chatId === chatId && matchesSessionFilter(m, nextFilter)) extras.push(m);
+        }
+        inFlightWsMsgs.clear();
+        return {
+          messages: mergeMessagesById(r.messages, extras),
+          messagesHasMore: Boolean(r.hasMore),
+          sessions,
+          sessionFilter: nextFilter,
+          loading: false,
+          loadingMore: false,
+        };
+      });
+    } catch (e) {
+      if (get().activeChatId !== chatId || reqId !== messagesReqId) return;
+      if ((e as Error & { lanAuth?: boolean }).lanAuth) {
+        set({ lanAuthRequired: true, loading: false, loadingMore: false });
+        return;
+      }
+      get().setError((e as Error).message);
+      set({ loading: false, loadingMore: false });
+    }
+  }
+
+  return {
   ready: false,
   me: { id: 'user:june', name: '用户' },
   agents: [],
@@ -233,6 +311,8 @@ export const useStore = create<State>((set, get) => ({
   fxRate: 0,
   activeChatId: null,
   messages: [],
+  messagesHasMore: false,
+  loadingMore: false,
   sessions: [],
   sessionFilter: 'auto',
   chatLayout: 'grouped',
@@ -320,7 +400,7 @@ export const useStore = create<State>((set, get) => ({
             void (async () => {
               try {
                 const b = await api.bootstrap();
-                set({ agents: b.agents, chats: b.chats, providers: b.providers, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
+                set({ me: b.me, agents: b.agents, chats: b.chats, providers: b.providers, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
                 const chatId = get().activeChatId;
                 if (chatId) await get().loadMessages(chatId);
                 void get().loadUnread();
@@ -368,7 +448,7 @@ export const useStore = create<State>((set, get) => ({
   async refreshStore() {
     try {
       const b = await api.bootstrap();
-      set({ agents: b.agents, chats: b.chats, providers: b.providers, prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' }, fxRate: b.fx?.cnyPerUsd ?? 0, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
+      set({ me: b.me, agents: b.agents, chats: b.chats, providers: b.providers, prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' }, fxRate: b.fx?.cnyPerUsd ?? 0, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
       applyTheme(b.prefs?.theme ?? 'light');
       const chatId = get().activeChatId;
       if (chatId) await get().loadMessages(chatId);
@@ -383,9 +463,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async selectChat(id) {
+    countedWsMsgIds.clear();
     set({
       activeChatId: id,
       messages: [],
+      messagesHasMore: false,
+      loadingMore: false,
       sessions: [],
       /**
        * ★★ v0.21.11：进入会话时置 `'auto'`，等 `loadMessages` 拉回 sessions 再解成最新 active 段。
@@ -413,45 +496,47 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async loadMessages(chatId) {
-    set({ loading: true });
+    await fetchMessagesForView(chatId, get().sessionFilter, { refreshSessions: true });
+  },
+
+  async loadMoreMessages() {
+    const { loadingMore, loading, messagesHasMore, activeChatId, messages, sessionFilter } = get();
+    if (loadingMore || loading || !messagesHasMore || !activeChatId || messages.length === 0) return;
+    const before = Math.min(...messages.map((m) => m.seq));
+    const filterSid = filterSessionId(sessionFilter);
+    const reqId = messagesReqId;
+    set({ loadingMore: true });
     try {
-      // ★ 两个一起拉：消息给时间线分组用，sessions 给「这一段是什么」用。
-      //   以前只拉消息、不拉 sessions，前端根本不知道有分段这回事 —— 这就是
-      //   「点了新会话但视图没变」的根因。
-      const [r, sess] = await Promise.all([api.messages(chatId, { limit: 200 }), api.sessions(chatId).catch(() => [])]);
-      const sessions = sess ?? [];
+      const r = await api.messages(activeChatId, {
+        limit: 200,
+        before,
+        ...(filterSid ? { session: filterSid } : {}),
+        read: 0,
+      });
       set((s) => {
-        /**
-         * ★★ v0.21.11：`'auto'` 在这里、且只在这里被消费一次。
-         *
-         *   顺序很重要：**先确认这次加载还是当前那个 chat**，再解 `'auto'` ——
-         *   用户很快地 A→B 切，A 的响应回来时不能把 B 的过滤器改掉。
-         *   解完立刻换成具体 id（或 `'all'`），所以后续 WS `session_changed`
-         *   重拉时不会再动它（和「不偷偷改用户选择」不打架）。
-         *
-         * ★★ v0.21.18（评审 P1-3）：以前 `stillCurrent` **只护了 `sessionFilter`**，
-         *   `messages` 和 `sessions` 是无条件写的 —— 快速 A→B 切时若 A 的响应后到，
-         *   最终 state 是「`activeChatId=B` + A 的消息 + A 的 sessions」：
-         *   界面把 A 的对话显示成 B，乐观 append 也落在错误列表上。
-         *   现在只要不是当前会话就**整段丢弃**（`unread` 也不动，免得红点鬼畜）。
-         */
-        if (s.activeChatId !== chatId) return {};
-        const nextFilter: SessionFilter = s.sessionFilter === 'auto' ? resolveAutoFilter(sessions) : s.sessionFilter;
-        return { messages: sortMessages(r.messages), sessions, sessionFilter: nextFilter, loading: false };
+        if (s.activeChatId !== activeChatId || reqId !== messagesReqId) return {};
+        return {
+          messages: mergeMessagesById(r.messages, s.messages),
+          messagesHasMore: Boolean(r.hasMore),
+          loadingMore: false,
+        };
       });
     } catch (e) {
-      // 选会话 / 重拉消息时也可能被 401（令牌被换了、或者 cookie 过期）
+      if (get().activeChatId !== activeChatId || reqId !== messagesReqId) return;
       if ((e as Error & { lanAuth?: boolean }).lanAuth) {
-        set({ lanAuthRequired: true, loading: false });
+        set({ lanAuthRequired: true, loadingMore: false });
         return;
       }
-      get().setError((e as Error).message); set({ loading: false });
+      get().setError((e as Error).message);
+      set({ loadingMore: false });
     }
   },
 
   setSessionFilter(sessionId) {
     // ★ 三态：`'all'` = 用户明确要看全部（之后不会被自动填回去）；`null` 也当「全部」
-    set({ sessionFilter: sessionId ? { sessionId } : 'all' });
+    const chatId = get().activeChatId;
+    set({ sessionFilter: sessionId ? { sessionId } : 'all', messagesHasMore: false, loading: Boolean(chatId) });
+    if (chatId) void fetchMessagesForView(chatId, sessionId ? { sessionId } : 'all');
   },
 
   /**
@@ -488,7 +573,9 @@ export const useStore = create<State>((set, get) => ({
       // 切过去看那一段（写目标必然是非最新段，不切就看不见）
       sessionFilter: { sessionId },
       focusSessionId: sessionId,
+      messagesHasMore: false,
     }));
+    void fetchMessagesForView(activeChatId, { sessionId });
   },
 
   clearAnchorHint() {
@@ -531,20 +618,15 @@ export const useStore = create<State>((set, get) => ({
     if (!chatId) return { ok: false, error: '没选会话' };
     try {
       const r = await api.newSession(chatId);
-      await get().loadMessages(chatId);
-      /**
-       * ★★ v0.21.11（四个模型一致判）：新建后**直接看新段**，不是「全部」。
-       *   以前这里是 `null`（全部视图），理由是「新建后要看新段」——但全部视图里
-       *   新段在最底下，历史全摊在上面，那不算「看新段」。
-       *   设成新段 id 才是同一件事，也和「进 chat 默认看最新段」的口径统一。
-       */
       set({
         sessionFilter: { sessionId: r.session.id },
         focusSessionId: r.session.id,
         /** ★ v0.21.16：新会话 = 重新开始，写目标清掉（原目标此刻已被全归档规则归档了） */
         writeTarget: null,
         anchorHint: '',
+        messagesHasMore: false,
       });
+      await fetchMessagesForView(chatId, { sessionId: r.session.id }, { refreshSessions: true });
       return { ok: true, title: r.session.title };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
@@ -563,22 +645,35 @@ export const useStore = create<State>((set, get) => ({
     const sessionId = resolveWriteSessionId(get().writeTarget, chatId);
     try {
       const r = await api.send(chatId, text, { replyTo, attachments: opts?.attachments, ...(sessionId ? { sessionId } : {}) });
+      const landed = (r as { sessionId?: string }).sessionId;
+      let needFetchLanded = false;
       set((s) => {
+        const curFilterId = filterSessionId(s.sessionFilter);
+        const landedHere = Boolean(sessionId && landed && landed === sessionId);
+        const switchToLanded = Boolean(!sessionId && curFilterId && landed && landed !== curFilterId);
+        if (switchToLanded && landed) {
+          needFetchLanded = true;
+          return {
+            messages: [r.userMessage],
+            messagesHasMore: false,
+            replyTo: null,
+            anchorHint: '',
+            sessionFilter: { sessionId: landed },
+            focusSessionId: landed,
+          };
+        }
         const exists = s.messages.some((m) => m.id === r.userMessage.id);
-        /**
-         * ★★ v0.21.16：**发完把视图切到落点**，否则在「全部」视图里这句话会画在中部那个旧段的末尾，
-         *   滚到底根本看不到自己刚发的（和 v0.21.4 撤回那次「点了没反应」同款）。
-         *   ★ 只在对准了段的情况下切：没设写目标时用户可能正翻着旧段历史看，不许把他拽走。
-         */
-        const landed = (r as { sessionId?: string }).sessionId;
-        const landedHere = sessionId && landed && landed === sessionId;
         return {
           ...(exists ? s : { messages: sortMessages([...s.messages, r.userMessage]) }),
           replyTo: null,
           anchorHint: '',
-          ...(landedHere ? { sessionFilter: { sessionId: landed }, focusSessionId: landed } : {}),
+          ...(landedHere && landed ? { sessionFilter: { sessionId: landed }, focusSessionId: landed } : {}),
         };
       });
+      if (needFetchLanded && landed) {
+        void fetchMessagesForView(chatId, { sessionId: landed });
+        inFlightWsMsgs.set(r.userMessage.id, r.userMessage);
+      }
     } catch (e) {
       get().setError((e as Error).message);
     }
@@ -637,7 +732,6 @@ export const useStore = create<State>((set, get) => ({
     if (!chatId || !target) return { ok: false, error: '找不到这条消息' };
     try {
       const r = await api.fork(chatId, target.seq);
-      await get().loadMessages(chatId);
       // ★ v0.21.11：同 newSession —— 分叉完直接看新岔出来的那一段
       //   ★ v0.21.16：分叉产出的本来就是最新 active 段，写目标直接清（硬指它只会让提示条莫名常驻）
       set({
@@ -645,7 +739,9 @@ export const useStore = create<State>((set, get) => ({
         focusSessionId: r.session.id,
         writeTarget: null,
         anchorHint: '',
+        messagesHasMore: false,
       });
+      await fetchMessagesForView(chatId, { sessionId: r.session.id }, { refreshSessions: true });
       return { ok: true, title: r.session.title };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
@@ -821,7 +917,8 @@ export const useStore = create<State>((set, get) => ({
   activeSessionId() {
     return activeSessionIdOf(get().sessions);
   },
-}));
+  };
+});
 
 function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | ((s: State) => Partial<State>)) => void, get: () => State): void {
   const t = ev.t as string;
@@ -850,13 +947,39 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
       }
       if (msg.chatId !== active) return;
       set((s) => {
-        const idx = s.messages.findIndex((m) => m.id === msg.id);
-        const next = idx >= 0 ? s.messages.map((m, i) => (i === idx ? msg : m)) : [...s.messages, msg];
+        const curFilterId = filterSessionId(s.sessionFilter);
+        const matchesView = !curFilterId || msg.sessionId === curFilterId;
+        const countable = isCountableMessage(msg);
         const streaming = { ...s.streaming };
         delete streaming[msg.id];
         const reasoning = { ...s.reasoning };
         delete reasoning[msg.id];
-        return { messages: sortMessages(next), streaming, reasoning };
+
+        const bumpSessionCount = (sessions: SessionMeta[]): SessionMeta[] => {
+          if (!countable || countedWsMsgIds.has(msg.id)) return sessions;
+          countedWsMsgIds.add(msg.id);
+          return sessions.map((x) =>
+            x.id === msg.sessionId ? { ...x, message_count: (x.message_count ?? 0) + 1 } : x,
+          );
+        };
+
+        if (!matchesView) {
+          return {
+            streaming,
+            reasoning,
+            sessions: bumpSessionCount(s.sessions),
+          };
+        }
+
+        const idx = s.messages.findIndex((m) => m.id === msg.id);
+        const next = idx >= 0 ? s.messages.map((m, i) => (i === idx ? msg : m)) : [...s.messages, msg];
+        if (s.loading) inFlightWsMsgs.set(msg.id, msg);
+        return {
+          messages: sortMessages(next),
+          streaming,
+          reasoning,
+          sessions: idx >= 0 ? s.sessions : bumpSessionCount(s.sessions),
+        };
       });
       break;
     }
@@ -979,6 +1102,7 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
         .sessions(chatId ?? active ?? '')
         .then((list) => {
           const sessions = list ?? [];
+          countedWsMsgIds.clear();
           set((s) => {
             /**
              * ★★ v0.21.16：目标段被归档（本端或别端）→ **就地清**，别等发送时吃 409。

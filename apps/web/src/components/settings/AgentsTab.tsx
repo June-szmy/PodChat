@@ -43,6 +43,9 @@ export function AgentsTab() {
    *   和主档分开放：主档跟着 agent 的 PUT 走，省电档单独即时保存（它不属于 agent 行）。
    */
   const [altModel, setAltModel] = useState('');
+  const [altModelCustom, setAltModelCustom] = useState(false);
+  const [altModelDraft, setAltModelDraft] = useState('');
+  const [altIsCustom, setAltIsCustom] = useState(false);
   const [altReasoning, setAltReasoning] = useState('');
   /** 省电档思考值是不是自定义（不在预设里） */
   const [altReasoningCustom, setAltReasoningCustom] = useState(false);
@@ -163,6 +166,9 @@ export function AgentsTab() {
     setMsg('');
     // ★ v0.19：省电档单独取（不在 agent 行里），换 agent 时重读
     setAltModel('');
+    setAltModelCustom(false);
+    setAltModelDraft('');
+    setAltIsCustom(false);
     setAltReasoning('');
     setAltReasoningCustom(false);
     setAltMsg('');
@@ -173,6 +179,7 @@ export function AgentsTab() {
         .then((r) => {
           const alt = r.alt_models[agent.id];
           setAltModel(alt?.model_id ?? '');
+          setAltIsCustom(!!alt?.custom);
           setAltReasoning(alt?.reasoning ?? '');
           setAltReasoningCustom(!!alt?.reasoning && !isReasoningPreset(alt.reasoning));
         })
@@ -296,22 +303,29 @@ export function AgentsTab() {
     }
   }
 
-  /** ★ v0.19：保存省电档（空值 = 清除；后端会校验同 provider / 模型在列表里） */
-  async function saveAltModel(value: string, reasoning = altReasoning) {
-    if (!draft?.id) return;
+  /** ★ v0.19：保存省电档（新建态本地暂存随创建写入；已有 agent 即时落盘） */
+  async function saveAltModel(value: string, reasoning = altReasoning, isCustom?: boolean) {
+    if (!draft) return;
+    const trimmed = value.trim();
+    const custom = isCustom ?? (altIsCustom || (!!trimmed && !modelOptions.includes(trimmed)));
+    if (!draft.id) {
+      setAltModel(trimmed); setAltIsCustom(!!trimmed && custom); setAltModelCustom(false);
+      setAltReasoning(trimmed ? reasoning : ''); setAltReasoningCustom(!!reasoning && !isReasoningPreset(reasoning));
+      setAltMsg(trimmed ? '已暂存，点底部「保存」时一并写入' : '');
+      return;
+    }
     setAltBusy(true);
     setAltMsg('');
     try {
       const r = await api.setModelTiers({
         alt_models: {
-          [draft.id]: value
-            ? { provider_id: draft.provider_id, model_id: value, ...(reasoning ? { reasoning } : {}) }
+          [draft.id]: trimmed
+            ? { provider_id: draft.provider_id, model_id: trimmed, ...(reasoning ? { reasoning } : {}), ...(custom ? { custom: true } : {}) }
             : null,
         },
       });
-      setAltModel(value);
-      setAltReasoning(value ? reasoning : '');
-      setAltReasoningCustom(!!reasoning && !isReasoningPreset(reasoning));
+      setAltModel(trimmed); setAltIsCustom(!!trimmed && custom); setAltModelCustom(false);
+      setAltReasoning(trimmed ? reasoning : ''); setAltReasoningCustom(!!reasoning && !isReasoningPreset(reasoning));
       const w = r.warnings?.[0]?.message;
       setAltMsg(w ? `已保存（提示：${w}）` : '已保存');
     } catch (e) {
@@ -357,13 +371,24 @@ export function AgentsTab() {
         },
         speak_weight: draft.speak_weight,
       };
+      let saveNote = '已保存';
       if (draft.id) await api.updateAgent(draft.id, payload);
       else {
         const created = await api.createAgent(payload);
+        const pendingAlt = (altModelCustom ? altModelDraft : altModel).trim();
+        if (pendingAlt && draft.provider_id) {
+          const pendingCustom = altModelCustom || altIsCustom || !modelOptions.includes(pendingAlt);
+          try {
+            const ar = await api.setModelTiers({ alt_models: { [created.id]: { provider_id: draft.provider_id, model_id: pendingAlt, ...(altReasoning ? { reasoning: altReasoning } : {}), ...(pendingCustom ? { custom: true } : {}) } } });
+            if (ar.warnings?.[0]?.message) saveNote = `已保存（省电档提示：${ar.warnings[0].message}）`;
+          } catch (ae) {
+            saveNote = `Agent 已创建，但省电档保存失败：${(ae as Error).message}`;
+          }
+        }
         setSel(created.id);
       }
       await refreshStore();
-      setMsg('已保存');
+      setMsg(saveNote);
     } catch (e) {
       setMsg(`保存失败：${(e as Error).message}`);
     } finally {
@@ -391,7 +416,7 @@ export function AgentsTab() {
       <UtilityModelCard />
       <div className={styles.agentLayout}>
       <div className={styles.agentList}>
-        <button className={styles.newAgentButton} onClick={() => { setSel(null); setDraft(toAgentDraft(null)); }}>
+        <button className={styles.newAgentButton} onClick={() => { setSel(null); setDraft(toAgentDraft(null)); setAltModel(''); setAltModelCustom(false); setAltModelDraft(''); setAltIsCustom(false); setAltReasoning(''); setAltReasoningCustom(false); setAltMsg(''); }}>
           + 新建 Agent
         </button>
         {agents.map((a) => (
@@ -505,7 +530,7 @@ export function AgentsTab() {
               <div className={styles.row2}>
                 <label className={styles.field}>
                   <span className={styles.label}>供应商</span>
-                  <select className={styles.input} value={draft.provider_id} onChange={(e) => setDraft({ ...draft, provider_id: e.target.value })}>
+                  <select className={styles.input} value={draft.provider_id} onChange={(e) => { setDraft({ ...draft, provider_id: e.target.value }); if (!draft.id) { setAltModel(''); setAltModelCustom(false); setAltModelDraft(''); setAltIsCustom(false); setAltMsg(''); } }}>
                     <option value="">（未选）</option>
                     {providers.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -657,28 +682,29 @@ export function AgentsTab() {
                   和主档分开放，是故意的 —— 省电档属于「房间用哪一档」的一半，
                   改它是即时生效的配置，不跟 persona/温度 一起攒到「保存」。
               */}
-              <label className={styles.field}>
+              <div className={styles.field}>
                 <span className={styles.label}>
                   省电模型 <span className={styles.hint}>（留空 = 不配；本群切省电档时它仍走主档）</span>
                 </span>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <select
-                    className={styles.input}
-                    style={{ flex: 1, minWidth: 0 }}
-                    value={altModel}
-                    disabled={!draft.id || altBusy}
-                    onChange={(e) => void saveAltModel(e.target.value)}
-                  >
+                  <select className={styles.input} style={{ flex: 1, minWidth: 0 }} value={altModelCustom ? '__custom__' : altModel} disabled={!draft.provider_id || altBusy} onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === '__custom__') { setAltModelCustom(true); setAltModelDraft(altModel); }
+                    else { setAltModelCustom(false); void saveAltModel(v, altReasoning, false); }
+                  }}>
                     <option value="">（不配省电档）</option>
-                    {modelOptions.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                    {altModel && !modelOptions.includes(altModel) && <option value={altModel}>{altModel}（当前值）</option>}
+                    {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
+                    {altModel && !modelOptions.includes(altModel) && !altModelCustom && <option value={altModel}>{altModel}（当前值）</option>}
+                    <option value="__custom__">自定义…</option>
                   </select>
                   {altBusy && <span className={styles.hint}>…</span>}
                 </div>
+                {altModelCustom && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
+                    <input className={styles.input} style={{ flex: 1, minWidth: 0 }} value={altModelDraft} placeholder="输入省电模型 ID，如 gemini-3.8-flash / deepseek-chat" disabled={!draft.provider_id || altBusy} onChange={(e) => setAltModelDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && altModelDraft.trim()) void saveAltModel(altModelDraft, altReasoning, true); }} autoFocus />
+                    <button type="button" className={styles.smallButton} disabled={!draft.provider_id || !altModelDraft.trim() || altBusy} onClick={() => void saveAltModel(altModelDraft, altReasoning, true)}>{draft.id ? '保存' : '暂存'}</button>
+                  </div>
+                )}
                 {/*
                   ★ v0.19.1：省电档专属思考等级。
                     留空 = 沿用上面那个「思考等级」；填了只在房间切到省电档时生效。
@@ -691,7 +717,7 @@ export function AgentsTab() {
                     className={styles.input}
                     style={{ flex: 1, minWidth: 0 }}
                     value={altReasoningCustom ? '__custom__' : altReasoning}
-                    disabled={!draft.id || !altModel || altBusy}
+                    disabled={!draft.provider_id || !(altModelCustom ? altModelDraft.trim() : altModel) || altBusy}
                     onChange={(e) => {
                       const v = e.target.value;
                       if (v === '__custom__') {
@@ -700,7 +726,8 @@ export function AgentsTab() {
                       } else {
                         setAltReasoningCustom(false);
                         setAltReasoning(v);
-                        if (altModel) void saveAltModel(altModel, v);
+                        const curAlt = (altModelCustom ? altModelDraft : altModel).trim();
+                        if (draft.id && curAlt) void saveAltModel(curAlt, v);
                       }
                     }}
                   >
@@ -718,20 +745,16 @@ export function AgentsTab() {
                       value={altReasoning}
                       maxLength={40}
                       placeholder="如 minimal / xhigh"
-                      disabled={!draft.id || !altModel || altBusy}
+                      disabled={!draft.provider_id || !(altModelCustom ? altModelDraft.trim() : altModel) || altBusy}
                       onChange={(e) => setAltReasoning(e.target.value)}
-                      onBlur={() => {
-                        if (altModel) void saveAltModel(altModel, altReasoning);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && altModel) void saveAltModel(altModel, altReasoning);
-                      }}
+                      onBlur={() => { const curAlt = (altModelCustom ? altModelDraft : altModel).trim(); if (draft.id && curAlt) void saveAltModel(curAlt, altReasoning); }}
+                      onKeyDown={(e) => { const curAlt = (altModelCustom ? altModelDraft : altModel).trim(); if (e.key === 'Enter' && draft.id && curAlt) void saveAltModel(curAlt, altReasoning); }}
                     />
                   )}
                 </div>
                 {altMsg && <span className={styles.hint}>{altMsg}</span>}
                 <span className={styles.hint}>必须同一供应商；窗口比主档小、不支持工具的会提示。</span>
-              </label>
+              </div>
               {/*
                 ★★ v0.21.6：省电档模型的**视觉能力**。
                   这是六月 2026-11-24 实测报的那个 bug 的修法：「切了省电档也看不了图」——
@@ -779,8 +802,8 @@ export function AgentsTab() {
               </div>
             </div>
 
-            <div className={styles.row3}>
-              <label className={styles.field}>
+            <div className={styles.row3} style={{ alignItems: 'flex-start' }}>
+              <div className={styles.field}>
                 <span className={styles.label}>温度</span>
                 <input
                   className={styles.input}
@@ -807,7 +830,7 @@ export function AgentsTab() {
                   />
                   不发送
                 </label>
-              </label>
+              </div>
               <label className={styles.field}>
                 <span className={styles.label}>max_tokens</span>
                 <input

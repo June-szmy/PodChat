@@ -45,6 +45,7 @@ import {
   chatRules,
   findByIdem,
   findSessionForSend,
+  findTriggerMessageForReply,
   SendTargetError,
   getAgent,
   getChat,
@@ -444,6 +445,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
       triggerText: input.text,
       textForPick: input.text,
       sourceMessage: userMsg,
+      sourceIsTrigger: true,
       tempPolicy: input.tempPolicy,
       respectMention: true,
       regToken,
@@ -475,6 +477,8 @@ export function startRoundFromMessage(args: {
   triggerText: string;
   textForPick: string;
   sourceMessage: Message;
+  /** ★ v1.13.1（P1）：显式必传，标明 sourceMessage 是否就是本轮触发消息 */
+  sourceIsTrigger: boolean;
   tempPolicy?: { noPool?: boolean };
   triggerSource?: string;
   /**
@@ -633,6 +637,7 @@ export function startRoundFromMessage(args: {
     userText: args.textForPick,
     speakers: pick.speakers,
     triggerText: args.textForPick,
+    triggerMessageId: args.sourceIsTrigger ? args.sourceMessage.id : undefined,
     rules: effectiveRules,
     state,
     members,
@@ -895,6 +900,8 @@ export interface RoundContext {
   userText: string;
   speakers: string[];
   triggerText: string;
+  /** ★ v1.13.1（P1）：本轮触发消息 id（已进 L1 时 tail 不再复读正文） */
+  triggerMessageId?: string;
   /** 已归一化的规则（预算闸可能把它降级过） */
   rules: Required<ChatRules>;
   /** 本轮状态（autoTurns / chain / poolRounds / 冷却） */
@@ -1266,6 +1273,7 @@ async function runSubRound(
       sessionId: ctx.sessionId,
       roundToken: ctx.roundToken,
       triggerText: ctx.triggerText,
+      triggerMessageId: ctx.triggerMessageId,
       msgId,
       brakeEpoch: ctx.brakeEpoch,
       signal: ctx.roundSignal,
@@ -1371,13 +1379,14 @@ export async function runForcedSpeaker(ctx: RoundContext, agentId: string): Prom
   }
   emitQueuedMessage(ctx.chat.id, msgId);
   emit({ t: 'message_status', chatId: ctx.chat.id, msgId, status: 'queued' });
-  const forcedPrefix = '【本轮其他人都选择了不发言，你必须回应这条消息，不要说 [pass]】\n';
   const forcedResult = await runTurn({
     chat: ctx.chat,
     agent,
     sessionId: ctx.sessionId,
     roundToken: ctx.roundToken,
-    triggerText: forcedPrefix + ctx.triggerText,
+    triggerText: ctx.triggerText,
+    triggerMessageId: ctx.triggerMessageId,
+    forcedNotice: '【本轮其他人都选择了不发言，你必须回应这条消息，不要说 [pass]】',
     msgId,
     brakeEpoch: ctx.brakeEpoch,
     signal: ctx.roundSignal,
@@ -1774,13 +1783,15 @@ export async function retryMessage(
   emitQueuedMessage(chat.id, newId);
   emit({ t: 'message_status', chatId: chat.id, msgId: newId, status: 'queued' });
 
-  const prevUser = lastN(chat.id, 6).find((m) => m.sender_kind === 'user');
+  const trig = findTriggerMessageForReply(chat.id, msg.session_id, msg.seq, msg.round_token);
   void runTurn({
     chat,
     agent,
     sessionId: msg.session_id,
     roundToken: msg.round_token ?? newId,
-    triggerText: prevUser?.body.text ?? '',
+    triggerText: trig?.body.text ?? '',
+    triggerMessageId: trig?.id,
+    ...(trig?.sender_kind === 'agent' && trig.sender_id ? { triggerSource: 'external:' + trig.sender_id } : {}),
     msgId: newId,
     brakeEpoch,
     attemptIdx,
@@ -1874,13 +1885,15 @@ export async function continueMessage(
     /* 留指针失败不影响续写本身 */
   }
 
-  const prevUser = lastN(chat.id, 6).find((m) => m.sender_kind === 'user');
+  const trig = findTriggerMessageForReply(chat.id, msg.session_id, msg.seq, msg.round_token);
   void runTurn({
     chat,
     agent,
     sessionId: msg.session_id,
     roundToken: msg.round_token ?? newId,
-    triggerText: prevUser?.body.text ?? '',
+    triggerText: trig?.body.text ?? '',
+    triggerMessageId: trig?.id,
+    ...(trig?.sender_kind === 'agent' && trig.sender_id ? { triggerSource: 'external:' + trig.sender_id } : {}),
     msgId: newId,
     brakeEpoch,
     attemptIdx,

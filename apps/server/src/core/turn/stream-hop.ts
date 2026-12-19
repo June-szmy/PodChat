@@ -2,7 +2,8 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import type { Adapter, ProviderConfig, StreamDebug, ToolSchema } from '../../providers/types.js';
+import { mergeExtraContent } from '../../providers/openai.js';
+import type { Adapter, ProviderConfig, ProviderOpaqueBlock, StreamDebug, ToolSchema } from '../../providers/types.js';
 import type { Usage } from '../types.js';
 import { emit } from '../bus.js';
 import { createStreamResidueGuard } from '../residue.js';
@@ -12,7 +13,8 @@ import type { ParsedToolCall } from './types.js';
 export interface HopAccumulator {
   text: string;
   reasoning: string;
-  rawToolAcc: Map<number, { id?: string; name?: string; argsText: string }>;
+  rawToolAcc: Map<number, { id?: string; name?: string; argsText: string; extraContent?: Record<string, unknown> }>;
+  providerBlocks: ProviderOpaqueBlock[];
   roundUsage: Usage | null;
   lastFinishReason: string | null;
   streamDebug: StreamDebug | null;
@@ -35,6 +37,7 @@ export interface StreamHopOptions {
 
 export interface StreamHopResult {
   toolCalls: ParsedToolCall[];
+  providerBlocks: ProviderOpaqueBlock[];
 }
 
 /**
@@ -46,6 +49,7 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
   const { adapter, providerRow, chatId, msgId, model, messages, tools, params, signal, toolMode, acc } = opts;
   acc.lastFinishReason = null;
   acc.roundUsage = null;
+  acc.providerBlocks = [];
   const residueGuard = createStreamResidueGuard();
 
   const req = {
@@ -82,7 +86,14 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
       if (chunk.toolCallDelta.id) cur.id = chunk.toolCallDelta.id;
       if (chunk.toolCallDelta.name) cur.name = chunk.toolCallDelta.name;
       if (chunk.toolCallDelta.argsText) cur.argsText += chunk.toolCallDelta.argsText;
+      if (chunk.toolCallDelta.extraContent) {
+        const merged = mergeExtraContent(cur.extraContent, chunk.toolCallDelta.extraContent);
+        if (merged) cur.extraContent = merged;
+      }
       acc.rawToolAcc.set(i, cur);
+    }
+    if (chunk.providerBlock) {
+      acc.providerBlocks.push(chunk.providerBlock);
     }
     if (chunk.finishReason) acc.lastFinishReason = chunk.finishReason;
     /**
@@ -103,6 +114,7 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
         tokens_in: chunk.usage.tokens_in,
         tokens_out: chunk.usage.tokens_out,
         cached: chunk.usage.cached,
+        ...(chunk.usage.tokens_cache_write !== undefined ? { tokens_cache_write: chunk.usage.tokens_cache_write } : {}),
       };
     }
   }
@@ -119,6 +131,7 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
         /** ★ v0.15.1：参数没解析出来 ≠ 空参数。以前两者被混成同一个 `{}`，于是报「路径为空」 */
         argsOk: parsed.ok,
         argsChars: v.argsText.length,
+        ...(v.extraContent ? { extraContent: v.extraContent } : {}),
       };
     });
 
@@ -131,19 +144,21 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
     }
   }
 
-  return { toolCalls };
+  return { toolCalls, providerBlocks: [...acc.providerBlocks] };
 }
 
 /** 把一个 request 的消耗并进 turn 总额（undefined 字段当 0，不动其它字段） */
 export function addUsage(base: Usage | null, add: Usage | null): Usage | null {
   if (!add) return base;
   if (!base) return { ...add };
+  const hasCacheWrite = base.tokens_cache_write !== undefined || add.tokens_cache_write !== undefined;
   return {
     ...base,
     model: add.model ?? base.model,
     tokens_in: (base.tokens_in ?? 0) + (add.tokens_in ?? 0),
     tokens_out: (base.tokens_out ?? 0) + (add.tokens_out ?? 0),
     cached: (base.cached ?? 0) + (add.cached ?? 0),
+    ...(hasCacheWrite ? { tokens_cache_write: (base.tokens_cache_write ?? 0) + (add.tokens_cache_write ?? 0) } : {}),
   };
 }
 

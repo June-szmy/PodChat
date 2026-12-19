@@ -141,6 +141,29 @@ export function ProvidersTab() {
     }
   }
 
+  const baseUrlPlaceholder =
+    draft?.kind === 'anthropic'
+      ? 'https://api.anthropic.com'
+      : draft?.kind === 'gemini'
+        ? 'https://generativelanguage.googleapis.com/v1beta'
+        : draft?.kind === 'ollama'
+          ? 'http://127.0.0.1:11434'
+          : 'https://api.deepseek.com/v1';
+
+  const apiKeyPlaceholder =
+    draft?.kind === 'anthropic'
+      ? 'sk-ant-...'
+      : draft?.kind === 'gemini'
+        ? 'AIza...'
+        : draft?.kind === 'ollama'
+          ? '可留空'
+          : 'sk-...';
+
+  const geminiOpenAiWarn =
+    draft?.kind === 'gemini' &&
+    (/\/openai(\/chat\/completions)?\/?$/i.test(draft.base_url.trim()) ||
+      /\/endpoints\/openapi(\/chat\/completions)?\/?$/i.test(draft.base_url.trim()));
+
   return (
     <div>
       <div className={styles.sectionHead}>
@@ -192,10 +215,32 @@ export function ProvidersTab() {
             <input
               className={styles.input}
               value={draft.base_url}
-              placeholder="https://api.deepseek.com/v1"
+              placeholder={baseUrlPlaceholder}
               onChange={(e) => setDraft({ ...draft, base_url: e.target.value })}
             />
           </label>
+          {geminiOpenAiWarn && (
+            <div className={styles.note} style={{ color: '#e0a33e', marginTop: 6 }}>
+              ⚠ 当前 Base URL 指向 OpenAI 兼容路径（<code>/openai</code>）。使用原生 Gemini 请改用{' '}
+              <code>https://generativelanguage.googleapis.com/v1beta</code>，或将供应商类型切换为 <code>openai-compat</code>。
+              <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={styles.smallButton}
+                  onClick={() => setDraft({ ...draft, base_url: 'https://generativelanguage.googleapis.com/v1beta' })}
+                >
+                  改为原生 v1beta 地址
+                </button>
+                <button
+                  type="button"
+                  className={styles.smallButton}
+                  onClick={() => setDraft({ ...draft, kind: 'openai-compat' })}
+                >
+                  类型切换为 openai-compat
+                </button>
+              </div>
+            </div>
+          )}
           <div className={styles.quickFill}>
             <span className={styles.quickLabel}>快填：</span>
             {BASE_URL_PRESETS.map((b) => (
@@ -203,7 +248,7 @@ export function ProvidersTab() {
                 key={b.label}
                 className={styles.chip}
                 onClick={() =>
-                  setDraft({ ...draft, base_url: b.url, model_hint: b.model, label: draft.label || b.label })
+                  setDraft({ ...draft, kind: b.kind ?? draft.kind, base_url: b.url, model_hint: b.model, label: draft.label || b.label })
                 }
               >
                 {b.label}
@@ -220,7 +265,7 @@ export function ProvidersTab() {
               className={styles.input}
               type="password"
               value={draft.api_key}
-              placeholder="sk-..."
+              placeholder={apiKeyPlaceholder}
               onChange={(e) => setDraft({ ...draft, api_key: e.target.value })}
             />
           </label>

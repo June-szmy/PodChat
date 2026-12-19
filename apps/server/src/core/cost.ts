@@ -356,18 +356,18 @@ export function costFromPrice(
   const cacheWrite = Math.max(0, cache?.cacheWrite ?? 0);
   const cachedPrice = p.cached ?? p.in; // 没配缓存价就按普通价，不假装便宜
   const cacheWritePrice = p.cacheWrite ?? p.in;
-  // 全价部分 = 总输入 - 缓存命中（缓存写通常**不计入** prompt_tokens 之外，按 Anthropic 口径单算）
-  const fullPriceIn = Math.max(0, tokensIn - cached);
+  // 全价部分 = 总输入 - 缓存命中 - 缓存写入（统一口径：tokensIn 含普通输入 + cached + cacheWrite）
+  const fullPriceIn = Math.max(0, tokensIn - cached - cacheWrite);
   return (fullPriceIn * p.in + cached * cachedPrice + cacheWrite * cacheWritePrice + tokensOut * p.out) / 1_000_000;
 }
 
 /**
  * 按价目表算钱（元）。没配价返回 null —— 调用方要能区分「0 元」和「不知道」。
  *
- * ★ 缓存口径（v0.6.1）：provider 报的 `tokens_in` 通常**已经包含**缓存命中的部分
- *   （OpenAI 的 `prompt_tokens` 就包含 `cached_tokens`），所以这里把缓存的那部分
- *   从全价里**减掉**、再加回缓存价。不减的话就对缓存那部分收了两遍钱。
- * ★ v1.6：分档命中用同一个 `tokensIn`（**含缓存的总输入**，与各家的门槛口径一致）。
+ * ★ 缓存口径（v0.6.1 / v1.13.0）：adapter 上报的 `tokens_in` 统一为含缓存读写的总输入
+ *   （普通输入 + cached + cacheWrite；对 `cacheWrite === 0` 的 provider 逐字节等价），
+ *   所以这里把缓存命中与缓存写入都从全价部分减掉、再按各自单价计费，避免双重计费。
+ * ★ v1.6：分档命中用同一个 `tokensIn`（**含缓存读写的总输入**，与各家的门槛口径一致）。
  */
 export function costOf(
   providerId: string | null | undefined,
