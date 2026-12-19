@@ -122,4 +122,12 @@ remotePort = 1967
 
 - `remote` 分支 `apps/server/src/config.ts` 的 `DEFAULT_PORT` 从 2333 改为 **22303**（`PORT` env 仍优先）；主线 `main` 仍是 2333。`scripts/gen-config-doc.mjs` 的 PORT 默认同步并重生 `docs/reference/CONFIG.md`；`scripts/compact-index.mjs`、`scripts/podchat-ext-key.mjs` 的默认端口也改成 22303。
 - `G:\frp\frpc.toml` 的 `localPort` 改为 22303，frpc 重启成功；remote 服务（`D:\PodChat-remote\dist\server.js`）改跑 22303。已验证：HTTPS 经 frpc 仍通（无令牌 401、Bearer 200，`port:22303`）；本机 2333 无监听（留给 main 开发）。`show-token.mjs` 默认 22303，只在 `.runtime.json` 写的是 `-remote.` 版本时才信它的端口（两个 worktree 共用同一份 data，main 会把 .runtime.json 写成 2333）。
-- DSH 的 `dsh-podchat-ext` 插件配置（`F:\Documents\deepseek-harness\dsh-plugins\dsh-podchat-ext\cordis.patch.yml` 的 `baseUrl`）改成 `http://127.0.0.1:22303`；**DSH 宿主不重启不会生效**（本会话里 `podchat_*` 工具会报 2333 没回）。等六月手动重启宿主后恢复。
+- DSH 的 `dsh-podchat-ext` 插件 `baseUrl` 曾改 22303；2026-12-19 下午按六月要求改回 **2333**（对日常工作线，见 §10）。
+
+## 10. 2026-12-19 下午：回到 main v1.12.0 跑 2333
+
+- 六月手机实测通过后定：日常用 **main v1.12.0**。`dsh-podchat-ext` 的 `cordis.patch.yml` 的 `baseUrl` 改回 `http://127.0.0.1:2333`；当前宿主里插件配置原本就是 2333，改回后 `podchat_chats` 实测正常。
+- 已停掉 22303 的 remote 服务（pid 48552），从 `D:\PodChat\dist\server.js` 起 main v1.12.0 到 2333，vault 已解锁；`/api/health` = 1.12.0 / schema 14；`/api/remote` 404（主线无此功能）；`/api/lan/required` → `required:true, binding:lan`。
+- frpc 仍指向 22303（`G:\frp\frpc.toml` localPort=22303）；remote 停着，公网 `https://34.84.231.214/api/health` 现在 502。
+- 再要手机远程：同一份 data 不建议两个实例同时跑 —— 先停 2333 的 main 服务，在 `D:\PodChat-remote` 起 `node dist\server.js`（默认 22303），DSH 插件 baseUrl 改 22303 并重启宿主；回主线就反过来（插件改回 2333，起 main 2333，停 remote）。`data` 里 `remote.access` 还开着，remote 一启动就会生效；main 不认识它，无影响。
+- 分支未动：main `30d525d` v1.12.0；remote `a0c870d` v1.12.0-remote.1。
