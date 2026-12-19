@@ -44,7 +44,7 @@ const APPLY = flag('--apply');
 const FORCE = flag('--force');
 const DATA = val('--data') ? path.resolve(ROOT, val('--data')) : path.join(ROOT, 'data');
 const DB_PATH = path.join(DATA, 'app.db');
-const PORT = Number(val('--port', '2333'));
+const PORT = Number(val('--port', '22303'));
 
 const mb = (n) => `${(n / 1048576).toFixed(2)} MB`;
 

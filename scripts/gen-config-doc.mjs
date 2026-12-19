@@ -74,7 +74,7 @@ const ENV_META = {
   PODCHAT_PROXY_DISABLE: { def: '关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路）', clamp: '无' },
   PODCHAT_TEST: { def: '关；只认 1', clamp: '无' },
   PODCHAT_UTILITY_CIRCUIT_MS: { def: '600000（毫秒）', clamp: '不小于 1000' },
-  PORT: { def: '2333', clamp: '无' },
+  PORT: { def: '22303（remote 分支默认；主线 main 为 2333）', clamp: '无' },
   XDG_CONFIG_HOME: { def: '未设置时 configHome 回落 os.homedir()/.config（非 Windows/macOS）', clamp: '无' },
 };
 

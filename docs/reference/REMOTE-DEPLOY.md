@@ -1,7 +1,7 @@
 # 远程访问部署（公网 IP + Caddy IP 证书 + frp）
 
 > by 知理 · 2026-12-19 · 对应 v1.12.0-remote.1 远程访问模式（`remote` 自用分支；工作目录 `D:\PodChat-remote`；主线 `D:\PodChat` 在 `main` v1.12.0，不含远程）
-> 拓扑：手机 → `https://34.84.231.214`（443）→ 云服务器 Caddy（Let's Encrypt IP 证书）→ `127.0.0.1:1967`（frps）→ frp 隧道 → 家里 `frpc` → `127.0.0.1:2333`（PodChat）
+> 拓扑：手机 → `https://34.84.231.214`（443）→ 云服务器 Caddy（Let's Encrypt IP 证书）→ `127.0.0.1:1967`（frps）→ frp 隧道 → 家里 `frpc` → `127.0.0.1:22303`（PodChat）
 > 当前状态（2026-12-19 02:20 已部署）：Caddy 2.11.9 + frps + 本机 frpc 已按本文件 §1~§4 配好，PodChat 已启用 `https://34.84.231.214`；HTTPS / WSS / Secure cookie 已实测。真手机手测已通过（六月 2026-12-19 反馈：手机远程能用了）。下面 §1~§4 留作复现步骤，实做记录见 §7。
 
 ## 0. 前置条件
@@ -65,7 +65,7 @@ auth.token = "<与云端相同的 token>"
 name = "podchat-web"
 type = "tcp"
 localIP = "127.0.0.1"
-localPort = 2333
+localPort = 22303
 remotePort = 1967
 ```
 
@@ -79,9 +79,9 @@ remotePort = 1967
 - 在 `设置 → 安全 → 远程访问（反代 / 隧道）` 填 `https://34.84.231.214` → 启用（热生效，不用重启）。等价 API：
   ```powershell
   $body = @{ enabled = $true; origin = 'https://34.84.231.214' } | ConvertTo-Json
-  Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:2333/api/remote' -ContentType 'application/json' -Body $body
+  Invoke-RestMethod -Method Put -Uri 'http://127.0.0.1:22303/api/remote' -ContentType 'application/json' -Body $body
   ```
-- 启用后连本机 `127.0.0.1:2333` 都要令牌了（`?token=` 不认）；本机用 `Authorization: Bearer <lan.token>` 或先带令牌打开一次页面拿 cookie。令牌在 `设置 → 安全 → 局域网访问` 处可抄。
+- 启用后连本机 `127.0.0.1:22303` 都要令牌了（`?token=` 不认）；本机用 `Authorization: Bearer <lan.token>` 或先带令牌打开一次页面拿 cookie。令牌在 `设置 → 安全 → 局域网访问` 处可抄。
 - 手机打开 `https://34.84.231.214/#token=<lan.token>`（或在令牌卡里贴令牌），之后走 cookie。
 
 ## 5. 手测清单（部署后必做）
@@ -105,7 +105,7 @@ remotePort = 1967
 - 备份：`/etc/caddy/Caddyfile.bak-20261219`、`/etc/caddy/Caddyfile.bak2-20261219`；`/opt/frp/frps.toml.bak-20261219`；本机 `G:\frp\frpc.toml.bak-20261219-remote`。
 - `/etc/caddy/Caddyfile`：全局块加了 `default_sni 34.84.231.214`（IP 的 HTTPS 无 SNI，不加会 TLS internal error），站点块 `34.84.231.214 { tls { issuer acme { profile shortlived } } reverse_proxy 127.0.0.1:1967 }`。证书已签发成功：Let's Encrypt，SAN `IP Address:34.84.231.214`，本轮 notAfter `Dec 25 09:20:21 2026 GMT`，Caddy 自动续期。日志 `journalctl -u caddy`。
 - `frps.toml` 追加 `proxyBindAddr = "127.0.0.1"`、`transport.tls.force = true`（原 `auth.method/token` 未改，token 不在文档里）。重启后 `ss` 见 `127.0.0.1:1967` 与 `*:7000`；1967 从家里打不开。
-- 本机 `G:\frp\frpc.toml`：新增 `auth.method/token`（沿用云端现有 token）与 `transport.tls.enable = true`；proxy 名改为 `podchat-web`，`type=tcp`、`localPort=2333`、`remotePort=1967`。frpc 用 `Start-Process ... -WindowStyle Hidden` 从 `G:\frp` 启动（本轮 pid 25768），日志 `G:\frp\frpc.out.log` / `frpc.err.log`，登录成功并 `start proxy success`。
+- 本机 `G:\frp\frpc.toml`：新增 `auth.method/token`（沿用云端现有 token）与 `transport.tls.enable = true`；proxy 名改为 `podchat-web`，`type=tcp`、`localPort=22303`、`remotePort=1967`。frpc 用 `Start-Process ... -WindowStyle Hidden` 从 `G:\frp` 启动（本轮 pid 25768），日志 `G:\frp\frpc.out.log` / `frpc.err.log`，登录成功并 `start proxy success`。
 - PodChat：`remote.access` 已写入本机 `data\app.db`，`enabled=true active=true origin=https://34.84.231.214`；服务从 `D:\PodChat-remote\dist\server.js` 跑 **v1.12.0-remote.1**（schema 14），已重启并解锁 vault。实做验证：HTTPS `/api/health` 无令牌 401、带 Bearer 200（`local:false`）；`/api/lan/required` → `required:true,remote:true`；`POST /api/lan/auth` 200 且 `Set-Cookie … Secure`；`wss://34.84.231.214/ws` 带 cookie+Origin 101 并收到 `hello`，错 scheme / 错 host Origin 403，无凭证 401；`/api/files/open` 403；`/api/__mock__/calls` 404；`https://34.84.231.214/` 200 SPA。
 - **真手机手测已通过**（2026-12-19 六月反馈：手机远程能用了）；未打包、没 GitHub release。`frps` 的 7000 仍对公网（已有 token + TLS；token 是旧值且较短，后续可换强随机串或限来源 IP）；本机 frpc 是普通进程不是服务，重启电脑后需重新起（`G:\frp\run.ps1` 或上面的 Start-Process）。
 
@@ -117,3 +117,9 @@ remotePort = 1967
 - **随时查看**：在 `D:\PodChat-remote` 运行 `node scripts/show-token.mjs`（或双击 `show-token.cmd`）。它只读本机 `data/app.db` 的 `settings`（`lan.token`、`remote.access`）并打印令牌 + 本机 / 远程带 `#token=` 的入口，不打开浏览器、不监听端口、不经过 HTTP 鉴权。
 - **已登录的设备**：设置 → 安全 → 远程访问 / 局域网访问 里能复制带令牌的地址；令牌卡上的提示也改成指向上面的控制台入口。
 - 打开一次带 `#token=` 的地址后，前端把令牌存进 localStorage 并换 30 天 cookie；之后该浏览器不必再贴。
+
+## 9. remote 版默认端口改 22303（2026-12-19）
+
+- `remote` 分支 `apps/server/src/config.ts` 的 `DEFAULT_PORT` 从 2333 改为 **22303**（`PORT` env 仍优先）；主线 `main` 仍是 2333。`scripts/gen-config-doc.mjs` 的 PORT 默认同步并重生 `docs/reference/CONFIG.md`；`scripts/compact-index.mjs`、`scripts/podchat-ext-key.mjs` 的默认端口也改成 22303。
+- `G:\frp\frpc.toml` 的 `localPort` 改为 22303，frpc 重启成功；remote 服务（`D:\PodChat-remote\dist\server.js`）改跑 22303。已验证：HTTPS 经 frpc 仍通（无令牌 401、Bearer 200，`port:22303`）；本机 2333 无监听（留给 main 开发）。`show-token.mjs` 默认 22303，只在 `.runtime.json` 写的是 `-remote.` 版本时才信它的端口（两个 worktree 共用同一份 data，main 会把 .runtime.json 写成 2333）。
+- DSH 的 `dsh-podchat-ext` 插件配置（`F:\Documents\deepseek-harness\dsh-plugins\dsh-podchat-ext\cordis.patch.yml` 的 `baseUrl`）改成 `http://127.0.0.1:22303`；**DSH 宿主不重启不会生效**（本会话里 `podchat_*` 工具会报 2333 没回）。等六月手动重启宿主后恢复。

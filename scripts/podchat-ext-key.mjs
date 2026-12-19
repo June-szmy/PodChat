@@ -26,7 +26,7 @@ const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
 
 const CRED = path.join(os.homedir(), '.dsh', '.credentials.yaml');
-const BASE = (process.env.PODCHAT_BASE || 'http://127.0.0.1:2333').replace(/\/$/, '');
+const BASE = (process.env.PODCHAT_BASE || 'http://127.0.0.1:22303').replace(/\/$/, '');
 
 const HELP = `用法：node scripts/podchat-ext-key.mjs [--print | --json | --check]
 

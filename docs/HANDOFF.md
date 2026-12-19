@@ -32,7 +32,7 @@
 
 > ★ 这一段以前是 **v0.21.9 / v0.21.21 的快照**，2026-11-29 按现状重写；
 >   2026-12-02 补 v0.25.0 / v1.0.0 / v1.0.1；**2026-12-03 按 v1.1.0 重写**；**2026-12-07 按 v1.7.2 / v1.7.3**；**2026-12-08 按 v1.7.4**；**2026-12-08 晚按 v1.8.0**；**2026-12-10 按 v1.8.1**；**2026-12-10 下午按 v1.9.0**；**2026-12-10 晚按 v1.9.1**；**2026-12-11 按 v1.9.2**；**2026-12-12 按 v1.9.3**；**2026-12-13 按 v1.9.4 / v1.10.0（by 知鱼）**；**2026-12-14 按 v1.11.0（by 知鱼）**；**2026-12-18 按 v1.12.0（by 知理）**；**2026-12-19 按 v1.12.0-remote.1（by 知理）**。
-- **服务**：2333 跑 **v1.12.0-remote.1**（dist 模式，已重启）。`/api/health` = `version 1.12.0-remote.1 / design v1.12.0-remote.1 / schema 14`，
+- **服务**：22303 跑 **v1.12.0-remote.1**（dist 模式，已重启）。`/api/health` = `version 1.12.0-remote.1 / design v1.12.0-remote.1 / schema 14`，
   且带 `pid` / `port` / `instanceId`（v1.9.3 新增；便携启动器据它分辨双实例）。
   ★ 重启后 **vault 是锁的**（口令模式，KEK 只在内存），要在页面上输一次口令，agent 才能调模型。
 - **验收**：**146 套 / 4736 项全绿**、对账 0（2026-12-19 全量）。
@@ -216,18 +216,18 @@
 cd D:\PodChat
 
 # ① 确认服务在跑（schema 应该是 13 / design v1.6.0）
-(Invoke-RestMethod http://127.0.0.1:2333/api/health).schema
+(Invoke-RestMethod http://127.0.0.1:22303/api/health).schema
 #   期望：version=12, design="v1.5.0"
 
 # ② vault 是口令模式：不 unlock 的话 provider 测试会回 423（这回是真的锁着）
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:2333/api/unlock `
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:22303/api/unlock `
   -ContentType 'application/json' -Body '{"passphrase":"podchat-smoke"}'
 
 # ③ 改完代码后重建 + 重启（这两步少一步 = 跑旧代码，结果是假的）
 $env:TMP="$PWD\tmp\esbuild-tmp"; $env:TEMP=$env:TMP
 npm run build
 #   ★ Get-NetTCPConnection 在部分沙箱里会「拒绝访问」，用 netstat 兜底
-$lines = netstat -ano | Select-String ':2333\s+.*LISTENING'
+$lines = netstat -ano | Select-String ':22303\s+.*LISTENING'
 $old = ($lines | ForEach-Object { ($_ -split '\s+')[-1] } | Select-Object -First 1)
 if ($old) { Stop-Process -Id ([int]$old) -Force }
 #   ★ 必须 -WindowStyle Hidden + 重定向日志：-NoNewWindow 的子进程会跟着调用方 shell 一起死
@@ -431,7 +431,7 @@ v0.8 写 `accept-websearch` 时，假聊天端点回了普通 JSON 而不是 SSE
 
 | # | 坑 | 怎么避 |
 |---|---|---|
-| 1 | **改完代码忘了重建**，2333 上跑的还是旧 dist | 每次改完 `npm run build` + 重启，比对 `dist/server.js` 的 mtime |
+| 1 | **改完代码忘了重建**，22303 上跑的还是旧 dist | 每次改完 `npm run build` + 重启，比对 `dist/server.js` 的 mtime |
 | 2 | **`tsx` 和 `dist` 是两条路径** → schema 只拷了 `schema.sql` 时 v2+ 的表从没建过，而验收跑 tsx 永远看不出来 | 改 schema 后**必须**用 `node dist/server.js` 起一次、看 `/api/health` 的 version |
 | 3 | **mock 的脚本队列是全局的**，门控也是一次调用，会把脚本吃掉 | 每套进门 `POST /api/__mock__/clear`；建 chat 时 `gate_mode:'off'` |
 | 4 | **`migrate()` 会被跑两次** | 「只做一次」的逻辑别用「schema_version 表在不在」当判据，要用**做过的标记**在不在 |

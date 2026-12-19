@@ -21,10 +21,12 @@ if (!fs.existsSync(dbPath)) {
   process.exit(1);
 }
 
-let port = 2333;
+// remote 分支默认 22303（主线 main 是 2333）。data/.runtime.json 是两个 worktree 共用的：
+// 只有它写的是 remote 版本时才信它的端口（普通 main 开发跑在 2333，会覆盖这个文件）。
+let port = 22303;
 try {
   const rt = JSON.parse(fs.readFileSync(path.join(dataDir, '.runtime.json'), 'utf8'));
-  if (Number.isInteger(rt?.port) && rt.port > 0) port = rt.port;
+  if (Number.isInteger(rt?.port) && rt.port > 0 && String(rt?.version ?? '').includes('-remote.')) port = rt.port;
 } catch {
   /* 没在跑或运行文件损坏：仍用默认端口 */
 }

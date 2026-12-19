@@ -95,7 +95,8 @@ export function ensureDirs(): {
   return dirs;
 }
 
-export const DEFAULT_PORT = Number(process.env.PORT || 2333);
+// remote 自用分支：默认端口 22303（主线 main 保持 2333；frpc 的 localPort 指到 22303）
+export const DEFAULT_PORT = Number(process.env.PORT || 22303);
 /**
  * 默认监听地址。
  * ★ v0.10 起真正的绑定地址在 main.ts 里按「局域网模式」现算：

@@ -83,8 +83,8 @@
 | --- | --- | --- | --- |
 | APPDATA | 未设置时 configHome 回落 os.homedir()/AppData/Roaming（只对 Windows 生效） | 无 | apps/server/src/config.ts:39 |
 | DATA_DIR | 未设置时 = appRoot()/data；相对路径按 appRoot() 解析 | 无 | apps/server/src/config.ts:54 |
-| HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
-| NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
+| HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:106 |
+| NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:107 |
 | PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:46 |
 | PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1142 |
 | PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:341 |
@@ -101,5 +101,5 @@
 | PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:778 |
 | PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/core/brake-control.ts:34 |
 | PODCHAT_UTILITY_CIRCUIT_MS | 600000（毫秒） | 不小于 1000 | apps/server/src/core/utility.ts:32 |
-| PORT | 2333 | 无 | apps/server/src/config.ts:98 |
+| PORT | 22303（remote 分支默认；主线 main 为 2333） | 无 | apps/server/src/config.ts:99 |
 | XDG_CONFIG_HOME | 未设置时 configHome 回落 os.homedir()/.config（非 Windows/macOS） | 无 | apps/server/src/config.ts:41 |
