@@ -188,7 +188,8 @@
   `tool_residue` 为空；同一群静态段 `skeletonChars = 1095`、`skeletonDropped = 0`、「群聊机制」两句都在、会话标题也在。
   临时群已删。**外部通道仍只有 API 级验收**（`accept-external` 49 项），没做「真人拿 DSH 接入对话」的手测；
   交互层 39 条 2026-11-29 已过（`docs/reference/MANUAL-CHECK-20261126.md` §12）。
-- **发布**：**v1.12.0 已打包签名并发布**（GitHub release `v1.12.0` 只挂 zip；发布目录 `backups\release\v1.12.0\`，zip **79,888,159 B（76.2 MB）/ 3293 文件**，sha256 `f1528098bb31c24689971cfb24627fcd3c46540ddfea4dd6192dcf6059944e29`，签名 + 哈希校验通过，便携包验收 33/33）。
+- **发布**：**v1.13.1 已打包签名并发布**（含 v1.13.0；GitHub release `v1.13.1` 只挂 zip；发布目录 `backups\release\v1.13.1\`，zip **79,942,181 B（76.2 MB）/ 3301 文件**，sha256 `bf06dc061d70d5166a123bce347a4af4fe841dcd7055fd36118a8f2c0dcd8fd3`，签名 + 哈希校验通过，便携包验收 33/33）。
+  上一版 **v1.12.0 已打包签名并发布**（GitHub release `v1.12.0` 只挂 zip；发布目录 `backups\release\v1.12.0\`，zip **79,888,159 B（76.2 MB）/ 3293 文件**，sha256 `f1528098bb31c24689971cfb24627fcd3c46540ddfea4dd6192dcf6059944e29`，签名 + 哈希校验通过，便携包验收 33/33）。
   以下为历史发布记录：
   **v1.9.3 已打包签名并发布**（dist 已 build + 重启，150 套 / 4811 项全绿）。
   本地 `backups\release\v1.9.3\`：zip **79,126,560 B / 75.5 MB / 3061 文件**，解压 169.7 MB；
