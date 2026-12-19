@@ -90,4 +90,4 @@
 - **访问令牌 = 全部权限**：单用户，拿到令牌的人就是「你」；没有按设备撤销、没有二次验证。
 - **`Secure` 只是浏览器属性**：PodChat 看不到 TLS；「只接受 https origin」是配置校验，链路安全靠云端反代 + 端口收口。
 - 未做：多 origin / 通配符 / 路径前缀反代、主机名重写、SOCKS 代理、Tailscale / Cloudflare Tunnel 集成（以后想换入口只改 origin，不改代码）。
-- 真机手测（iPhone / Android 蜂窝 + 自带 VPN 不影响）尚未做；云端、HTTPS、wss、Secure cookie 已在本机经公网入口实测通过，真手机留待六月。
+- 真机手测：2026-12-19 手机实测通过（六月反馈「手机远程能用了」）；云端、HTTPS、wss、Secure cookie 也已在本机经公网入口实测通过。

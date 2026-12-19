@@ -2,7 +2,7 @@
 
 > by 知理 · 2026-12-19 · 对应 v1.12.0-remote.1 远程访问模式（`remote` 自用分支；工作目录 `D:\PodChat-remote`；主线 `D:\PodChat` 在 `main` v1.12.0，不含远程）
 > 拓扑：手机 → `https://34.84.231.214`（443）→ 云服务器 Caddy（Let's Encrypt IP 证书）→ `127.0.0.1:1967`（frps）→ frp 隧道 → 家里 `frpc` → `127.0.0.1:2333`（PodChat）
-> 当前状态（2026-12-19 02:20 已部署）：Caddy 2.11.9 + frps + 本机 frpc 已按本文件 §1~§4 配好，PodChat 已启用 `https://34.84.231.214`；HTTPS / WSS / Secure cookie 已实测。真手机手测未做。下面 §1~§4 留作复现步骤，实做记录见 §7。
+> 当前状态（2026-12-19 02:20 已部署）：Caddy 2.11.9 + frps + 本机 frpc 已按本文件 §1~§4 配好，PodChat 已启用 `https://34.84.231.214`；HTTPS / WSS / Secure cookie 已实测。真手机手测已通过（六月 2026-12-19 反馈：手机远程能用了）。下面 §1~§4 留作复现步骤，实做记录见 §7。
 
 ## 0. 前置条件
 
@@ -107,7 +107,7 @@ remotePort = 1967
 - `frps.toml` 追加 `proxyBindAddr = "127.0.0.1"`、`transport.tls.force = true`（原 `auth.method/token` 未改，token 不在文档里）。重启后 `ss` 见 `127.0.0.1:1967` 与 `*:7000`；1967 从家里打不开。
 - 本机 `G:\frp\frpc.toml`：新增 `auth.method/token`（沿用云端现有 token）与 `transport.tls.enable = true`；proxy 名改为 `podchat-web`，`type=tcp`、`localPort=2333`、`remotePort=1967`。frpc 用 `Start-Process ... -WindowStyle Hidden` 从 `G:\frp` 启动（本轮 pid 25768），日志 `G:\frp\frpc.out.log` / `frpc.err.log`，登录成功并 `start proxy success`。
 - PodChat：`remote.access` 已写入本机 `data\app.db`，`enabled=true active=true origin=https://34.84.231.214`；服务从 `D:\PodChat-remote\dist\server.js` 跑 **v1.12.0-remote.1**（schema 14），已重启并解锁 vault。实做验证：HTTPS `/api/health` 无令牌 401、带 Bearer 200（`local:false`）；`/api/lan/required` → `required:true,remote:true`；`POST /api/lan/auth` 200 且 `Set-Cookie … Secure`；`wss://34.84.231.214/ws` 带 cookie+Origin 101 并收到 `hello`，错 scheme / 错 host Origin 403，无凭证 401；`/api/files/open` 403；`/api/__mock__/calls` 404；`https://34.84.231.214/` 200 SPA。
-- **未做**：真手机手测（蜂窝 + 挂 Google VPN）还没做；没打包 / 没 GitHub release。`frps` 的 7000 仍对公网（已有 token + TLS；token 是旧值且较短，后续可换强随机串或限来源 IP）；本机 frpc 是普通进程不是服务，重启电脑后需重新起（`G:\frp\run.ps1` 或上面的 Start-Process）。
+- **真手机手测已通过**（2026-12-19 六月反馈：手机远程能用了）；未打包、没 GitHub release。`frps` 的 7000 仍对公网（已有 token + TLS；token 是旧值且较短，后续可换强随机串或限来源 IP）；本机 frpc 是普通进程不是服务，重启电脑后需重新起（`G:\frp\run.ps1` 或上面的 Start-Process）。
 
 ## 8. 令牌找回（本机控制台入口，2026-12-19 补）
 
