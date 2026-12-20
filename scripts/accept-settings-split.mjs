@@ -20,6 +20,7 @@ import { readTree } from './lib/source.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DIR = 'apps/web/src/components/settings';
+const AGENTS_DIR = `${DIR}/agents`;
 const STUB = 'apps/web/src/components/Settings.tsx';
 
 const results = [];
@@ -32,6 +33,11 @@ const baseline = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/se
 const tree = readTree(DIR);
 const files = fs.readdirSync(path.join(ROOT, DIR)).filter((n) => n.endsWith('.tsx')).sort();
 const read = (n) => fs.readFileSync(path.join(ROOT, DIR, n), 'utf8');
+const agentsDirPath = path.join(ROOT, AGENTS_DIR);
+const agentsFiles = fs.existsSync(agentsDirPath)
+  ? fs.readdirSync(agentsDirPath).filter((n) => n.endsWith('.tsx')).sort()
+  : [];
+const readAgentSub = (n) => fs.readFileSync(path.join(agentsDirPath, n), 'utf8');
 
 // ---------- ① 目录结构 ----------
 console.log('\n--- ① 目录结构 ---');
@@ -44,10 +50,16 @@ console.log('\n--- ① 目录结构 ---');
   ok('①-5 壳里 re-export 了 Settings', /export \{ Settings \} from '\.\/settings\/index\.tsx';/.test(stub));
   ok('①-6 壳里 re-export 了 ChatEditPanel（聊天区在用它）', /export \{ ChatEditPanel \} from '\.\/settings\/ChatEditPanel\.tsx';/.test(stub));
   ok('①-7 CSS 仍在原处（没跟着搬走）', fs.existsSync(path.join(ROOT, 'apps/web/src/components/Settings.module.css')));
-  ok('①-8 每个文件都带 Created/Produced 两行文件头', files.every((n) => {
-    const t = read(n);
-    return /Created by Zhili/.test(t) && /Executive Produced by June/.test(t);
-  }));
+  ok('①-8 每个文件（含 settings/agents/*.tsx）都带 Created/Produced 两行文件头',
+    files.every((n) => {
+      const t = read(n);
+      return /Created by Zhili/.test(t) && /Executive Produced by June/.test(t);
+    }) &&
+    agentsFiles.every((n) => {
+      const t = readAgentSub(n);
+      return /Created by Zhili/.test(t) && /Executive Produced by June/.test(t);
+    }),
+  );
 }
 
 // ---------- ② 47 个声明一个不少 ----------
@@ -102,10 +114,11 @@ console.log('\n--- ④ 跨文件引用 ---');
   for (const n of files) {
     const t = read(n);
     for (const m of t.matchAll(/import \{ ([^}]+) \} from '(\.\/[^']+)';/g)) {
-      const names = m[1].split(',').map((s) => s.trim()).filter(Boolean);
-      const target = m[2].slice(2); // './X.tsx' → 'X.tsx'
-      if (!files.includes(target)) { bad.push(`${n}: 目标文件不存在 ${target}`); continue; }
-      const targetSrc = read(target);
+      const names = m[1].split(',').map((s) => s.trim().replace(/^type\s+/, '')).filter(Boolean);
+      const target = m[2].slice(2); // './X.tsx' → 'X.tsx', './agents/X.tsx' → 'agents/X.tsx'
+      const targetPath = path.join(ROOT, DIR, target);
+      if (!fs.existsSync(targetPath)) { bad.push(`${n}: 目标文件不存在 ${target}`); continue; }
+      const targetSrc = fs.readFileSync(targetPath, 'utf8');
       for (const name of names) {
         if (!new RegExp(`export (?:async )?(?:function|const|type|interface)\\s+${name}\\b`).test(targetSrc)) bad.push(`${n}: ${target} 没导出 ${name}`);
       }
@@ -124,9 +137,12 @@ console.log('\n--- ④ 跨文件引用 ---');
 // ---------- ⑤ 尺寸与变异 ----------
 console.log('\n--- ⑤ 尺寸与「能红」 ---');
 {
-  const lines = files.map((n) => ({ n, l: read(n).split(/\r?\n/).length }));
+  const lines = [
+    ...files.map((n) => ({ n, l: read(n).split(/\r?\n/).length })),
+    ...agentsFiles.map((n) => ({ n: `agents/${n}`, l: readAgentSub(n).split(/\r?\n/).length })),
+  ];
   const biggest = lines.reduce((a, b) => (b.l > a.l ? b : a));
-  ok('⑤-1 最大的单文件 ≤ 900 行（拆前是 5029）', biggest.l <= 900, `${biggest.n}=${biggest.l}`);
+  ok('⑤-1 最大的单文件（含 settings/agents/*.tsx）≤ 900 行（拆前是 5029）', biggest.l <= 900, `${biggest.n}=${biggest.l}`);
   ok('⑤-2 总行数不超过拆前的 1.5 倍（引用/头注释的合理膨胀）', tree.split(/\r?\n/).length <= 5029 * 1.5, `${tree.split(/\r?\n/).length} 行`);
   // 变异 1：从 tree 里删掉一条渲染分支 → 分支数变 10
   const index = read('index.tsx');
