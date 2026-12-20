@@ -8,7 +8,7 @@
 
 ## v1.15.1 · 2026-12-20
 
-修复 Google Cloud Vertex AI 端点拉取模型列表 404（by 知鱼；快车道实机排障小修）：真实 GCP Vertex AI 的 `publishers.models.list` 接口不带 `/projects/<project>/locations/<location>` 且仅在 `v1beta1` 可用，在 `apps/server/src/providers/gemini.ts` 新增导出 `resolveGeminiListModelsBase(apiBase)` 仅在 `listModels()` 内将带项目/区域的 Vertex publisher 路径及 `aiplatform.googleapis.com` 下无项目 `/v1/publishers/<pub>` 规范化为 `/v1beta1/publishers/<pub>`（`stream()` / `vision` 仍走原 `normalizeGeminiApiBase`），Vertex 列表翻页上限由 3 页扩至 10 页并将 `gemini-*` 稳定置顶；`scripts/accept-google-adc-oauth2.mjs` 新增 #24 断言（23→24 项）并同步 `scripts/accept-provider-gemini.mjs`。全量 153 套 4862 项全绿；schema 不变 v14；已实机验证真实 GCP Service Account 拉出 39 个模型；暂未重新打包发版。
+修复 Google Cloud Vertex AI 端点拉取模型列表 404（by 知鱼；快车道实机排障小修）：真实 GCP Vertex AI 的 `publishers.models.list` 接口不带 `/projects/<project>/locations/<location>` 且仅在 `v1beta1` 可用，在 `apps/server/src/providers/gemini.ts` 新增导出 `resolveGeminiListModelsBase(apiBase)` 仅在 `listModels()` 内将带项目/区域的 Vertex publisher 路径及 `aiplatform.googleapis.com` 下无项目 `/v1/publishers/<pub>` 规范化为 `/v1beta1/publishers/<pub>`（`stream()` / `vision` 仍走原 `normalizeGeminiApiBase`），Vertex 列表翻页上限由 3 页扩至 10 页并将 `gemini-*` 稳定置顶；`scripts/accept-google-adc-oauth2.mjs` 新增 #24 断言（23→24 项）并同步 `scripts/accept-provider-gemini.mjs`。全量 153 套 4862 项全绿；schema 不变 v14；已实机验证真实 GCP Service Account 拉出 39 个模型；已打包签名并发布（GitHub release `v1.15.1` 只挂 zip）。
 
 ## v1.15.0 · 2026-12-20
 
