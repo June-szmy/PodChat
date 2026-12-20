@@ -1,6 +1,7 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-20**（by 知鱼 · v1.14.1：新增 `handoff/HANDOFF-20261220-v1.14.1.md` / `changelogs/CHANGELOG-v1.14.1.md`；卫生与结构插空批：`AgentsTab` 拆解为 482 行 + `settings/agents/` 子组件与纯函数层、冲突表情组告警筛选改名、群顶栏「跟随全局」轻徽章、`dto.formatAgentDisplayName` 统一外部 Agent 标注、`RISK-ASSERTIONS` `#52~#59` 合并与过时文档核销）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-20**（by 知鱼 · v1.15.0：新增 `handoff/HANDOFF-20261220-v1.15.0.md` / `changelogs/CHANGELOG-v1.15.0.md`；Google Cloud ADC / OAuth2 认证模式：`providers/google-auth.ts` 零新依赖换票与上锁竞态防线、无环 `providers/config.ts`、`outbound.ts` `'oauth_token'` 代理兼容、`gemini.ts` `resolveHeaders` 四入口与 Vertex 404 不误报、前端 `ProvidersTab` + `gemini-auth-helpers.ts` 与 `CONFIG.md` 同步）
+> 上一轮（**v1.14.1**）：新增 `handoff/HANDOFF-20261220-v1.14.1.md` / `changelogs/CHANGELOG-v1.14.1.md`；卫生与结构插空批：`AgentsTab` 拆解为 482 行 + `settings/agents/` 子组件与纯函数层、冲突表情组告警筛选改名、群顶栏「跟随全局」轻徽章、`dto.formatAgentDisplayName` 统一外部 Agent 标注、`RISK-ASSERTIONS` `#52~#59` 合并与过时文档核销
 > 上一轮（**v1.14.0**）：新增 `handoff/HANDOFF-20261220-v1.14.0.md` / `changelogs/CHANGELOG-v1.14.0.md` / `handoff/HANDOFF-20261220-roadmap-design-signoff.md` / `design/20261220/DESIGN-20261220-*.md`（7 份）/ `reviews/20261220/REVIEW-20261220-roadmap-v1.14-to-v1.19.md`；归档文件夹删除整个已归档会话、删除态锁与 `brakeEpoch` 保留、群级记忆级联、归档 `0→1` 中止、`reflect`/`summarize` TOCTOU 复验、`/wait` `chat_gone` 早退与前端退避
 > 上一轮（**v1.13.1**）：新增 `handoff/HANDOFF-20261219-v1.13.1.md` / `changelogs/CHANGELOG-v1.13.1.md` / `plans/20261219/PLAN-20261219-v1.13.1.md` / `reviews/20261219/REVIEW-20261219-v1.13.1.md`；排障修补与气泡时间调整：上下文去重与前缀稳定、原生 Gemini/Anthropic 合并换行、纯表情头像与 `me` 同步、旧归档段按需拉取/翻页/WS 隔离与计数统一、气泡时间 `HH:MM:SS` + 悬停 `MM-DD HH:MM:SS`
 > 上一轮（**v1.13.0**）：新增 `handoff/HANDOFF-20261219-v1.13.0.md` / `changelogs/CHANGELOG-v1.13.0.md`；设计 `design/20261219/DESIGN-20261219-provider-adapters-draft.md`（v3.1 定稿）/ 评审 `reviews/20261219/REVIEW-20261219-provider-adapters.md`；Gemini / Anthropic 原生 Provider Adapter 补全、`openai-compat` `thought_signature` 透传、`cost.ts` 缓存写扣减修正、原生 Vision、搜索超时与路径提示
@@ -58,7 +59,10 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261220-v1.14.1.md`** | ★★ **最新交接**（by 知鱼）：卫生与结构插空批 —— `AgentsTab` 拆解为 482 行 + `settings/agents/` 子组件与纯函数层、冲突表情组告警筛选与一键改名、群顶栏「跟随全局」可点击轻徽章、`dto.formatAgentDisplayName` 统一外部 Agent 标注、`RISK-ASSERTIONS` `#52~#59` 合并与文档核销；全量 152 套 4838 项 |
+| **`handoff/HANDOFF-20261220-v1.15.0.md`** | ★★ **最新交接**（by 知鱼）：Google Cloud ADC / OAuth2 认证模式 —— `providers/google-auth.ts` 零新依赖 RS256 JWT / `refresh_token` / 受控 `adc_file`、全量凭据指纹与代际号防上锁竞态、无环 `providers/config.ts`、`outbound.ts` `'oauth_token'` 代理兼容、`gemini.ts` `resolveHeaders` 四入口与 Vertex 404 不误报、非 `api_key` fail-closed 脱敏、前端 `ProvidersTab` + `gemini-auth-helpers.ts`；全量 153 套 4861 项 |
+| **`changelogs/CHANGELOG-v1.15.0.md`** | v1.15.0 逐项说明（by 知鱼：Google Cloud ADC / OAuth2 认证模式、无环 `config.ts`、`accept-google-adc-oauth2` 23 项与升级提示） |
+| **`design/20261220/DESIGN-20261220-google-adc-oauth2-draft.md`** | v1.15.0 设计方案（**v2.1 定稿 + 已落地**，by 知鱼）：OAuth2 / ADC 认证层、全量凭据指纹、`cacheGeneration` 防上锁竞态、单飞缓存与出站代理兼容 |
+| **`handoff/HANDOFF-20261220-v1.14.1.md`** | 上一份交接（v1.14.1，by 知鱼）：卫生与结构插空批 —— `AgentsTab` 拆解为 482 行 + `settings/agents/` 子组件与纯函数层、冲突表情组告警筛选与一键改名、群顶栏「跟随全局」可点击轻徽章、`dto.formatAgentDisplayName` 统一外部 Agent 标注、`RISK-ASSERTIONS` `#52~#59` 合并与文档核销；全量 152 套 4838 项 |
 | **`changelogs/CHANGELOG-v1.14.1.md`** | v1.14.1 逐项说明（by 知鱼：B1/B5/E1/E2/B3/B4 改动详情、`accept-v1141-hygiene` 12 项与升级提示） |
 | **`handoff/HANDOFF-20261220-v1.14.0.md`** | 上一份交接（v1.14.0，by 知鱼）：归档文件夹删除整个已归档会话、`deletingChats` 锁与 `brakeEpoch` 保留、群级记忆级联硬删、归档 `0→1` 精确中止、`reflect`/`summarize` 事务复验防 TOCTOU、`/wait` `chat_gone` 早退与前端退避；全量 151 套 4826 项 |
 | **`changelogs/CHANGELOG-v1.14.0.md`** | v1.14.0 逐项说明（by 知鱼：归档文件夹删除整个已归档会话、在途中止、TOCTOU 消除、数据保留边界与升级提示） |

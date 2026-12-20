@@ -77,12 +77,13 @@
 | vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:68 |
 | vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:69 |
 
-## ③ 环境变量（process.env，22 个）
+## ③ 环境变量（process.env，25 个）
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
 | APPDATA | 未设置时 configHome 回落 os.homedir()/AppData/Roaming（只对 Windows 生效） | 无 | apps/server/src/config.ts:39 |
 | DATA_DIR | 未设置时 = appRoot()/data；相对路径按 appRoot() 解析 | 无 | apps/server/src/config.ts:54 |
+| GOOGLE_APPLICATION_CREDENTIALS | 空（仅 Gemini adc_file 的 env 模式按此路径读取本机 ADC JSON） | 无 | apps/server/src/providers/google-auth.ts:475 |
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
 | PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:46 |
@@ -90,16 +91,18 @@
 | PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:341 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
 | PODCHAT_GREP_TOTAL_MS | 20000（毫秒） | 大于 0；否则回落 20000 | apps/server/src/core/grepfile.ts:35 |
+| PODCHAT_ISOLATED_TEST | 关；只认 1（测试隔离门禁，非 1 时忽略测试换票 URL 覆盖） | 无 | apps/server/src/providers/google-auth.ts:466 |
 | PODCHAT_KEY_IN_DATA | 关；只认 1 | 无 | apps/server/src/config.ts:38 |
 | PODCHAT_LAN_STRICT_LOOPBACK | 关；只认 1 | 无 | apps/server/src/api/routes/lan.ts:14 |
 | PODCHAT_MOCK_CHUNK_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:231 |
 | PODCHAT_MOCK_DELAY_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:183 |
 | PODCHAT_NO_BROWSER | 开浏览器；只认 1 才不打开 | 无 | scripts/portable/launcher.mjs:168 |
-| PODCHAT_NO_PROXY | 空（逗号分隔主机/后缀/IPv4 CIDR 豁免列表；默认不继承系统 NO_PROXY） | 无（仅支持 IPv4 CIDR，其余 / 项保守忽略并打一次性 WARN） | apps/server/src/core/outbound.ts:777 |
+| PODCHAT_NO_PROXY | 空（逗号分隔主机/后缀/IPv4 CIDR 豁免列表；默认不继承系统 NO_PROXY） | 无（仅支持 IPv4 CIDR，其余 / 项保守忽略并打一次性 WARN） | apps/server/src/core/outbound.ts:778 |
 | PODCHAT_PDF_TIMEOUT_MS | 30000（毫秒） | 大于 0；否则回落 30000 | apps/server/src/core/pdftext.ts:32 |
-| PODCHAT_PROXY | 空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN） | 仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连 | apps/server/src/core/outbound.ts:776 |
-| PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:778 |
+| PODCHAT_PROXY | 空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN） | 仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连 | apps/server/src/core/outbound.ts:777 |
+| PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:779 |
 | PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/core/brake-control.ts:47 |
+| PODCHAT_TEST_OAUTH_TOKEN_URL | 空（仅 PODCHAT_ISOLATED_TEST=1 时生效，覆写 Google OAuth2 换票地址） | 无 | apps/server/src/providers/google-auth.ts:467 |
 | PODCHAT_UTILITY_CIRCUIT_MS | 600000（毫秒） | 不小于 1000 | apps/server/src/core/utility.ts:32 |
 | PORT | 2333 | 无 | apps/server/src/config.ts:98 |
 | XDG_CONFIG_HOME | 未设置时 configHome 回落 os.homedir()/.config（非 Windows/macOS） | 无 | apps/server/src/config.ts:41 |

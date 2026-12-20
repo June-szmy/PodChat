@@ -376,15 +376,26 @@
 | 1 | **存量 `kind='gemini'` 配 `/openai` URL 升级即 fail-closed 报 `CONFIG`** | 此前按「P1 暂按兼容端点走」建的 `kind='gemini'` 若 URL 指向 `.../openai`，发请求前即拒并提示改法 | 避免静默猜测改写路径或发错端点 404；前端同步给黄色警示与一键切换 |
 | 2 | **`providerBlocks` 仅活在单 turn 内存，不落库** | 跨 turn 续写或重启恢复后不复用前序思考签名；同 turn 多跳工具循环（含 `maxTokensLimit` 重试）内完整保留 | 思考签名与原始思考块体积大且仅用于同一轮次内工具回灌；保持 schema v14 不变 |
 | 3 | **反思模型维持 v0.19 固定主档口径（C17）** | 即使配置了用途档（`pickUtility('summary')`），`reflect.ts` 仍用主档模型 | 经评审与六月确认维持 v0.19 旧决定，避免廉价模型往长期记忆写空话或操作流水 |
-| 4 | **OpenAI Responses / Azure / Vertex OAuth（ADC）与 Interactions API 未含在本版** | 当前专用原生 adapter 为 `openai-compat` / `anthropic` / `gemini`（含 AI Studio 与 Google Cloud Gemini 平台 API 密钥 `.../publishers/google` 路径）/ `ollama` / `mock` | 聚焦静态 API 密钥协议，OAuth/ADC 与其余协议留待后续评估 |
+| 4 | **OpenAI Responses / Azure / Vertex OAuth（ADC）与 Interactions API 未含在本版** | 当前专用原生 adapter 为 `openai-compat` / `anthropic` / `gemini`（含 AI Studio 与 Google Cloud Gemini 平台 API 密钥 `.../publishers/google` 路径）/ `ollama` / `mock` | 聚焦静态 API 密钥协议，OAuth/ADC 与其余协议留待后续评估（注：Google Cloud ADC / OAuth2 已于 v1.15.0 落地，见下节） |
+
+---
+
+## 二·二十二、v1.15.0 新增的边界（2026-12-20 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **不做 GCE / Cloud Run Metadata Server 探测（`169.254.169.254`）** | 仅支持显式导入 Service Account JSON、Authorized User ADC JSON 与受控本机 `adc_file`，不自动探测云主机元数据端点 | `outbound.ts` 对 `169.254.169.254` 按非回环地址处理可能误走代理；桌面端盲探慢且引入 SSRF 风险 |
+| 2 | **不做浏览器交互式 OAuth2 登录流** | 不提供在 PodChat 内点击跳转 Google 网页授权登录的流程，需导入凭据 JSON 或通过本机 `gcloud auth application-default login` 生成 ADC 文件 | 桌面单机应用无公网回调服务与 OAuth 应用审核流程，避免维护本地临时回调端口与客户端密钥 |
+| 3 | **`adc_file` 仅支持 `env` 与 `gcloud_default` 两受控来源** | `env` 读取 `GOOGLE_APPLICATION_CREDENTIALS`，`gcloud_default` 读取平台默认位置（Windows `%APPDATA%\gcloud\application_default_credentials.json`，POSIX 优先 `XDG_CONFIG_HOME`）；传入任意自定义文件路径返 `400` | 保持默认零外部文件读取，并防止经配置接口读取任意本机文件 |
+| 4 | **真实 GCP 外网 Vertex AI 端点与浏览器 UI 待实机手测** | 本地 `accept-google-adc-oauth2`（23 项）使用本地 mock OAuth2 / Vertex / HTTP 代理桩验证全链逻辑，尚未在真实 GCP 外网环境完成 SA / gcloud ADC 实机换票与浏览器交互手测 | 自动化验收须保持零外网依赖与可复现，真实云端端点与浏览器交互需在实机环境核验 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 152 套 / 4838 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「152 套 / 4838 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 153 套 / 4861 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「153 套 / 4861 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

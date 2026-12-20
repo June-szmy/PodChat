@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.14.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.15.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-20（沿用知理整理版）
+
+## v1.15.0 · 2026-12-20
+
+Google Cloud ADC / OAuth2 认证模式（by 知鱼；DESIGN v2.1 定稿，小克/小白/小嘎 3/3「能」、阻塞 0，六月 2026-12-20 A3 按默认拍板）：零 DB schema 变更、零新增运行时依赖，新增 `providers/google-auth.ts` 实现 `service_account`（`node:crypto` RS256 JWT 签发）、`adc_authorized_user`（`refresh_token` 换票）与受控 `adc_file`（仅 `env` / `gcloud_default` 两枚举，Windows 读 `APPDATA`、POSIX 优先 `XDG_CONFIG_HOME`），引入全量凭据指纹 `credentialFingerprint`、单调代际号 `cacheGeneration`、单飞取消隔离、写回/401 前三重复验（`!locked && gen && fp`）与 `token_uri` 硬锁白名单（`PODCHAT_TEST_OAUTH_TOKEN_URL` 仅在 `PODCHAT_ISOLATED_TEST==='1'` 生效），并拆出无环 `providers/config.ts` 根治 `gemini.ts → google-auth.ts → providers/index.ts` ESM TDZ 循环依赖；`core/outbound.ts` 新增 `OutboundPurpose` / `API_STRICT_PURPOSES` 的 `'oauth_token'` 并满足 AST C6 内联超时；`crypto/vault.ts`（`lock()`/`changePassphraseLocked()`）与 `api/routes/providers.ts`（`PUT`/`DELETE`）挂接 `invalidateGoogleTokenCache`；`providers/gemini.ts` 将 `headers()` 升异步 `resolveHeaders()` 覆盖 `stream`、`vision`、`listModels`、`test`（含未输出 chunk 前 401 单次刷新、Vertex 404 必返 `ok:false` 并明示令牌获取成功、`VaultLockedError` 透传 423）；`/api/providers` 与 `/api/bootstrap` 严格按 `authMode` 分支，非 `api_key` 与未知 `authMode` 一律 fail-closed 禁调 `maskSecret`；前端 `ProvidersTab.tsx`（672 行，零增顶层声明）与纯函数 `settings/providers/gemini-auth-helpers.ts` 补齐认证模式切换、JSON 文件导入与只读预览、受控 `adc_file`、`Quota Project ID`/`Scopes`、Vertex Base URL 一键填充及卡片不误显「无 key」；同步 `gen-config-doc.mjs`/`accept-config-doc.mjs`/`CONFIG.md`。新增 `accept-google-adc-oauth2`(23)，全量 153 套 4861 项；schema 不变 v14。待真实 GCP 外网 Vertex AI 与浏览器 UI 手测；暂未打包发版。
 
 ## v1.14.1 · 2026-12-20
 

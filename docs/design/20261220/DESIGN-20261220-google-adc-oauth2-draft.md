@@ -1,7 +1,7 @@
 # DESIGN：v1.15.0 Google Cloud ADC / OAuth2 认证模式
 
 > 基线：**v1.13.1 / schema v14 / 150 套 4811 项全绿、对账 0**（2026-12-20 03:48 实测）
-> 状态：**v2.1 已定稿（2026-12-20 12:55 · 六月 A3 按默认拍板，待对应轮次回「开工」）**（小克/小白/小嘎 3/3「能」、阻塞项 0；评审记录 → [`REVIEW-20261220-roadmap-v1.14-to-v1.19.md`](../../reviews/20261220/REVIEW-20261220-roadmap-v1.14-to-v1.19.md)）
+> 状态：**已于 v1.15.0 落地验收（2026-12-20 · 153 套 / 4861 项全绿）**（v2.1 定稿，六月 A3 按默认拍板；小克/小白/小嘎 3/3「能」、阻塞项 0；评审记录 → [`REVIEW-20261220-roadmap-v1.14-to-v1.19.md`](../../reviews/20261220/REVIEW-20261220-roadmap-v1.14-to-v1.19.md)）
 > 六月原话（2026-12-19 新增 TODO）：「给 PodChat 增加 Google Cloud ADC（Application Default Credentials）/ OAuth2 认证模式，支持 Vertex AI / Google Cloud Gemini 平台除 API Key 外的 OAuth2 / 服务账号 / ADC 令牌获取与自动刷新（动之前先出设计稿，评估凭据安全存储、token 缓存与出站 `outbound.ts` 代理兼容）。」
 > by 知鱼 · 生成于 2026-12-20 04:18 · 更新于 2026-12-20 05:06（v2）
 
@@ -178,3 +178,4 @@ flowchart TD
 
 - **v1（2026-12-20 04:18 · by 知鱼）**：初稿。
 - **v2（2026-12-20 05:06 · by 知鱼）**：按首轮三方评审全部阻塞项修订，**§0.1 / §0.2 / §2 / §3.1 / §3.2 / §3.3 / §5 同步**：① 新增 `cacheGeneration` 代际号 + 写回前 `!locked && gen && fp` 复验彻底堵死 Vault 上锁与在途换票/401 重试竞态；② 精确定义全量凭据内容 `credentialFingerprint`；③ 修正 `test()` Vertex 404 必返 `ok: false`（不误报绿灯）；④ 补齐非隔离态忽略测试钩子、Windows `APPDATA` 路径与未知 `authMode` fail-closed；⑤ 验收补齐上锁竞态、换私钥指纹失效、本地真实代理桩并明标真实 GCP 外网手测边界。
+- **v2.1 / 落地记录（2026-12-20 · by 知鱼）**：已于 `v1.15.0` 完整落地并验收通过（新增 `scripts/accept-google-adc-oauth2.mjs` 23 项，全量 `153 套 / 4861 项` 全绿、`accept-count` 0 漂、`check-promises` 0 新增违规）；实施期间顺带拆出无环 `apps/server/src/providers/config.ts` 根治 `gemini.ts → google-auth.ts → providers/index.ts` ESM TDZ 循环依赖；真实 GCP 外网 Vertex AI 端点与浏览器 UI 待实机手测。

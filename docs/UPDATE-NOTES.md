@@ -1,7 +1,15 @@
 # PodChat 更新日志
 
-> 每一版多了什么、修了什么。当前版本 **v1.14.1**。
+> 每一版多了什么、修了什么。当前版本 **v1.15.0**。
 > by 知鱼 · 2026-12-20
+
+## v1.15.0 · 2026-12-20
+
+为 Gemini 原生供应商新增 Google Cloud ADC / OAuth2 认证模式，支持导入加密存储的服务账号 JSON、Authorized User ADC JSON 或选用受控本机 ADC 文件获取并自动刷新 Bearer 令牌，统一覆盖对话流式、识图、模型列表与连通性测试（数据库 schema 保持 v14 不变）。
+
+- **Gemini 供应商新增三种 OAuth2 / ADC 认证模式**：在「设置 → 供应商」选择 Gemini 类型后，除原有 API Key 模式外，还可切换为「Service Account JSON（加密导入）」「Authorized User ADC JSON（加密导入）」或「本机 ADC 文件（受控来源）」，支持导入 `.json` 文件或粘贴凭据并即时预览只读元信息（服务账号邮箱、项目 ID、Quota Project ID），原有 API Key 模式保持默认不变。
+- **零新依赖令牌自动刷新与代理兼容**：服务端内置 RS256 JWT 签发与 `refresh_token` 换票，支持内存单飞并发去重、临期自动刷新与 401 自动刷新重试一次，所有换票请求统一经出站代理层发送（支持按供应商覆盖代理）；Vault 上锁、改密或更新/删除供应商时立即作废内存令牌缓存。
+- **Vertex AI URL 填充助手与连通性明确提示**：设置表单提供按 Project ID 与 Region 一键填充 Vertex AI publisher URL 的辅助按钮（`base_url` 保持唯一真源），并支持填写 `Quota Project ID` 与 `Scopes`；测试 Vertex AI 端点遇 404 时明确提示 OAuth2 令牌获取已成功，不会将 404 误报为连通。
 
 ## v1.14.1 · 2026-12-20
 
