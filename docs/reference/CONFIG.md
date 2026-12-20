@@ -86,8 +86,8 @@
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
 | PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:46 |
-| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1143 |
-| PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:340 |
+| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1146 |
+| PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:341 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
 | PODCHAT_GREP_TOTAL_MS | 20000（毫秒） | 大于 0；否则回落 20000 | apps/server/src/core/grepfile.ts:35 |
 | PODCHAT_KEY_IN_DATA | 关；只认 1 | 无 | apps/server/src/config.ts:38 |
@@ -99,7 +99,7 @@
 | PODCHAT_PDF_TIMEOUT_MS | 30000（毫秒） | 大于 0；否则回落 30000 | apps/server/src/core/pdftext.ts:32 |
 | PODCHAT_PROXY | 空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN） | 仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连 | apps/server/src/core/outbound.ts:776 |
 | PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:778 |
-| PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/core/brake-control.ts:34 |
+| PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/core/brake-control.ts:47 |
 | PODCHAT_UTILITY_CIRCUIT_MS | 600000（毫秒） | 不小于 1000 | apps/server/src/core/utility.ts:32 |
 | PORT | 2333 | 无 | apps/server/src/config.ts:98 |
 | XDG_CONFIG_HOME | 未设置时 configHome 回落 os.homedir()/.config（非 Windows/macOS） | 无 | apps/server/src/config.ts:41 |

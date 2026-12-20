@@ -1,10 +1,18 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.13.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.14.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-19（沿用知理整理版）
+> by 知鱼 · 2026-12-20（沿用知理整理版）
+
+## v1.14.1 · 2026-12-20
+
+卫生与结构插空批（by 知鱼；DESIGN §A v3.1 定稿，3 轮小克/小白/小嘎 3/3「能」、阻塞 0，六月 2026-12-20 A7 拍板）：B1 拆解 `AgentsTab.tsx`（896→482 行并删废弃注释）为 `settings/agents/AgentProfileForm.tsx`（213 行）、`AgentModelTierCards.tsx`（416 行）与零 DOM 纯函数 `agent-form-helpers.ts`（`buildAgentSavePayload` / `applyUtilityTierSelection`），同步更新 `accept-settings-split`（覆盖 `settings/agents/*.tsx` 与统一 `<=900` 行红线，`settings-decls.json` 47 项零漂）与 `accept-v113-ui-and-small` 指向；B5 `StickerTab.tsx` 接入 `GET /api/stickers` 的 `conflict` 字段，提供顶部告警条、「仅看冲突 / 查看全部」筛选切换（仅看冲突时跨组汇总并禁拖拽、冲突清零自动退回）、冲突卡片红徽章与「去改名」一键聚焦；E1 `ChatView.tsx` 群顶栏成员数旁对 `rules_mode === 'inherit'` 展示可点击「跟随全局」轻徽章直达群规则设置；E2 `core/dto.ts` 抽出 `formatAgentDisplayName(agent)`（外部返 `【<name>·外部】`）并由 `context.ts`/`summarize.ts`/`reflect.ts` 三处统一调用；B3/B4 合并 `RISK-ASSERTIONS-v0.21.12.md` `#52~#59` 进主表（总计 59 条），清理 `todo/TODO.md` 过时项并修正 `HANDOFF.md`/`KNOWN-ISSUES.md` 旧快照。新增 `accept-v1141-hygiene`(12)，全量 152 套 4838 项；schema 不变 v14。待实机 UI 手测（`wait` 工具层两格实测延后至动 DSH 插件前）；暂未打包发版。
+
+## v1.14.0 · 2026-12-20
+
+归档文件夹删除整个已归档会话（by 知鱼；DESIGN v3.1 定稿，3 轮小克/小白/小嘎 3/3「能」、阻塞 0，六月 2026-12-20 A2 拍板）：`brake-control.ts` 新增 `deletingChats` 锁原语、`isChatBraked`（覆盖 29 处调用点）在删除态/缺失时纯同步返 `true` 且生产删除路径不再调 `dropBrakeEpoch`；`repo.ts` 的 `deleteChat(id)` 在同事务内先级联删群级记忆（`owner_kind='group'` 及 FTS/revisions/vectors，不动 `agent`/`user` 记忆）再删既有 7 表，保留 `cost_ledger`/`vision_cache`/`data/blobs/`/`data/avatars/`；`routes/chats.ts` 补齐 `DELETE /api/chats/:id` 的 `409 DELETE_IN_PROGRESS`、`404 NOT_FOUND`、`?archivedOnly=1`（`409 CHAT_NOT_ARCHIVED`）、`bumpBrakeEpoch` + `abortChatActivity` + `deleteChat` + `dropStickerWindow` + `chats_changed` 广播，`PUT /api/chats/:id` 归一化 `archived`（非法返 `400 INVALID_ARCHIVED`）且仅 `0→1` 中止在途，写/重试/续写/开轮与外部写入删除中统一拒 `409 DELETE_IN_PROGRESS`；`reflect.ts`/`summarize.ts` 改为 LLM 返回后在 `BEGIN IMMEDIATE` 事务首句复验 `chats`（与 `sessions`）消除 TOCTOU；`api/ext.ts` 的 `/wait` 轮询步进调至 150ms 并以 `reason: 'chat_gone'` 早退（实测 73ms）；前端 `api.ts`/`store.ts`/`ChatList.tsx` 补齐 `?archivedOnly=1`、`reconcileActiveChatOnBootstrap` 退避、归档弹窗「已归档会话」危险红删除按钮与独立二次确认浮层（下方「已归档的会话段」保持只读并标注不支持单独删除）；同步 `CONFIG.md`。新增 `accept-archive-delete-chat`(15)，全量 151 套 4826 项；schema 不变 v14。待实机手测；暂未打包发版。
 
 ## v1.13.1 · 2026-12-19
 
