@@ -160,5 +160,7 @@
 | v1.14.0 归档文件夹删整会话（级联与留存 / 409·404 / 慢流中止与 epoch / reflect·summarize TOCTOU / wait 早退 / 并发拒写 / WS 广播 / 前端退避与接线） | 15 | `scripts/accept-archive-delete-chat.mjs` |
 | v1.14.1 卫生与结构插空批（AgentsTab 拆解与单测 / 守卫同步 / 冲突表情闭环与 UI / E1 跟随全局 / E2 外部标注 / RISK-ASSERTIONS 与文档核销） | 12 | `scripts/accept-v1141-hygiene.mjs` |
 | google-adc-oauth2 | 24 | `scripts/accept-google-adc-oauth2.mjs` |
+| v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线） | 13 | `scripts/accept-ext-presence.mjs` |
+| v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档） | 18 | `scripts/accept-ext-image.mjs` |
 
-**合计：153 套 / 4862 项**
+**合计：155 套 / 4893 项**

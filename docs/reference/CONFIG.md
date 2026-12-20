@@ -87,8 +87,8 @@
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
 | PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:46 |
-| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1146 |
-| PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:341 |
+| PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1449 |
+| PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:364 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
 | PODCHAT_GREP_TOTAL_MS | 20000（毫秒） | 大于 0；否则回落 20000 | apps/server/src/core/grepfile.ts:35 |
 | PODCHAT_ISOLATED_TEST | 关；只认 1（测试隔离门禁，非 1 时忽略测试换票 URL 覆盖） | 无 | apps/server/src/providers/google-auth.ts:466 |

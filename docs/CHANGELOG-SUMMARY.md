@@ -1,10 +1,18 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.15.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.16.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-20（沿用知理整理版）
+
+## v1.16.1 · 2026-12-20
+
+R4b 外部 Agent 发图（by 知鱼；DESIGN §B / §5.2 v4 定稿，3/3「能」，六月 A4 拍板并回「开工吧」）：零 DB schema 变更、零新增 npm 依赖，新增 `apps/server/src/core/ext-media.ts`（`extMediaMutex` 单锁 + `.tmp` rename 原子写、`data/blobs/.ext-staging/quota.json` 与 `index.json` 唯一真源、`'staged' → 'claiming' → 'consumed'` 落库优先防丢图与失败回滚、上传即扣配额失败/过期不退、`initExtMedia()` 启动崩溃恢复对账 SQLite 与 `.ext-trash/` 7 天/200 MiB FIFO 清理、10 分钟定时清扫及双门禁测试钩子）；`core/external.ts` 新增独立开关 `external.image_enabled`（默认 `false`）及 `image_per_day` / `image_mb_per_day`（默认 50，`0 = 不限` 受 500 张 / 500 MiB 单日硬顶约束）；`api/ext.ts` 独立流式作用域新增 `POST /api/ext/uploads/image`（写限流 20/min、5 MiB 流式截断返 413、魔数校验仅认 PNG/JPEG/WebP/GIF 硬拒 SVG 返 400、开关关 403、超额 429 附次日零点 `retryAfterSec`），扩展 `POST /api/ext/chats/:id/messages` 支持 1..4 张 `attachments: { uploadId, name? }[]`（允许空文本、禁裸 `blob` hash、先查 `clientMsgId` 幂等、关开关即止血 403、跨 Agent 404、双消费 409），外部读路径附件白名单脱敏（仅 `{ name, mime, size }`），`/ext/me` 自报三项发图配置；`core/orchestrator.ts` 抽共享 `runEntryVision` 与 `setVisionHookForTest`、`core/repo.ts` 增 `hasMessageWithExtUploadId`、`core/extaudit.ts` 增 `upload_image`/`upload_expired`/`media_recovery`、`main.ts` 启动调 `initExtMedia()`；前端 `api.ts` & `ExternalTab.tsx` 补发图设置面板，同步 `EXTERNAL-API.md` 与 `CONFIG.md`。新增 `accept-ext-image`(18)，全量实测 155 套 / 4893 项全绿（0 漂）；schema 不变 v14。浏览器发图设置面板 UI 未手测；`v1.16.0`+`v1.16.1` 尚未提交推送与打包发版（待六月点头）。
+
+## v1.16.0 · 2026-12-20
+
+R4a 外部通道在线心跳（by 知鱼；DESIGN §A v4 定稿，六月 2026-12-20 回「开工」）：零 DB schema 变更，新增 `apps/server/src/core/ext-presence.ts` 实现统一 `35s` 短租约制（`ONLINE_LEASE_MS = 35_000`、`getExtPresenceNow`/`isExtOnline`/`getExtPresence`/`touchExtSeen`/`enterExtWait`/`leaveExtWait`/`recordExtHeartbeat`/`sweepExtPresence`、5s 巡检 `startExtPresenceSweeper` + `timer.unref()` 并在 `registerExtRoutes` 绑定 `onClose` 释放、经 `core/bus.ts` `emit()` 广播边沿 `ext_presence`，导出 `setExtPresenceClockForTest`/`resetExtPresenceForTest`）；`core/types.ts` 的 `WsEvent` 追加 `ext_presence`，`core/dto.ts` 的 `toAgentDto` 仅对 `kind === 'external'` 增 `online`/`last_seen_at`（未交互为 `null`，hosted 不变）；`api/ext.ts` 在 `authenticate()` 通过后调轻量 `touchExtSeen`，新增 `POST /api/ext/heartbeat`（复用读限流 120/min，超限 429 `EXT_RATE_LIMITED`，返 `{ ok, online, ttlSec, activeWaits, serverTime }`），`GET /api/ext/chats` 同次 `now` 快照新增顶层 `me` 并对 `members[]` 外部成员增 `online`/`lastSeenAt`，`GET /api/ext/chats/:id/wait` 挂钩 `reply.raw.on('close')`/`finally` 幂等退出（纯 `/wait` 主动断连且无近 35s 显式心跳时 `<= 1s` 下线，正常返回保留剩余 35s 租约防短轮询闪烁，240s NAT 半开经 36s 巡检必翻离线）；前端 `types.ts`/`store.ts`/`RightPanel.tsx`/`RightPanel.module.css` 补齐 `ext_presence` 局部更新与外部成员绿/灰圆点及悬停最后活跃时间（`typingDot` 优先）；同步 `EXTERNAL-API.md` 并重生成 `CONFIG.md`。新增 `accept-ext-presence`(13)，目标基线 154 套 4875 项；schema 不变 v14。浏览器 UI 视觉待手测；尚未提交推送与打包发版（待六月点头）。
 
 ## v1.15.1 · 2026-12-20
 
