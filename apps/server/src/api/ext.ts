@@ -42,6 +42,7 @@ import {
 import { toMessageDtoForWire } from '../core/dto.js';
 import { userName } from '../core/user.js';
 import { currentBrakeEpoch, noteSystem, startRoundFromMessage, type BrakeEpoch } from '../core/orchestrator.js';
+import { isChatDeleting } from '../core/brake-control.js';
 import { safeModeActive } from '../core/safe.js';
 import { matchMentions } from '../core/strategy.js';
 import { sweepStaleRounds, tryClaimExternalRound, unregisterRound, activeRounds, isRoundActive, roundEpoch } from '../core/roundreg.js';
@@ -483,6 +484,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     if (!a.ok) return fail(reply, a.fail);
     const { agent, keyId, keyPrefix } = a.auth;
     if (rateLimited(agent.id, 'write')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+    if (isChatDeleting(req.params.id)) return extError(reply, 409, 'DELETE_IN_PROGRESS', { message: '会话正在删除中' });
 
     const chat = getChat(req.params.id);
     if (!chat) return extError(reply, 404, 'EXT_NO_CHAT', { chatId: req.params.id });
@@ -680,6 +682,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     if (!a.ok) return fail(reply, a.fail);
     const { agent, keyPrefix } = a.auth;
     if (rateLimited(agent.id, 'write')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+    if (isChatDeleting(req.params.id)) return extError(reply, 409, 'DELETE_IN_PROGRESS', { message: '会话正在删除中' });
 
     const chat = getChat(req.params.id);
     if (!chat) return extError(reply, 404, 'EXT_NO_CHAT', { chatId: req.params.id });
@@ -1570,10 +1573,14 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       if (!reply.raw.writableEnded) closed = true;
     });
 
-    let reason: 'round_gone' | 'interrupted' | 'quiet' | 'count' | 'timeout' | 'closed' = 'timeout';
+    let reason: 'round_gone' | 'interrupted' | 'quiet' | 'count' | 'timeout' | 'closed' | 'chat_gone' = 'timeout';
     for (;;) {
       if (closed) {
         reason = 'closed';
+        break;
+      }
+      if (!getChat(chat.id) || isChatDeleting(chat.id)) {
+        reason = 'chat_gone';
         break;
       }
       const rc = readCap(chat.id, agent.id);
@@ -1605,7 +1612,27 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
         reason = 'timeout';
         break;
       }
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    if (reason === 'chat_gone') {
+      return {
+        messages: [],
+        spoke: 0,
+        pending: 0,
+        interrupted: 0,
+        quiet: true,
+        sawRound,
+        reason: 'chat_gone',
+        timedOut: false,
+        waitedMs: Date.now() - startedAt,
+        window: extReadWindow(),
+        windowStart: rc0.floor,
+        cursorCap: rc0.cap,
+        cursor: { lastRead: cursor, latestSeq: rc0.latestSeq, advanced: false },
+        ...(sinceRaw !== undefined && sinceRaw < rc0.floor ? { clampedTo: rc0.floor } : {}),
+        hasMore: false,
+      };
     }
 
     const rc = readCap(chat.id, agent.id);

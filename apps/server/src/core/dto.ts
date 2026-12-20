@@ -199,6 +199,10 @@ export function toAgentDto(a: Agent) {
   };
 }
 
+export function formatAgentDisplayName(agent: { name: string; kind?: string | null }): string {
+  return agent.kind === 'external' ? `【${agent.name}·外部】` : agent.name;
+}
+
 export function toChatDto(c: Chat, lastMessage: LastMessagePreview | null = null) {
   /**
    * ★★ v0.21.12：`pinned` / `muted` 必须进 DTO（六月这一轮的三个必修 bug 之一）。

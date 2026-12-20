@@ -239,6 +239,45 @@ function mergeMessagesById(base: Message[], extra: Iterable<Message>): Message[]
  *   React `<StrictMode>` 下挂载即双 boot，加上 7 处手动调用，
  *   没有这道闸就会在 socket 连上之前又造出第二条。
  */
+export interface ReconcileActiveChatResult {
+  shouldLoadMessages: boolean;
+  activeChatId?: null;
+  messages?: Message[];
+  sessions?: SessionMeta[];
+  activeSessionId?: null;
+  writeTarget?: null;
+  replyTo?: null;
+  streaming?: Record<string, string>;
+  queue?: State['queue'];
+}
+
+/**
+ * ★ v1.14.0：bootstrap 刷新后核对当前选中会话是否仍在活跃列表中。
+ *   若当前 activeChatId 已不在 nextChats 中（例如被删除或归档），返回清空状态且 shouldLoadMessages=false，
+ *   避免 refreshStore() 继续对已删会话调 loadMessages 触发 404 或残留脏状态。
+ */
+export function reconcileActiveChatOnBootstrap(
+  state: { activeChatId: string | null },
+  nextChats: readonly { id: string }[],
+): ReconcileActiveChatResult {
+  const activeId = state.activeChatId;
+  if (!activeId) return { shouldLoadMessages: false };
+  if (nextChats.some((c) => c.id === activeId)) {
+    return { shouldLoadMessages: true };
+  }
+  return {
+    activeChatId: null,
+    messages: [],
+    sessions: [],
+    activeSessionId: null,
+    writeTarget: null,
+    replyTo: null,
+    streaming: {},
+    queue: [],
+    shouldLoadMessages: false,
+  };
+}
+
 let booting = false;
 let messagesReqId = 0;
 let inFlightWsMsgs = new Map<string, Message>();
@@ -448,10 +487,42 @@ export const useStore = create<State>((set, get) => {
   async refreshStore() {
     try {
       const b = await api.bootstrap();
-      set({ me: b.me, agents: b.agents, chats: b.chats, providers: b.providers, prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' }, fxRate: b.fx?.cnyPerUsd ?? 0, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
+      const reconciled = reconcileActiveChatOnBootstrap(get(), b.chats);
+      const basePatch = {
+        me: b.me,
+        agents: b.agents,
+        chats: b.chats,
+        providers: b.providers,
+        prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
+        fxRate: b.fx?.cnyPerUsd ?? 0,
+        chatLayout: b.chatLayout ?? 'grouped',
+        locked: b.lock.locked,
+      };
+      if (!reconciled.shouldLoadMessages && reconciled.activeChatId === null) {
+        countedWsMsgIds.clear();
+        set({
+          ...basePatch,
+          activeChatId: null,
+          messages: reconciled.messages ?? [],
+          messagesHasMore: false,
+          loadingMore: false,
+          sessions: reconciled.sessions ?? [],
+          sessionFilter: 'auto',
+          focusSessionId: null,
+          writeTarget: reconciled.writeTarget ?? null,
+          anchorHint: '',
+          replyTo: reconciled.replyTo ?? null,
+          streaming: reconciled.streaming ?? {},
+          reasoning: {},
+          queue: reconciled.queue ?? [],
+          typing: {},
+        });
+      } else {
+        set(basePatch);
+      }
       applyTheme(b.prefs?.theme ?? 'light');
       const chatId = get().activeChatId;
-      if (chatId) await get().loadMessages(chatId);
+      if (reconciled.shouldLoadMessages && chatId) await get().loadMessages(chatId);
       void get().loadUnread();
     } catch (e) {
       if ((e as Error & { lanAuth?: boolean }).lanAuth) {

@@ -271,6 +271,12 @@ export function ChatView({
             ) : (
               '私聊'
             )}
+            {/* ★ v1.14.1（E1 · by 知鱼）：群聊 inherit 模式轻徽章 */}
+            {chat.kind === 'group' && chat.rules?.rules_mode === 'inherit' ? (
+              <button type="button" className={styles.memberLink} title="点击打开群设置" style={{ marginLeft: 6, padding: '0 5px', border: '1px solid', borderRadius: 9, fontSize: 11 }} onClick={() => setEditingChat(true)}>
+                跟随全局
+              </button>
+            ) : null}
             {/* ★ v1.7：外部 agent 建的群，标出是谁建的（NULL = 内部建的，不显示） */}
             {chat.created_by ? <span className={styles.hint}> · 由 {chat.created_by_name ?? '已删除的外部 agent'} 建</span> : null}
           </span>

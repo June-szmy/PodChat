@@ -5,6 +5,7 @@
 // Executive Produced by June
 import type { Agent, Chat, ChatRules, InjectedMemory, Message, ProviderRow, WhyInjected } from './types.js';
 import { chatRules, getSession, lastN, searchMessages, activeSession, L1_QUERY_EXCLUDED_KINDS, getAgent } from './repo.js';
+import { formatAgentDisplayName } from './dto.js';
 import { readCoreBlocks, retrieve } from './memory.js';
 import { readUserProfile } from './user.js';
 import { stickerCatalogForAgent, listStickers } from './stickers.js';
@@ -1139,9 +1140,14 @@ export function assemble(args: {
        *   托管 agent 才不会把它当成「同级的另一个托管 agent 确认过的事」。
        */
       const sender = lookupSender(m.sender_id);
-      const name = m.sender_id === agent.id ? '我' : (sender?.name ?? m.sender_id ?? '某人');
-      const suffix = sender?.kind === 'external' ? '·外部' : '';
-      messages.push({ role: 'user', content: `【${name}${suffix}】${body}` });
+      const display =
+        m.sender_id === agent.id
+          ? formatAgentDisplayName({ name: '我', kind: sender?.kind })
+          : sender
+            ? formatAgentDisplayName(sender)
+            : (m.sender_id ?? '某人');
+      const prefix = sender?.kind === 'external' ? display : `【${display}】`;
+      messages.push({ role: 'user', content: `${prefix}${body}` });
     }
   }
 

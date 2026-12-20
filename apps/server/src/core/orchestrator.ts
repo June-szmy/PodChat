@@ -12,6 +12,7 @@ import {
   currentBrakeEpoch,
   dropBrakeEpoch,
   isChatBraked,
+  isChatDeleting,
   type BrakeEpoch,
 } from './brake-control.js';
 import { BUDGET_DEFAULTS, readToolBudget, worstCaseRounds } from './budgets.js';
@@ -492,6 +493,11 @@ export function startRoundFromMessage(args: {
 }): { speakers: string[]; reason: string; budget: ReturnType<typeof budgetGate> } {
   const { chat, session, rules, roundToken } = args;
   const spendGate = budgetGate(rules, sessionSpend(session.stats_json));
+  if (isChatDeleting(chat.id)) {
+    emit({ t: 'turn_end', chatId: chat.id, reason: 'chat_deleting' });
+    unregisterRound(chat.id, args.regToken);
+    return { speakers: [], reason: 'chat_deleting', budget: spendGate };
+  }
   if (isChatBraked(chat.id, args.brakeEpoch)) {
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
     unregisterRound(chat.id, args.regToken);
