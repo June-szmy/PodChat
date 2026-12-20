@@ -387,15 +387,15 @@
 | 1 | **不做 GCE / Cloud Run Metadata Server 探测（`169.254.169.254`）** | 仅支持显式导入 Service Account JSON、Authorized User ADC JSON 与受控本机 `adc_file`，不自动探测云主机元数据端点 | `outbound.ts` 对 `169.254.169.254` 按非回环地址处理可能误走代理；桌面端盲探慢且引入 SSRF 风险 |
 | 2 | **不做浏览器交互式 OAuth2 登录流** | 不提供在 PodChat 内点击跳转 Google 网页授权登录的流程，需导入凭据 JSON 或通过本机 `gcloud auth application-default login` 生成 ADC 文件 | 桌面单机应用无公网回调服务与 OAuth 应用审核流程，避免维护本地临时回调端口与客户端密钥 |
 | 3 | **`adc_file` 仅支持 `env` 与 `gcloud_default` 两受控来源** | `env` 读取 `GOOGLE_APPLICATION_CREDENTIALS`，`gcloud_default` 读取平台默认位置（Windows `%APPDATA%\gcloud\application_default_credentials.json`，POSIX 优先 `XDG_CONFIG_HOME`）；传入任意自定义文件路径返 `400` | 保持默认零外部文件读取，并防止经配置接口读取任意本机文件 |
-| 4 | **真实 GCP 外网 Vertex AI 端点与浏览器 UI 待实机手测** | 本地 `accept-google-adc-oauth2`（23 项）使用本地 mock OAuth2 / Vertex / HTTP 代理桩验证全链逻辑，尚未在真实 GCP 外网环境完成 SA / gcloud ADC 实机换票与浏览器交互手测 | 自动化验收须保持零外网依赖与可复现，真实云端端点与浏览器交互需在实机环境核验 |
+| 4 | **真实 GCP Service Account 对 Vertex AI 端点换票、拉取 39 个模型与日常使用已于 v1.15.1 实测通过；`adc_file` 本机文件模式与 `gcloud` 刷新仍待手测** | 本地 `accept-google-adc-oauth2`（24 项）使用本地 mock OAuth2 / Vertex / HTTP 代理桩验证全链逻辑；真实 GCP Service Account 对 Vertex AI `global` 端点已于 v1.15.1 完成连通测试（39 个模型）与日常使用实测，`adc_file` 本机文件模式与 `gcloud` 刷新路径尚未在对应环境实测 | 自动化验收须保持零外网依赖与可复现，剩余本机 `adc_file` 与 `gcloud` 刷新路径留待有对应环境时核验 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 153 套 / 4861 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「153 套 / 4861 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 153 套 / 4862 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「153 套 / 4862 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

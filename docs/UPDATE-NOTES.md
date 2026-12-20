@@ -1,7 +1,13 @@
 # PodChat 更新日志
 
-> 每一版多了什么、修了什么。当前版本 **v1.15.0**。
+> 每一版多了什么、修了什么。当前版本 **v1.15.1**。
 > by 知鱼 · 2026-12-20
+
+## v1.15.1 · 2026-12-20
+
+修复 Google Cloud Vertex AI 端点在「设置 → 供应商」与 Agent 模型下拉中拉取模型列表报 404 的问题（数据库 schema 保持 v14 不变）。
+
+- **Vertex AI 模型列表自动走 Model Garden `v1beta1` 端点**：拉取模型列表时自动去除 `/projects/<project>/locations/<location>` 前缀并切换至 `/v1beta1/publishers/<publisher>/models`（不影响对话流式与识图仍走原项目/区域端点），放宽翻页上限至 10 页并将 `gemini-*` 模型稳定排在列表前列，OAuth2 / Service Account 模式下可直接拉出全部可用模型。
 
 ## v1.15.0 · 2026-12-20
 
