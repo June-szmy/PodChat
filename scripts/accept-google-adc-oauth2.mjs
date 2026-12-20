@@ -261,6 +261,7 @@ async function main() {
     requests: [],
     streamStatuses: [],
     modelsStatus: 200,
+    publisherModels: null,
     streamText: 'Vertex OAuth2 回复成功',
   };
   const vertexSrv = http.createServer(async (req, res) => {
@@ -296,7 +297,7 @@ async function main() {
       return;
     }
 
-    if (req.url?.includes('/models')) {
+    if (req.url?.startsWith('/v1beta1/publishers/google/models')) {
       if (vertexState.modelsStatus !== 200) {
         res.writeHead(vertexState.modelsStatus, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: { code: vertexState.modelsStatus, message: 'models endpoint not found' } }));
@@ -305,7 +306,7 @@ async function main() {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          publisherModels: [{ name: 'publishers/google/models/gemini-2.5-flash' }],
+          publisherModels: vertexState.publisherModels ?? [{ name: 'publishers/google/models/gemini-2.5-flash' }],
         }),
       );
       return;
@@ -1398,6 +1399,64 @@ async function main() {
     } catch (e) {
       ok(
         '#23 ProvidersTab.tsx 源码契约：4 种 authMode、JSON 文件导入、quotaProjectId、Vertex URL 助手与卡片徽章',
+        false,
+        e instanceof Error ? e.message : String(e),
+      );
+    }
+
+    // ================================================================ #24 resolveGeminiListModelsBase 与 Vertex publisherModels 稳定置顶排序
+    try {
+      const geminiModRes = await safeImport('apps/server/src/providers/gemini.ts');
+      if (!geminiModRes.ok || typeof geminiModRes.mod?.resolveGeminiListModelsBase !== 'function') {
+        throw new Error(geminiModRes.error ?? '缺少导出 resolveGeminiListModelsBase');
+      }
+      const { resolveGeminiListModelsBase } = geminiModRes.mod;
+
+      const rGlobal = resolveGeminiListModelsBase(
+        'https://aiplatform.googleapis.com/v1/projects/demo-proj-1/locations/global/publishers/google',
+      );
+      const rRegional = resolveGeminiListModelsBase(
+        'https://us-central1-aiplatform.googleapis.com/v1beta1/projects/demo-proj-1/locations/us-central1/publishers/google/',
+      );
+      const rExpress = resolveGeminiListModelsBase('https://aiplatform.googleapis.com/v1/publishers/google');
+      const rAiStudio = resolveGeminiListModelsBase('https://generativelanguage.googleapis.com/v1beta');
+
+      const baseMappingOk =
+        rGlobal === 'https://aiplatform.googleapis.com/v1beta1/publishers/google' &&
+        rRegional === 'https://us-central1-aiplatform.googleapis.com/v1beta1/publishers/google' &&
+        rExpress === 'https://aiplatform.googleapis.com/v1beta1/publishers/google' &&
+        rAiStudio === 'https://generativelanguage.googleapis.com/v1beta';
+
+      if (!saProvId) throw new Error('前置 SA provider 不可用');
+      vertexState.requests.length = 0;
+      vertexState.modelsStatus = 200;
+      vertexState.publisherModels = [
+        { name: 'publishers/google/models/occupancy-analytics' },
+        { name: 'publishers/google/models/gemini-2.5-pro' },
+        { name: 'publishers/google/models/bert-base' },
+        { name: 'publishers/google/models/gemini-2.5-flash' },
+        { name: 'publishers/google/models/vehicle-detector' },
+      ];
+      let listed = [];
+      try {
+        listed = await adapter.listModels(providerConfig(saProvId));
+      } finally {
+        vertexState.publisherModels = null;
+      }
+      const expected = ['gemini-2.5-pro', 'gemini-2.5-flash', 'occupancy-analytics', 'bert-base', 'vehicle-detector'];
+      const sortOk =
+        listed.length === expected.length && listed.every((m, idx) => m === expected[idx]);
+      const reqUrl = vertexState.requests[0]?.url ?? '';
+      const routeOk = reqUrl === '/v1beta1/publishers/google/models?pageSize=100';
+
+      ok(
+        '#24 resolveGeminiListModelsBase 4 类路径规范化 + Vertex publisherModels 中 gemini-* 稳定置顶排序',
+        baseMappingOk && sortOk && routeOk,
+        JSON.stringify({ rGlobal, rRegional, rExpress, rAiStudio, reqUrl, listed }),
+      );
+    } catch (e) {
+      ok(
+        '#24 resolveGeminiListModelsBase 4 类路径规范化 + Vertex publisherModels 中 gemini-* 稳定置顶排序',
         false,
         e instanceof Error ? e.message : String(e),
       );
