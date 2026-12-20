@@ -66,26 +66,39 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archived, setArchived] = useState<Chat[]>([]);
   /** ★ v0.21.8：各 chat 下已归档的段（status='archived'） */
-  const [archivedSessions, setArchivedSessions] = useState<{ chat: string; id: string; title: string; started_at: number }[]>([]);
+  const [archivedSessions, setArchivedSessions] = useState<{ chatId: string; chat: string; id: string; title: string; started_at: number }[]>([]);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveMsg, setArchiveMsg] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Chat | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
+
+  function closeArchive() {
+    setArchiveOpen(false);
+    setDeleteTarget(null);
+    setDeletingId(null);
+    setDeleteError('');
+  }
 
   async function openArchive() {
     setArchiveOpen(true);
     setArchiveBusy(true);
     setArchiveMsg('');
+    setDeleteTarget(null);
+    setDeletingId(null);
+    setDeleteError('');
     try {
       const list = await api.chats(true);
       setArchived(list);
       // 段：只对「还在左栏」的会话拉一次（归档整个 chat 的那些已经在上面那块了）
       const live = await api.chats(false);
-      const all: { chat: string; id: string; title: string; started_at: number }[] = [];
+      const all: { chatId: string; chat: string; id: string; title: string; started_at: number }[] = [];
       for (const c of [...live, ...list]) {
         try {
           const r = await api.sessions(c.id);
           // ★ 注意：`api.sessions()` 直接 resolve 一个**数组**，不是 `{sessions: [...]}`
           for (const s of r ?? []) {
-            if (s.status === 'archived') all.push({ chat: chatDisplayName(c, agents), id: s.id, title: s.title, started_at: s.started_at });
+            if (s.status === 'archived') all.push({ chatId: c.id, chat: chatDisplayName(c, agents), id: s.id, title: s.title, started_at: s.started_at });
           }
         } catch {
           /* 某个会话拉不到段不该让整个文件夹打不开 */
@@ -113,6 +126,26 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
       setArchiveMsg(`恢复失败：${(e as Error).message}`);
     } finally {
       setArchiveBusy(false);
+    }
+  }
+
+  async function confirmDeleteArchivedChat() {
+    if (!deleteTarget || deletingId) return;
+    const target = deleteTarget;
+    setDeletingId(target.id);
+    setDeleteError('');
+    try {
+      await api.deleteChat(target.id, { archivedOnly: true });
+      setArchived((prev) => prev.filter((c) => c.id !== target.id));
+      setArchivedSessions((prev) => prev.filter((s) => s.chatId !== target.id));
+      setDeleteTarget(null);
+      setDeleteError('');
+      await useStore.getState().refreshStore();
+      setArchiveMsg('已永久删除该已归档会话');
+    } catch (e) {
+      setDeleteError(`删除失败：${(e as Error).message}`);
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -438,11 +471,11 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
       </div>
 
       {archiveOpen && (
-        <div className={styles.modalOverlay} onClick={() => setArchiveOpen(false)}>
+        <div className={styles.modalOverlay} onClick={closeArchive}>
           <div className={styles.modal} onClick={(e) => e.stopPropagation()} role="dialog" aria-label="归档文件夹">
             <div className={styles.modalHead}>
               <span>归档文件夹</span>
-              <button className={styles.modalClose} onClick={() => setArchiveOpen(false)} title="关闭">
+              <button className={styles.modalClose} onClick={closeArchive} title="关闭">
                 ✕
               </button>
             </div>
@@ -468,8 +501,19 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
                             {c.updated_at ? new Date(c.updated_at).toLocaleDateString() : '没有时间'}
                           </div>
                         </div>
-                        <button className={styles.archiveRestore} onClick={() => void restoreChat(c.id)} disabled={archiveBusy}>
+                        <button className={styles.archiveRestore} onClick={() => void restoreChat(c.id)} disabled={archiveBusy || deletingId !== null}>
                           恢复
+                        </button>
+                        <button
+                          className={styles.archiveRestore}
+                          style={{ color: 'var(--danger, #d93025)', borderColor: 'var(--danger, #d93025)' }}
+                          onClick={() => {
+                            setDeleteError('');
+                            setDeleteTarget(c);
+                          }}
+                          disabled={archiveBusy || deletingId !== null}
+                        >
+                          删除
                         </button>
                       </div>
                     );
@@ -491,6 +535,7 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
             {archivedSessions.length > 0 && (
               <>
                 <div className={styles.archiveSection}>已归档的会话段（{archivedSessions.length}）· 新会话留下的旧段，消息还在时间线上</div>
+                <p className={styles.modalNote}>单个归档段不支持单独删除</p>
                 <div className={styles.archiveList}>
                   {archivedSessions.slice(0, 40).map((s) => (
                     <div key={s.id} className={styles.archiveRow}>
@@ -509,6 +554,74 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
               </>
             )}
             {archiveMsg && <p className={styles.modalMsg}>{archiveMsg}</p>}
+          </div>
+        </div>
+      )}
+      {archiveOpen && deleteTarget && (
+        <div
+          className={styles.modalOverlay}
+          style={{ zIndex: 200 }}
+          onClick={() => {
+            if (!deletingId) {
+              setDeleteTarget(null);
+              setDeleteError('');
+            }
+          }}
+        >
+          <div
+            className={styles.modal}
+            onClick={(e) => e.stopPropagation()}
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="确认永久删除已归档会话"
+          >
+            <div className={styles.modalHead}>
+              <span style={{ color: 'var(--danger, #d93025)' }}>确认永久删除</span>
+              <button
+                className={styles.modalClose}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError('');
+                }}
+                disabled={deletingId !== null}
+                title="关闭"
+              >
+                ✕
+              </button>
+            </div>
+            <p className={styles.modalNote} style={{ margin: '4px 0 12px', lineHeight: 1.5 }}>
+              将永久删除已归档会话「{deleteTarget.title || chatDisplayName(deleteTarget, agents)}」，含全部消息、会话段与该群记忆（不可恢复、无回收站）
+            </p>
+            {deleteError && (
+              <p className={styles.modalMsg} style={{ color: 'var(--danger, #d93025)', margin: '0 0 12px' }}>
+                {deleteError}
+              </p>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                className={styles.archiveRestore}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError('');
+                }}
+                disabled={deletingId !== null}
+              >
+                取消
+              </button>
+              <button
+                className={styles.archiveRestore}
+                style={{
+                  background: 'var(--danger, #d93025)',
+                  color: '#fff',
+                  borderColor: 'var(--danger, #d93025)',
+                  opacity: deletingId !== null ? 0.6 : 1,
+                }}
+                onClick={() => void confirmDeleteArchivedChat()}
+                disabled={deletingId !== null}
+              >
+                {deletingId !== null ? '删除中…' : '确认永久删除'}
+              </button>
+            </div>
           </div>
         </div>
       )}

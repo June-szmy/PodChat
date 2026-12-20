@@ -834,19 +834,41 @@ export function touchChat(id: string): void {
  *   ★ 还有一张表这里**故意不碰**：`sticker_windows` 是 settings 里的键，
  *     路由那边单独调 `dropStickerWindow()`（v0.13.2 就这么分的），不并进来。
  */
-export function deleteChat(id: string): void {
+export function deleteChat(id: string): { messages: number; sessions: number; groupMemories: number } {
   const db = getDb();
   db.exec('BEGIN IMMEDIATE');
   try {
+    // 1. 群级记忆级联（先于 chats，绝不触碰 owner_kind IN ('agent', 'user')）
+    const groupMemRows = db
+      .prepare("SELECT id, rowid FROM memories WHERE owner_kind = 'group' AND owner_id = ?")
+      .all(id) as unknown as { id: string; rowid: number }[];
+    if (groupMemRows.length > 0) {
+      const delMemFts = db.prepare('DELETE FROM memories_fts WHERE rowid = ?');
+      const delMemRev = db.prepare('DELETE FROM memory_revisions WHERE memory_id = ?');
+      const delMemVec = db.prepare('DELETE FROM memory_vectors WHERE memory_id = ?');
+      for (const r of groupMemRows) {
+        delMemFts.run(r.rowid);
+        delMemRev.run(r.id);
+        delMemVec.run(r.id);
+      }
+      db.prepare("DELETE FROM memories WHERE owner_kind = 'group' AND owner_id = ?").run(id);
+    }
+
+    // 2. 既有 7 表删除（先 messages_fts 后 messages）
     db.prepare('DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat_id = ?)').run(id);
-    db.prepare('DELETE FROM messages WHERE chat_id = ?').run(id);
-    db.prepare('DELETE FROM sessions WHERE chat_id = ?').run(id);
+    const delMsgs = db.prepare('DELETE FROM messages WHERE chat_id = ?').run(id);
+    const delSessions = db.prepare('DELETE FROM sessions WHERE chat_id = ?').run(id);
     db.prepare('DELETE FROM chat_members WHERE chat_id = ?').run(id);
     db.prepare('DELETE FROM cursors WHERE chat_id = ?').run(id);
     // ★ v0.21.12 补上：反思状态也是按 chat 存的，不删就是孤儿
     db.prepare('DELETE FROM reflect_state WHERE chat_id = ?').run(id);
     db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     db.exec('COMMIT');
+    return {
+      messages: Number(delMsgs.changes ?? 0),
+      sessions: Number(delSessions.changes ?? 0),
+      groupMemories: groupMemRows.length,
+    };
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
@@ -1653,6 +1675,25 @@ export function findDedupedExternalMessage(chatId: string, agentId: string, clie
     )
     .get(chatId, agentId, chatId, clientMsgId) as unknown as MessageRow | undefined;
   return row ? toMessage(row) : null;
+}
+
+/** v1.16.1（R4b）：检查该外部 agent 是否已有未删除消息消费过指定 uploadId。 */
+export function hasMessageWithExtUploadId(agentId: string, uploadId: string): boolean {
+  if (!agentId || !uploadId) return false;
+  const row = getDb()
+    .prepare(
+      `SELECT 1 AS hit FROM messages
+        WHERE sender_kind = 'agent' AND sender_id = ? AND deleted = 0
+          AND body_json LIKE '%' || ? || '%'
+          AND json_type(messages.body_json, '$.attachments') = 'array'
+          AND EXISTS (
+            SELECT 1 FROM json_each(messages.body_json, '$.attachments')
+            WHERE json_extract(value, '$.extUploadId') = ?
+          )
+        LIMIT 1`,
+    )
+    .get(agentId, uploadId, uploadId) as { hit: number } | undefined;
+  return row !== undefined;
 }
 
 /** v0.20：给已落库的消息补挂 round_token（外部 trigger:'round' 的顺序：先落库、claim 后才补）。 */

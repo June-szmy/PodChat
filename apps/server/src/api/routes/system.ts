@@ -58,6 +58,7 @@ import {
 } from '../../core/repo.js';
 import { continueMessage, previewRound, retryMessage, sendUserMessage, USER_ID, activeQueue } from '../../core/orchestrator.js';
 import { keyring, encryptSecret, decryptSecret, maskSecret, pack } from '../../crypto/envelope.js';
+import { formatGeminiSecretMask } from '../../providers/google-auth.js';
 import { lockState, lock, changePassphrase, unlockWithPassphrase, vaultReady } from '../../crypto/vault.js';
 // ★ v1.9.1：口令口失败限流（/api/unlock 与 /api/passphrase 共用一份计数）
 import { checkAuthLimit, noteAuthFailure, noteAuthSuccess } from '../../core/authlimit.js';
@@ -193,14 +194,16 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
     /** ★ 2026-12-01：左栏预览批量查一次，别在 toChatDto 里每 chat 查一次（N+1） */
     const chatPreviews = lastMessagePreviews(chats.map((c) => c.id));
     const providers = listProviders().map((p) => {
-      let masked: string | null = null;
-      if (p.api_key_enc && p.key_dek_enc && !keyring.locked) {
-        try {
-          masked = maskSecret(decryptSecret(keyring.peek(), p.api_key_enc, p.key_dek_enc, `provider:${p.id}:api_key`));
-        } catch {
-          masked = '****';
-        }
-      }
+      const masked = formatGeminiSecretMask(p.kind, p.extra_json, Boolean(p.api_key_enc && p.key_dek_enc), {
+        maskApiKey: () => {
+          if (!p.api_key_enc || !p.key_dek_enc || keyring.locked) return null;
+          try {
+            return maskSecret(decryptSecret(keyring.peek(), p.api_key_enc, p.key_dek_enc, `provider:${p.id}:api_key`));
+          } catch {
+            return '****';
+          }
+        },
+      });
       return toProviderSafe(p, masked);
     });
     const profile = readUserProfile();

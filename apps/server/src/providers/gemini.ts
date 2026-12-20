@@ -15,6 +15,14 @@ import type {
   ToolSchema,
 } from './types.js';
 import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, type UndiciResponse } from '../core/outbound.js';
+import { keyring } from '../crypto/envelope.js';
+import { VaultLockedError } from './config.js';
+import {
+  getGoogleAuthContext,
+  getGoogleAuthMode,
+  invalidateGoogleTokenCache,
+  isKnownGoogleAuthMode,
+} from './google-auth.js';
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -87,6 +95,27 @@ export function normalizeGeminiApiBase(baseUrl: string): string {
   }
   if (/\/v1(?:beta\d*|alpha\d*)?$/i.test(trimmed)) return trimmed;
   return `${trimmed}/v1beta`;
+}
+
+/**
+ * 解析 Gemini / Vertex AI 拉取模型列表（models.list / publishers.models.list）的基址（by 知鱼）：
+ * - Vertex AI Model Garden 列表接口不带 /projects/<project>/locations/<location> 前缀且仅在 v1beta1 上可用；
+ * - 对话生成（streamGenerateContent）仍继续使用原 normalizeGeminiApiBase 路径，不受此函数影响。
+ */
+export function resolveGeminiListModelsBase(apiBase: string): string {
+  const clean = (apiBase || '').trim().replace(/\/+$/, '');
+  const projMatch =
+    /^(https?:\/\/[^/]+)\/v1(?:beta\d*|alpha\d*)?\/projects\/[^/]+\/locations\/[^/]+(\/publishers\/[^/]+)$/i.exec(clean);
+  if (projMatch) {
+    return `${projMatch[1]}/v1beta1${projMatch[2]}`;
+  }
+  if (isVertexAiHost(clean)) {
+    const expressMatch = /^(https?:\/\/[^/]+)\/v1(?:beta\d*|alpha\d*)?(\/publishers\/[^/]+)$/i.exec(clean);
+    if (expressMatch) {
+      return `${expressMatch[1]}/v1beta1${expressMatch[2]}`;
+    }
+  }
+  return clean;
 }
 
 export function stripGeminiModelPrefix(model: string): string {
@@ -413,14 +442,41 @@ export class GeminiNativeAdapter implements Adapter {
     nativeToolRole: true,
   };
 
-  private headers(cfg: ProviderConfig): Record<string, string> {
+  private async resolveHeaders(
+    cfg: ProviderConfig,
+    opts?: { signal?: AbortSignal; forceRefresh?: boolean },
+  ): Promise<{ headers: Record<string, string>; secrets: string[]; isOAuth: boolean }> {
+    const authMode = getGoogleAuthMode(cfg.extra);
+    if (authMode === 'api_key') {
+      const h: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (cfg.apiKey) h['x-goog-api-key'] = cfg.apiKey;
+      const extraHeaders = cfg.extra?.headers as Record<string, string> | undefined;
+      if (extraHeaders && typeof extraHeaders === 'object') Object.assign(h, extraHeaders);
+      return { headers: h, secrets: cfg.apiKey ? [cfg.apiKey] : [], isOAuth: false };
+    }
+    if (!isKnownGoogleAuthMode(authMode)) {
+      throw new ProviderError('CONFIG', '未知的 Google 认证模式', { retryable: false });
+    }
+
+    const auth = await getGoogleAuthContext(cfg, opts);
     const h: Record<string, string> = {
       'Content-Type': 'application/json',
     };
-    if (cfg.apiKey) h['x-goog-api-key'] = cfg.apiKey;
     const extraHeaders = cfg.extra?.headers as Record<string, string> | undefined;
-    if (extraHeaders && typeof extraHeaders === 'object') Object.assign(h, extraHeaders);
-    return h;
+    if (extraHeaders && typeof extraHeaders === 'object') {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower === 'authorization' || lower === 'x-goog-api-key') continue;
+        h[k] = v;
+      }
+    }
+    h['Authorization'] = `Bearer ${auth.accessToken}`;
+    if (auth.quotaProjectId) {
+      h['x-goog-user-project'] = auth.quotaProjectId;
+    }
+    return { headers: h, secrets: auth.secrets, isOAuth: true };
   }
 
   async *stream(req: StreamRequest, cfg: ProviderConfig): AsyncGenerator<StreamChunk, void, unknown> {
@@ -428,46 +484,72 @@ export class GeminiNativeAdapter implements Adapter {
     const bareModel = stripGeminiModelPrefix(req.model);
     const url = `${apiBase}/models/${encodeURIComponent(bareModel)}:streamGenerateContent?alt=sse`;
     const body = buildGeminiBody(req);
-    const secrets = cfg.apiKey ? [cfg.apiKey] : [];
 
-    let res: UndiciResponse;
-    try {
-      res = await outboundFetch(
-        url,
-        {
-          method: 'POST',
-          headers: this.headers(cfg),
-          body: JSON.stringify(body),
-          signal: req.signal,
-        },
-        {
-          purpose: req.purpose ?? 'llm_stream',
-          providerId: cfg.id,
-          providerKind: 'gemini',
-          redactSecrets: secrets,
-          ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}),
-        },
-      );
-    } catch (e) {
-      if (e instanceof OutboundError) {
-        if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
-        const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
-        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+    let res!: UndiciResponse;
+    let secrets: string[] = cfg.apiKey ? [cfg.apiKey] : [];
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let resolved: { headers: Record<string, string>; secrets: string[]; isOAuth: boolean };
+      try {
+        resolved = await this.resolveHeaders(cfg, { signal: req.signal, forceRefresh: attempt > 0 });
+      } catch (e) {
+        if (e instanceof VaultLockedError) throw e;
+        if (e instanceof ProviderError) throw e;
+        const err = e as Error & { name?: string };
+        if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+        throw new ProviderError('BAD_KEY', `获取 OAuth2 令牌失败：${sanitizeErrorText(err.message, secrets)}`);
       }
-      const err = e as Error & { name?: string };
-      if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
-      throw new ProviderError('NETWORK', `连不上 provider：${sanitizeErrorText(err.message, secrets)}`);
+      secrets = resolved.secrets;
+
+      try {
+        res = await outboundFetch(
+          url,
+          {
+            method: 'POST',
+            headers: resolved.headers,
+            body: JSON.stringify(body),
+            signal: req.signal,
+          },
+          {
+            purpose: req.purpose ?? 'llm_stream',
+            providerId: cfg.id,
+            providerKind: 'gemini',
+            redactSecrets: secrets,
+            ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}),
+          },
+        );
+      } catch (e) {
+        if (e instanceof OutboundError) {
+          if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
+          throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+        }
+        const err = e as Error & { name?: string };
+        if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+        throw new ProviderError('NETWORK', `连不上 provider：${sanitizeErrorText(err.message, secrets)}`);
+      }
+
+      if (res.status === 401 && resolved.isOAuth && attempt === 0) {
+        await res.body?.cancel().catch(() => undefined);
+        if (keyring.locked) throw new VaultLockedError();
+        invalidateGoogleTokenCache(cfg.id);
+        continue;
+      }
+
+      if (!res.ok || !res.body) {
+        const text = await res.text().catch(() => '');
+        const safeDetail = sanitizeErrorText(text.slice(0, 800), secrets);
+        throw new ProviderError(httpErrorCode(res.status), `provider 返回 ${res.status}`, {
+          status: res.status,
+          detail: safeDetail,
+        });
+      }
+      break;
     }
 
-    if (!res.ok || !res.body) {
-      const text = await res.text().catch(() => '');
-      const safeDetail = sanitizeErrorText(text.slice(0, 800), secrets);
-      throw new ProviderError(httpErrorCode(res.status), `provider 返回 ${res.status}`, {
-        status: res.status,
-        detail: safeDetail,
-      });
+    if (!res.body) {
+      throw new ProviderError('STREAM', 'provider 返回空响应流');
     }
-
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
@@ -658,10 +740,25 @@ export class GeminiNativeAdapter implements Adapter {
   }
 
   async test(cfg: ProviderConfig): Promise<{ ok: boolean; detail: string; models?: string[] }> {
+    const authMode = getGoogleAuthMode(cfg.extra);
+    const isOAuth = isKnownGoogleAuthMode(authMode) && authMode !== 'api_key';
+    if (isOAuth) {
+      try {
+        await this.resolveHeaders(cfg);
+      } catch (e) {
+        if (e instanceof VaultLockedError) throw e;
+        const err = e as ProviderError;
+        return {
+          ok: false,
+          detail: `${err.code ?? 'ERROR'}: ${err.message}${err.detail ? ` | ${err.detail.slice(0, 200)}` : ''}`,
+        };
+      }
+    }
     try {
       const models = await this.listModels(cfg);
-      return { ok: true, detail: `连通，${models.length} 个模型`, models };
+      return { ok: true, detail: isOAuth ? `OAuth2 连通，${models.length} 个模型` : `连通，${models.length} 个模型`, models };
     } catch (e) {
+      if (e instanceof VaultLockedError) throw e;
       const err = e as ProviderError;
       let isVertex = false;
       try {
@@ -670,6 +767,12 @@ export class GeminiNativeAdapter implements Adapter {
         isVertex = false;
       }
       if (isVertex && err.code === 'NOT_FOUND') {
+        if (isOAuth) {
+          return {
+            ok: false,
+            detail: 'OAuth2 令牌获取成功（凭据与代理已验证），但该 Vertex 端点不支持拉取模型列表（404）；请核对 project/location 路径并在 Agent 手填模型 ID 实测',
+          };
+        }
         return {
           ok: false,
           detail: 'NOT_FOUND: 该 Google Cloud Gemini 平台端点不支持拉取模型列表（404）；保存后可在 Agent 直接手填模型 ID（如 gemini-4-hydrogen / gemini-3.8-flash）发消息实测',
@@ -684,18 +787,23 @@ export class GeminiNativeAdapter implements Adapter {
 
   async listModels(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]> {
     const apiBase = normalizeGeminiApiBase(cfg.baseUrl);
-    const secrets = cfg.apiKey ? [cfg.apiKey] : [];
+    const listBase = resolveGeminiListModelsBase(apiBase);
+    const maxPages = isVertexPublisherBase(listBase) ? 10 : 3;
+    let resolved = await this.resolveHeaders(cfg, { signal });
+    let secrets = resolved.secrets;
+    let retried401 = false;
     const seen = new Set<string>();
     const out: string[] = [];
+    let fromPublisherModels = false;
     let pageToken: string | undefined;
 
-    for (let page = 0; page < 3; page++) {
-      const pageUrl = `${apiBase}/models?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+    for (let page = 0; page < maxPages; page++) {
+      const pageUrl = `${listBase}/models?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
       let res: Awaited<ReturnType<typeof outboundJson<GeminiModelsResponse>>>;
       try {
         res = await outboundJson<GeminiModelsResponse>(
           pageUrl,
-          { headers: this.headers(cfg), ...(signal ? { signal } : {}) },
+          { headers: resolved.headers, ...(signal ? { signal } : {}) },
           {
             purpose: 'llm_models',
             providerId: cfg.id,
@@ -712,11 +820,23 @@ export class GeminiNativeAdapter implements Adapter {
         }
         throw new ProviderError('NETWORK', `连不上 provider：${sanitizeErrorText((e as Error).message, secrets)}`);
       }
+      if (res.status === 401 && resolved.isOAuth && !retried401) {
+        if (keyring.locked) throw new VaultLockedError();
+        invalidateGoogleTokenCache(cfg.id);
+        resolved = await this.resolveHeaders(cfg, { signal, forceRefresh: true });
+        secrets = resolved.secrets;
+        retried401 = true;
+        page -= 1;
+        continue;
+      }
       if (!res.ok) {
         throw new ProviderError(httpErrorCode(res.status), `拉模型失败 ${res.status}`, {
           status: res.status,
           detail: sanitizeErrorText(res.text.slice(0, 400), secrets),
         });
+      }
+      if (!res.json?.models && Array.isArray(res.json?.publisherModels)) {
+        fromPublisherModels = true;
       }
       const items = res.json?.models ?? res.json?.publisherModels ?? [];
       for (const item of items) {
@@ -734,6 +854,18 @@ export class GeminiNativeAdapter implements Adapter {
       }
       pageToken = typeof res.json?.nextPageToken === 'string' && res.json.nextPageToken ? res.json.nextPageToken : undefined;
       if (!pageToken) break;
+    }
+
+    if (fromPublisherModels && out.length > 1) {
+      const gemini: string[] = [];
+      const others: string[] = [];
+      for (const id of out) {
+        if (/^gemini(?:[-.]|$)/i.test(id)) gemini.push(id);
+        else others.push(id);
+      }
+      if (gemini.length > 0 && others.length > 0) {
+        return [...gemini, ...others];
+      }
     }
 
     return out;

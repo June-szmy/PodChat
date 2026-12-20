@@ -18,6 +18,19 @@ import type { TurnResult } from './turn/types.js';
 export type BrakeEpoch = number & { readonly __brand: 'BrakeEpoch' };
 
 const chatBrakeEpoch = new Map<string, number>();
+const deletingChats = new Set<string>();
+
+export function markChatDeleting(chatId: string): void {
+  deletingChats.add(chatId);
+}
+
+export function unmarkChatDeleting(chatId: string): void {
+  deletingChats.delete(chatId);
+}
+
+export function isChatDeleting(chatId: string): boolean {
+  return deletingChats.has(chatId);
+}
 
 export interface BrakeControlTestHooks {
   /** 仅用于常驻变异回归测试：临时跳过 epoch 比较 */
@@ -66,23 +79,24 @@ export function bumpBrakeEpoch(chatId: string): BrakeEpoch {
   return next as BrakeEpoch;
 }
 
-/** 删群或测试清理时移除进程内 epoch 条目 */
+/** 仅用于单测清理进程内 epoch 条目；生产删除路径绝不调用 */
 export function dropBrakeEpoch(chatId: string): void {
   chatBrakeEpoch.delete(chatId);
 }
 
 /**
- * 同步判定当前群是否处于刹车态或传入代际已过期（零 await）。
+ * 同步判定当前群是否处于刹车态、删除态或传入代际已过期（零 await）。
  * 即使刹车已被迅速解除（safe_mode=false），旧代任务仍因 epoch 不匹配被永久拦截。
  */
-export function isChatBraked(chatId: string, expectedEpoch: BrakeEpoch): boolean {
-  if (!testHooks?.skipEpochCheck) {
+export function isChatBraked(chatId: string, expectedEpoch?: BrakeEpoch): boolean {
+  if (expectedEpoch !== undefined && !testHooks?.skipEpochCheck) {
     const nowEpoch = chatBrakeEpoch.get(chatId) ?? 0;
     if (nowEpoch !== expectedEpoch) return true;
   }
+  if (deletingChats.has(chatId)) return true;
   try {
     const fresh = getChat(chatId);
-    if (!fresh) return false;
+    if (!fresh) return true;
     return safeModeActive(chatRules(fresh));
   } catch {
     return false;

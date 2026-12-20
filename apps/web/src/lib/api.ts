@@ -224,6 +224,12 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export interface DeleteChatResult {
+  ok: boolean;
+  id?: string;
+  deleted?: { messages: number; sessions: number; groupMemories: number };
+}
+
 export const api = {
   bootstrap: () => req<Bootstrap>('/api/bootstrap'),
   health: () => req<{ ok: boolean; version: string; uptimeMs: number }>('/api/health'),
@@ -235,7 +241,7 @@ export const api = {
   lockState: () =>
     req<{ locked: boolean; mode: 'passphrase' | 'auto'; hasPassphrase: boolean; salt: string | null }>('/api/lock-state'),
 
-  /** ★ v0.20 外部 agent 通道；★ v1.5 加结构口开关 / 读窗口 / 每日建群数 */
+  /** ★ v0.20 外部 agent 通道；★ v1.5 加结构口开关 / 读窗口 / 每日建群数；★ v1.16.1 加发图开关与配额 */
   externalSettings: () =>
     req<{
       enabled: boolean;
@@ -247,6 +253,9 @@ export const api = {
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>('/api/external/settings'),
   setExternalSettings: (
     patch: Partial<{
@@ -259,6 +268,9 @@ export const api = {
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>,
   ) =>
     req<{
@@ -272,6 +284,9 @@ export const api = {
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>('/api/external/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   externalKeys: () =>
     req<{
@@ -613,7 +628,11 @@ export const api = {
 
   createChat: (body: { kind: 'dm' | 'group'; title?: string; members: string[] }) =>
     req<{ id: string }>('/api/chats', { method: 'POST', body: JSON.stringify(body) }),
-  deleteChat: (id: string) => req<{ ok: boolean }>(`/api/chats/${id}`, { method: 'DELETE' }),
+  deleteChat: (id: string, opts?: { archivedOnly?: boolean }) =>
+    req<DeleteChatResult>(
+      `/api/chats/${encodeURIComponent(id)}${opts?.archivedOnly ? '?archivedOnly=1' : ''}`,
+      { method: 'DELETE' },
+    ),
   addMember: (chatId: string, memberId: string) =>
     req<{ ok: boolean; members: string[] }>(`/api/chats/${chatId}/members`, { method: 'POST', body: JSON.stringify({ memberId }) }),
   removeMember: (chatId: string, memberId: string) =>

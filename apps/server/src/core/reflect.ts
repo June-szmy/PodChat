@@ -6,6 +6,8 @@
 import { getDb } from '../db/index.js';
 import { adapterFor, providerConfig } from '../providers/index.js';
 import { getAgent, getChat, getSetting, listMembers, setSetting, visibleMessages } from './repo.js';
+import { formatAgentDisplayName } from './dto.js';
+import { isChatDeleting } from './brake-control.js';
 import { resolvePrimaryModel } from './modeltier.js';
 import { insertMemory, replaceMemory, dedupe, supersedeMemory, bumpMemory, retrieve } from './memory.js';
 import { userName } from './user.js';
@@ -78,7 +80,7 @@ export function writeReflectEnabled(enabled: boolean): { enabled: boolean; ancho
       for (const chatId of listAllChatIds()) {
         // ★ 空群 MAX(seq) 是 NULL —— COALESCE 兜住（猫猫点的边界）
         const row = db.prepare('SELECT COALESCE(MAX(seq),0) AS n FROM messages WHERE chat_id=?').get(chatId) as { n: number };
-        readState(chatId); // 没行就建行
+        if (!readState(chatId)) continue; // 没行就建行；已删/删中跳过
         db.prepare('UPDATE reflect_state SET reflected_upto_seq=?, reflected_upto_message_id=NULL, turns_since=0, tokens_since=0, importance_since=0 WHERE chat_id=?').run(
           row.n,
           chatId,
@@ -146,7 +148,8 @@ function today(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function readState(chatId: string): ReflectState {
+function readState(chatId: string): ReflectState | null {
+  if (!getChat(chatId) || isChatDeleting(chatId)) return null;
   const db = getDb();
   const row = db.prepare('SELECT * FROM reflect_state WHERE chat_id=?').get(chatId) as unknown as ReflectState | undefined;
   if (row) {
@@ -161,11 +164,12 @@ function readState(chatId: string): ReflectState {
   db.prepare(
     'INSERT INTO reflect_state (chat_id,reflected_upto_seq,reflected_upto_message_id,turns_since,tokens_since,importance_since,last_reflect_at,daily_budget_used,daily_budget_day) VALUES (?,0,NULL,0,0,0,NULL,0,?)',
   ).run(chatId, today());
-  return readState(chatId);
+  return (db.prepare('SELECT * FROM reflect_state WHERE chat_id=?').get(chatId) as unknown as ReflectState | undefined) ?? null;
 }
 
-function writeState(chatId: string, patch: Partial<ReflectState>): void {
+function writeState(chatId: string, patch: Partial<ReflectState>): boolean {
   const cur = readState(chatId);
+  if (!cur) return false;
   const m = { ...cur, ...patch };
   getDb()
     .prepare(
@@ -182,6 +186,7 @@ function writeState(chatId: string, patch: Partial<ReflectState>): void {
       m.daily_budget_day,
       chatId,
     );
+  return true;
 }
 
 /**
@@ -194,6 +199,7 @@ function writeState(chatId: string, patch: Partial<ReflectState>): void {
 export function tickReflection(chatId: string, opts: { tokens?: number; importance?: number } = {}): void {
   if (!readReflectEnabled()) return;
   const s = readState(chatId);
+  if (!s) return;
   writeState(chatId, {
     turns_since: s.turns_since + 1,
     tokens_since: s.tokens_since + (opts.tokens ?? 0),
@@ -214,6 +220,7 @@ export function shouldReflect(chatId: string): { yes: boolean; reason: string } 
   // ★★ v0.21.12：**闸②**
   if (!readReflectEnabled()) return { yes: false, reason: '反思已关闭' };
   const s = readState(chatId);
+  if (!s) return { yes: false, reason: 'chat 不存在' };
   if (s.daily_budget_used >= REFLECT_RULES.dailyBudget) return { yes: false, reason: `今日预算已用完（${s.daily_budget_used}/${REFLECT_RULES.dailyBudget} token）` };
   // ★ 防抖：刚反思过就不再来一次（归档这种「动作型」触发尤其需要）
   if (s.last_reflect_at && Date.now() - s.last_reflect_at < REFLECT_RULES.minIntervalMs) {
@@ -242,13 +249,14 @@ export async function reflect(chatId: string, opts: { source: ReflectSource; age
     throw new TypeError(`reflect: source 必须是 ${REFLECT_SOURCES.join('|')}，收到 ${String(opts?.source)}`);
   }
   const chat = getChat(chatId);
-  if (!chat) return { ok: false, error: 'chat 不存在' };
+  if (!chat || isChatDeleting(chatId)) return { ok: false, error: 'chat 不存在' };
   // ★★ v0.21.12：**闸③** —— 关着不放行 auto/archive，但**手动仍能跑**（六月要的）
   if (opts.source !== 'manual' && !readReflectEnabled()) {
     return { ok: false, skipped: '反思已关闭' };
   }
   const agentId = opts.agentId;
   const state = readState(chatId);
+  if (!state) return { ok: false, error: 'chat 不存在' };
 
   // ★ 预算闸
   if (state.daily_budget_used >= REFLECT_RULES.dailyBudget) {
@@ -283,7 +291,11 @@ export async function reflect(chatId: string, opts: { source: ReflectSource; age
   }
   const adapter = adapterFor(cfg.kind);
 
-  const numbered = since.map((m, i) => `[${i + 1}] ${m.sender_kind === 'user' ? userName() : (getAgent(m.sender_id ?? '')?.name ?? m.sender_id)}：${m.body.text.slice(0, 200)}`);
+  const numbered = since.map((m, i) => {
+    const speakerAgent = m.sender_kind === 'user' ? null : (m.sender_id ? getAgent(m.sender_id) : null);
+    const speaker = m.sender_kind === 'user' ? userName() : (speakerAgent ? formatAgentDisplayName(speakerAgent) : m.sender_id);
+    return `[${i + 1}] ${speaker}：${m.body.text.slice(0, 200)}`;
+  });
 
   const prompt = [
     '这是一段聊天记录。请做三件事：',
@@ -342,89 +354,123 @@ export async function reflect(chatId: string, opts: { source: ReflectSource; age
   try {
     parsed = JSON.parse(jsonText);
   } catch {
-    writeState(chatId, { daily_budget_used: state.daily_budget_used + used, last_reflect_at: Date.now() });
+    const db = getDb();
+    let gone = false;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const alive = db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
+      if (!alive || isChatDeleting(chatId)) {
+        db.exec('ROLLBACK');
+        gone = true;
+      } else {
+        writeState(chatId, { daily_budget_used: state.daily_budget_used + used, last_reflect_at: Date.now() });
+        db.exec('COMMIT');
+      }
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+    if (gone) return { ok: false, skipped: 'chat_gone' };
     return { ok: false, error: '模型没返回合法 JSON（已记账）' };
   }
 
   let written = 0;
   let filtered = 0;
   const insights: string[] = [];
-  for (const ins of parsed.insights ?? []) {
-    const text = String(ins.text ?? '').trim();
-    if (!text) continue;
-    // ★ v0.15.1：代码层兜底 —— prompt 已经说了「不记工具流水」，但模型不一定听
-    //   （小克那 16 条里一半是「任务第 1 步…」「助手用 read_file 读完了…」）。
-    if (looksLikeProcessResidue(text)) {
-      filtered++;
-      continue;
-    }
-    // ★ 写前判重（v0.5.3：三选一，不是「重复就跳过」）
-    //   ★★ 这里最容易出事：反思提炼出的洞察如果只是「旧结论换个说法」，
-    //      以前会被静默丢掉，于是 L3 永远停在旧结论上。
-    //      现在：duplicate 记账（这条被反复提到，是信号）、extension 合并、
-    //      conflict 让旧的作废（用户改主意了，就该覆盖），只有 new 才新写。
-    const verdict = dedupe('agent', agent.id, text);
-    if (verdict.kind === 'duplicate') {
-      // 反复想到同一件事 → 提升重要性 + 记一次命中，但不再写一条
-      // （v0.6.2：bumpMemory 现在自己会封顶 1，别在外面再算一遍）
-      bumpMemory(verdict.existing.id);
-      continue;
-    }
-    /**
-     * ★★ v1.1：引用编号**不再拼进 `text`**。
-     *
-     *   以前是 `withRef = `${text}（because of 1,2,4）`` 然后拿它去写库 ——
-     *   于是每个反思出来的洞察正文都永久带着一串调试编号：
-     *     · `memory_search` 每次都把它带出来（小嘎：五条里三行是这种噪音）；
-     *     · 进了 FTS，搜「because」命中一堆；
-     *     · 进了摘要/导出/上下文，占 token 且不带信息。
-     *   这些编号只在**生成那一刻**指回那次的聊天记录，事后没人能复原它指的是哪几条。
-     *   现在存进 `provenance.because`（结构化、不污染正文、需要时还能查）。
-     */
-    const becauseNums = Array.isArray(ins.because) ? ins.because : [];
-    const withRef = text;
-    const provBase = { sessionId: undefined, messageId: since[since.length - 1]!.id, speaker: agent.name };
-    const prov = becauseNums.length ? { ...provBase, because: becauseNums } : provBase;
-
-    if (verdict.kind === 'extension') {
-      // ★★ v1.9.3（C8）：反思带的标签与权重也并进去（以前只改正文，`reflection` 这个标签会丢）
-      replaceMemory(verdict.existing.id, withRef, `反思扩展：${verdict.reason}`, {
-        addTags: ['reflection', ...(parsed.questions ?? []).slice(0, 3)],
-        importance: ins.importance ?? 0.5,
-      });
-      written++;
-      insights.push(withRef);
-      continue;
-    }
-
-    const mem = insertMemory({
-      ownerKind: 'agent',
-      ownerId: agent.id,
-      text: withRef,
-      tags: ['reflection', ...(parsed.questions ?? []).slice(0, 3)],
-      importance: ins.importance ?? 0.5,
-      sourceKind: 'inferred', // ★ agent 推断的要标出来（防幻觉传染）
-      provenance: prov,
-    });
-    if (verdict.kind === 'conflict') {
-      // 旧结论被新洞察取代：旧的作废（指向新条），审计链还在
-      supersedeMemory(verdict.existing.id, mem.id, `反思更新：${verdict.reason}`);
-    }
-    written++;
-    insights.push(withRef);
-  }
-
-  // 更新水位线 + 重置计数 + 记预算
   const last = since[since.length - 1]!;
-  writeState(chatId, {
-    reflected_upto_seq: last.seq,
-    reflected_upto_message_id: last.id,
-    turns_since: 0,
-    tokens_since: 0,
-    importance_since: 0,
-    last_reflect_at: Date.now(),
-    daily_budget_used: state.daily_budget_used + used,
-  });
+  const db = getDb();
+  let chatGone = false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const alive = db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
+    if (!alive || isChatDeleting(chatId)) {
+      db.exec('ROLLBACK');
+      chatGone = true;
+    } else {
+      for (const ins of parsed.insights ?? []) {
+        const text = String(ins.text ?? '').trim();
+        if (!text) continue;
+        // ★ v0.15.1：代码层兜底 —— prompt 已经说了「不记工具流水」，但模型不一定听
+        //   （小克那 16 条里一半是「任务第 1 步…」「助手用 read_file 读完了…」）。
+        if (looksLikeProcessResidue(text)) {
+          filtered++;
+          continue;
+        }
+        // ★ 写前判重（v0.5.3：三选一，不是「重复就跳过」）
+        //   ★★ 这里最容易出事：反思提炼出的洞察如果只是「旧结论换个说法」，
+        //      以前会被静默丢掉，于是 L3 永远停在旧结论上。
+        //      现在：duplicate 记账（这条被反复提到，是信号）、extension 合并、
+        //      conflict 让旧的作废（用户改主意了，就该覆盖），只有 new 才新写。
+        const verdict = dedupe('agent', agent.id, text);
+        if (verdict.kind === 'duplicate') {
+          // 反复想到同一件事 → 提升重要性 + 记一次命中，但不再写一条
+          // （v0.6.2：bumpMemory 现在自己会封顶 1，别在外面再算一遍）
+          bumpMemory(verdict.existing.id);
+          continue;
+        }
+        /**
+         * ★★ v1.1：引用编号**不再拼进 `text`**。
+         *
+         *   以前是 `withRef = `${text}（because of 1,2,4）`` 然后拿它去写库 ——
+         *   于是每个反思出来的洞察正文都永久带着一串调试编号：
+         *     · `memory_search` 每次都把它带出来（小嘎：五条里三行是这种噪音）；
+         *     · 进了 FTS，搜「because」命中一堆；
+         *     · 进了摘要/导出/上下文，占 token 且不带信息。
+         *   这些编号只在**生成那一刻**指回那次的聊天记录，事后没人能复原它指的是哪几条。
+         *   现在存进 `provenance.because`（结构化、不污染正文、需要时还能查）。
+         */
+        const becauseNums = Array.isArray(ins.because) ? ins.because : [];
+        const withRef = text;
+        const provBase = { sessionId: undefined, messageId: last.id, speaker: agent.name };
+        const prov = becauseNums.length ? { ...provBase, because: becauseNums } : provBase;
+
+        if (verdict.kind === 'extension') {
+          // ★★ v1.9.3（C8）：反思带的标签与权重也并进去（以前只改正文，`reflection` 这个标签会丢）
+          replaceMemory(verdict.existing.id, withRef, `反思扩展：${verdict.reason}`, {
+            addTags: ['reflection', ...(parsed.questions ?? []).slice(0, 3)],
+            importance: ins.importance ?? 0.5,
+          });
+          written++;
+          insights.push(withRef);
+          continue;
+        }
+
+        const mem = insertMemory({
+          ownerKind: 'agent',
+          ownerId: agent.id,
+          text: withRef,
+          tags: ['reflection', ...(parsed.questions ?? []).slice(0, 3)],
+          importance: ins.importance ?? 0.5,
+          sourceKind: 'inferred', // ★ agent 推断的要标出来（防幻觉传染）
+          provenance: prov,
+        });
+        if (verdict.kind === 'conflict') {
+          // 旧结论被新洞察取代：旧的作废（指向新条），审计链还在
+          supersedeMemory(verdict.existing.id, mem.id, `反思更新：${verdict.reason}`);
+        }
+        written++;
+        insights.push(withRef);
+      }
+
+      // 更新水位线 + 重置计数 + 记预算
+      writeState(chatId, {
+        reflected_upto_seq: last.seq,
+        reflected_upto_message_id: last.id,
+        turns_since: 0,
+        tokens_since: 0,
+        importance_since: 0,
+        last_reflect_at: Date.now(),
+        daily_budget_used: state.daily_budget_used + used,
+      });
+      db.exec('COMMIT');
+    }
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  if (chatGone) {
+    return { ok: false, skipped: 'chat_gone' };
+  }
 
   // ★ 反思也是真花钱的（一次 900 max_tokens）：进成本账本，否则面板偏低
   const { recordCost } = await import('./cost.js');
@@ -473,6 +519,20 @@ function pickAgent(chat: Chat, preferId?: string): Agent | null {
 
 export function reflectStateOf(chatId: string): ReflectState & { should: { yes: boolean; reason: string } } {
   const s = readState(chatId);
+  if (!s) {
+    return {
+      chat_id: chatId,
+      reflected_upto_seq: 0,
+      reflected_upto_message_id: null,
+      turns_since: 0,
+      tokens_since: 0,
+      importance_since: 0,
+      last_reflect_at: null,
+      daily_budget_used: 0,
+      daily_budget_day: today(),
+      should: { yes: false, reason: 'chat 不存在' },
+    };
+  }
   return { ...s, should: shouldReflect(chatId) };
 }
 

@@ -4,18 +4,19 @@
 //
 // 设置页 · 「Agent」页（档案列表 + 编辑）
 // ★ 2026-12-11 v1.9.2：从 Settings.tsx（5029 行）拆出（只搬未改）。
+// ★ 2026-12-20 v1.14.1（by 知鱼）：拆出 agents/AgentProfileForm.tsx、AgentModelTierCards.tsx 与 agent-form-helpers.ts。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type AuditAnchorDto } from '../../lib/api.ts';
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../../lib/api.ts';
 import { useStore } from '../../lib/store.ts';
-import { readTemperature, writeTemperature, parseTemperatureInput, DEFAULT_TEMPERATURE } from '../../lib/agentParams.ts';
-import { AvatarPicker } from '../AvatarPicker.tsx';
-import type { Agent, Chat, ChatRules, Provider, ThemeMode } from '../../lib/types.ts';
 import styles from '../Settings.module.css';
-import { PERSONA_LIMIT, PRESETS, refreshStore, isReasoningPreset, toAgentDraft } from './shared.tsx';
+import { PERSONA_LIMIT, refreshStore, isReasoningPreset, toAgentDraft } from './shared.tsx';
 import type { AgentDraft } from './shared.tsx';
 import { UtilityModelCard } from './UtilityModelCard.tsx';
 import { GlobalLimitsCard, ToolBudgetCard } from './LimitsCards.tsx';
+import { buildAgentSavePayload, type UtilityTierState } from './agents/agent-form-helpers.ts';
+import { AgentProfileForm } from './agents/AgentProfileForm.tsx';
+import { AgentModelTierCards } from './agents/AgentModelTierCards.tsx';
 
 export function AgentsTab() {
   const agents = useStore((s) => s.agents);
@@ -335,6 +336,17 @@ export function AgentsTab() {
     }
   }
 
+  function syncUtilityTier(next: UtilityTierState) {
+    setAltModel(next.utility_model_id ?? '');
+    setAltModelCustom(false);
+    setAltModelDraft('');
+    setAltIsCustom(next.custom);
+    const nextReasoning = next.utility_reasoning ?? '';
+    setAltReasoning(nextReasoning);
+    setAltReasoningCustom(!!nextReasoning && !isReasoningPreset(nextReasoning));
+    setAltMsg('');
+  }
+
   async function save() {
     if (!draft) return;
     if (!draft.name.trim()) {
@@ -348,29 +360,7 @@ export function AgentsTab() {
     setSaving(true);
     setMsg('');
     try {
-      /**
-       * ★★ v1.4.0：勾了「不发送」时**不写 temperature 这个键**（不是写 null、不是写 0）。
-       *   适配器那边是 `req.params?.temperature !== undefined`，键不在就不发 ——
-       *   这是唯一能被正确识别、又不会误发任何值的表达。
-       *   `writeTemperature()` 负责「删键」，纯函数、验收直接 import。
-       */
-      const tempParams = writeTemperature({}, { value: draft.temperature });
-      const payload = {
-        name: draft.name.trim(),
-        handle: draft.handle.trim() || undefined,
-        persona: draft.persona,
-        provider_id: draft.provider_id || null,
-        model_id: draft.model_id || null,
-        avatar_thumb_blob: draft.avatar_thumb_blob || undefined,
-        avatar_blob: draft.avatar_thumb_blob || undefined,
-        params: {
-          ...tempParams,
-          max_tokens: draft.max_tokens,
-          // 不选就不传 —— 有些供应商不认 reasoning_effort，传空串反而可能 400
-          ...(draft.reasoning ? { reasoning: draft.reasoning } : {}),
-        },
-        speak_weight: draft.speak_weight,
-      };
+      const payload = buildAgentSavePayload(draft);
       let saveNote = '已保存';
       if (draft.id) await api.updateAgent(draft.id, payload);
       else {
@@ -430,467 +420,62 @@ export function AgentsTab() {
         {!draft ? (
           <p className={styles.note}>左边选一个 agent，或者点「+ 新建 Agent」。</p>
         ) : (
-          <>
-            <div className={styles.row2}>
-              <label className={styles.field}>
-                <span className={styles.label}>昵称</span>
-                <input className={styles.input} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus />
-              </label>
-              <label className={styles.field}>
-                <span className={styles.label}>@handle（群聊里 @ 它用）</span>
-                <input
-                  className={styles.input}
-                  value={draft.handle}
-                  placeholder="留空自动生成"
-                  onChange={(e) => setDraft({ ...draft, handle: e.target.value })}
-                />
-              </label>
-            </div>
-
-            <div className={styles.field}>
-              <span className={styles.label}>
-                头像 <span className={styles.hint}>点预设，或者「上传」自己的图（≤5MB，可裁剪成方形）</span>
-              </span>
-              <div className={styles.avatarGrid}>
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.slug}
-                    className={`${styles.avatarPick} ${draft.avatar_thumb_blob === `preset:${p.slug}` ? styles.avatarPicked : ''}`}
-                    title={p.label}
-                    onClick={() => setDraft({ ...draft, avatar_thumb_blob: `preset:${p.slug}` })}
-                  >
-                    <img src={`/preset-avatars/preset-${p.slug}.thumb.webp`} alt={p.label} />
-                  </button>
-                ))}
-                {/* ★ v0.11：自定义上传。api.uploadAvatar 早就写好了，一直没人接按钮 */}
-                <button
-                  className={`${styles.avatarPick} ${draft.avatar_thumb_blob && !draft.avatar_thumb_blob.startsWith('preset:') ? styles.avatarPicked : ''}`}
-                  title="上传自己的头像"
-                  onClick={() => agentAvatarRef.current?.click()}
-                  disabled={uploadingAvatar}
-                >
-                  {draft.avatar_thumb_blob && !draft.avatar_thumb_blob.startsWith('preset:') ? (
-                    <img src={`/api/blobs/${draft.avatar_thumb_blob}?size=thumb`} alt="自定义" />
-                  ) : (
-                    <span style={{ fontSize: 11, color: 'var(--text-sub)' }}>{uploadingAvatar ? '…' : '上传'}</span>
-                  )}
-                </button>
-                <input
-                  ref={agentAvatarRef}
-                  type="file"
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) setPendingAvatar(f);
-                    e.target.value = '';
-                  }}
-                />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
-                {avatarMsg && <span className={styles.saveMsg}>{avatarMsg}</span>}
-                {agent && draft.avatar_thumb_blob && (
-                  <button className={styles.smallButton} onClick={() => void removeAgentAvatar()} disabled={uploadingAvatar}>
-                    移除头像
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <label className={styles.field}>
-              <span className={styles.label}>
-                人设（进 system prompt 静态段）{' '}
-                <span className={styles.hint}>
-                  {draft.persona.length}/{PERSONA_LIMIT} 字（L3 persona 块上限）
-                </span>
-              </span>
-              <textarea
-                className={styles.textarea}
-                rows={7}
-                value={draft.persona}
-                placeholder="它是谁、怎么说话、有什么习惯…"
-                onChange={(e) => setDraft({ ...draft, persona: e.target.value })}
-              />
-              {draft.persona.length > PERSONA_LIMIT && (
-                <span className={styles.warn}>超了 {draft.persona.length - PERSONA_LIMIT} 字，保存会被服务端拒绝</span>
-              )}
-            </label>
-
-            {/*
-              ★★ v0.21.8：模型配置改成**两栏成对**（六月：「高档和省电模型的设置不在同一边」）。
-
-                改之前的顺序是「供应商+模型 → 省电模型 → 省电档思考 → 省电档视觉 → 主档视觉 →
-                温度等 → 主档思考等级」—— 主档的两项被省电档隔开，改个主档思考要滚到最底下。
-                现在左栏全是高档、右栏全是省电档，宽度够时并排，窄屏自动叠成一列。
-                ★ 共用项（温度 / max_tokens / 说话权重）留在两栏下面，它们不分档。
-            */}
-            <div className={styles.modelGrid}>
-              <div className={styles.modelCard}>
-                <div className={styles.modelCardTitle}>高档（主档）</div>
-              <div className={styles.row2}>
-                <label className={styles.field}>
-                  <span className={styles.label}>供应商</span>
-                  <select className={styles.input} value={draft.provider_id} onChange={(e) => { setDraft({ ...draft, provider_id: e.target.value }); if (!draft.id) { setAltModel(''); setAltModelCustom(false); setAltModelDraft(''); setAltIsCustom(false); setAltMsg(''); } }}>
-                    <option value="">（未选）</option>
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className={styles.field}>
-                  <span className={styles.label}>
-                    模型 ID{' '}
-                    <span className={styles.hint}>
-                      {modelHint || '点「刷新」从供应商拉一次，之后走缓存'}
-                    </span>
-                  </span>
-                  {/*
-                    ★ v0.11.2：从裸 input 改成「下拉 + 自定义」。
-                      下拉里是**服务端缓存过的**模型列表（拉过一次就不再联网），
-                      选「自定义…」才回到手输 —— 有些模型上游不列（比如刚上线的内测名）。
-                  */}
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <select
-                      className={styles.input}
-                      style={{ flex: 1, minWidth: 0 }}
-                      value={modelChoice}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === '__custom__') {
-                          setModelCustom(true);
-                        } else {
-                          setModelCustom(false);
-                          setDraft((d) => (d ? { ...d, model_id: v } : d));
-                        }
-                      }}
-                    >
-                      {modelOptions.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                      {/* 当前值不在列表里（老配置 / 自定义过）也要能显示出来 */}
-                      {!modelOptions.includes(draft.model_id) && !modelCustom && draft.model_id !== '' && (
-                        <option value={draft.model_id}>{draft.model_id}（当前值）</option>
-                      )}
-                      <option value="__custom__">自定义…</option>
-                    </select>
-                    <button
-                      className={styles.smallButton}
-                      onClick={() => void loadModels(true)}
-                      disabled={!draft.provider_id || modelsBusy}
-                      title={draft.provider_id ? '从供应商重新拉一次模型列表' : '先选供应商'}
-                    >
-                      {modelsBusy ? '…' : '刷新'}
-                    </button>
-                  </div>
-                  {modelCustom && (
-                    <input
-                      className={styles.input}
-                      style={{ marginTop: 6 }}
-                      value={draft.model_id}
-                      placeholder="deepseek-chat / qwen-plus / deepseek-r1:7b"
-                      onChange={(e) => setDraft({ ...draft, model_id: e.target.value })}
-                      autoFocus
-                    />
-                  )}
-                </label>
-              </div>
-              {/* ★ v0.19：思考等级（映射到 reasoning_effort；不是所有供应商都认，认不出的会被忽略） */}
-              <label className={styles.field}>
-                <span className={styles.label}>
-                  思考等级 <span className={styles.hint}>（不设置 = 跟模型默认；也可以自定义一个值，原样进 reasoning_effort）</span>
-                </span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <select
-                    className={styles.input}
-                    style={{ flex: 1, minWidth: 0 }}
-                    value={reasoningCustom ? '__custom__' : draft.reasoning}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      if (v === '__custom__') {
-                        setReasoningCustom(true);
-                        // 从预设切到自定义时，把当前值清掉，让用户从空开始填
-                        if (isReasoningPreset(draft.reasoning)) setDraft({ ...draft, reasoning: '' });
-                      } else {
-                        setReasoningCustom(false);
-                        setDraft({ ...draft, reasoning: v });
-                      }
-                    }}
-                  >
-                    <option value="">不设置（跟模型默认）</option>
-                    <option value="off">关（off）</option>
-                    <option value="low">低（low）</option>
-                    <option value="medium">中（medium）</option>
-                    <option value="high">高（high）</option>
-                    <option value="__custom__">自定义…</option>
-                  </select>
-                  {reasoningCustom && (
-                    <input
-                      className={styles.input}
-                      style={{ width: 160 }}
-                      value={draft.reasoning}
-                      maxLength={40}
-                      placeholder="如 minimal / xhigh"
-                      onChange={(e) => setDraft({ ...draft, reasoning: e.target.value })}
-                      autoFocus
-                    />
-                  )}
-                </div>
-              </label>
-              {/*
-                ★ v0.21：主档模型的视觉能力（存 models.supports_vision）。
-                  识图 self/both 档要带原图，判据是「模型勾了 support ∧ adapter 会发 image part」；
-                  这里是其中一半。不勾 = 未知 = 按「看不了」处理（退回 vlm 描述），保守方向。
-                  勾错成「支持」会让模型编造「我看到了」，所以默认不猜。
-              */}
-              <div className={styles.field}>
-                <span className={styles.label}>
-                  视觉（能不能直接看图） <span className={styles.hint}>识图选「agent 自己看 / 两者共用」时靠这个判断</span>
-                </span>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <select
-                    className={styles.input}
-                    style={{ flex: 1, minWidth: 160 }}
-                    value={visionCap}
-                    disabled={!draft.provider_id || !draft.model_id || visionBusy}
-                    onChange={(e) => void saveVisionCap(e.target.value as 'unknown' | 'yes' | 'no')}
-                  >
-                    <option value="unknown">未知（按不支持处理）</option>
-                    <option value="yes">支持看图</option>
-                    <option value="no">不支持</option>
-                  </select>
-                  {visionBusy && <span className={styles.hint}>…</span>}
-                  {visionMsg && <span className={styles.hint}>{visionMsg}</span>}
-                </div>
-                <span className={styles.hint}>
-                  {draft.provider_id && draft.model_id
-                    ? `当前模型：${draft.model_id}（勾「支持」后本群切 self 才会带原图）`
-                    : '先选供应商和模型，才能设视觉能力'}
-                </span>
-              </div>
-              </div>
-
-              <div className={styles.modelCard}>
-                <div className={styles.modelCardTitle}>
-                  省电档 <span className={styles.hint}>（房间切「省电」时用它；留空 = 仍走主档）</span>
-                </div>
-              {/*
-                ★ v0.19：省电档模型。
-                  和主档分开放，是故意的 —— 省电档属于「房间用哪一档」的一半，
-                  改它是即时生效的配置，不跟 persona/温度 一起攒到「保存」。
-              */}
-              <div className={styles.field}>
-                <span className={styles.label}>
-                  省电模型 <span className={styles.hint}>（留空 = 不配；本群切省电档时它仍走主档）</span>
-                </span>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <select className={styles.input} style={{ flex: 1, minWidth: 0 }} value={altModelCustom ? '__custom__' : altModel} disabled={!draft.provider_id || altBusy} onChange={(e) => {
-                    const v = e.target.value;
-                    if (v === '__custom__') { setAltModelCustom(true); setAltModelDraft(altModel); }
-                    else { setAltModelCustom(false); void saveAltModel(v, altReasoning, false); }
-                  }}>
-                    <option value="">（不配省电档）</option>
-                    {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
-                    {altModel && !modelOptions.includes(altModel) && !altModelCustom && <option value={altModel}>{altModel}（当前值）</option>}
-                    <option value="__custom__">自定义…</option>
-                  </select>
-                  {altBusy && <span className={styles.hint}>…</span>}
-                </div>
-                {altModelCustom && (
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
-                    <input className={styles.input} style={{ flex: 1, minWidth: 0 }} value={altModelDraft} placeholder="输入省电模型 ID，如 gemini-3.8-flash / deepseek-chat" disabled={!draft.provider_id || altBusy} onChange={(e) => setAltModelDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && altModelDraft.trim()) void saveAltModel(altModelDraft, altReasoning, true); }} autoFocus />
-                    <button type="button" className={styles.smallButton} disabled={!draft.provider_id || !altModelDraft.trim() || altBusy} onClick={() => void saveAltModel(altModelDraft, altReasoning, true)}>{draft.id ? '保存' : '暂存'}</button>
-                  </div>
-                )}
-                {/*
-                  ★ v0.19.1：省电档专属思考等级。
-                    留空 = 沿用上面那个「思考等级」；填了只在房间切到省电档时生效。
-                */}
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
-                  <span className={styles.hint} style={{ width: 64, flex: 'none' }}>
-                    省电档思考
-                  </span>
-                  <select
-                    className={styles.input}
-                    style={{ flex: 1, minWidth: 0 }}
-                    value={altReasoningCustom ? '__custom__' : altReasoning}
-                    disabled={!draft.provider_id || !(altModelCustom ? altModelDraft.trim() : altModel) || altBusy}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      if (v === '__custom__') {
-                        setAltReasoningCustom(true);
-                        if (isReasoningPreset(altReasoning)) setAltReasoning('');
-                      } else {
-                        setAltReasoningCustom(false);
-                        setAltReasoning(v);
-                        const curAlt = (altModelCustom ? altModelDraft : altModel).trim();
-                        if (draft.id && curAlt) void saveAltModel(curAlt, v);
-                      }
-                    }}
-                  >
-                    <option value="">跟 agent 设置</option>
-                    <option value="off">关（off）</option>
-                    <option value="low">低（low）</option>
-                    <option value="medium">中（medium）</option>
-                    <option value="high">高（high）</option>
-                    <option value="__custom__">自定义…</option>
-                  </select>
-                  {altReasoningCustom && (
-                    <input
-                      className={styles.input}
-                      style={{ width: 140 }}
-                      value={altReasoning}
-                      maxLength={40}
-                      placeholder="如 minimal / xhigh"
-                      disabled={!draft.provider_id || !(altModelCustom ? altModelDraft.trim() : altModel) || altBusy}
-                      onChange={(e) => setAltReasoning(e.target.value)}
-                      onBlur={() => { const curAlt = (altModelCustom ? altModelDraft : altModel).trim(); if (draft.id && curAlt) void saveAltModel(curAlt, altReasoning); }}
-                      onKeyDown={(e) => { const curAlt = (altModelCustom ? altModelDraft : altModel).trim(); if (e.key === 'Enter' && draft.id && curAlt) void saveAltModel(curAlt, altReasoning); }}
-                    />
-                  )}
-                </div>
-                {altMsg && <span className={styles.hint}>{altMsg}</span>}
-                <span className={styles.hint}>必须同一供应商；窗口比主档小、不支持工具的会提示。</span>
-              </div>
-              {/*
-                ★★ v0.21.6：省电档模型的**视觉能力**。
-                  这是六月 2026-11-24 实测报的那个 bug 的修法：「切了省电档也看不了图」——
-                  它并不是「省电档不支持识图」，而是前端**从来没有地方**给省电模型勾这个。
-                  `resolveVisionMode` 拿到 unknown 就按「看不了」处理、静默退描述，
-                  于是看着像功能缺失，其实是配置面缺一根线。
-                ★ 只在配了省电档时出现：没配就没有「省电模型」这回事。
-              */}
-              {/**
-               * ★★ v0.21.9：同模型时**不渲染**第二个视觉下拉。
-               *   「省电档视觉」写的是 `models` 表 `(provider, model_id)` 那一行；
-               *   同模型时它和主档视觉**就是同一行**，摆两个下拉会让人以为能分别设。
-               */}
-              {altModel && altModel === draft.model_id && (
-                <p className={styles.note}>
-                  省电档和主档是同一个模型 —— 视觉能力共用上面「视觉」那一行，不用单独配。
-                  这样配的意义是<b>只降思考强度</b>（同模型 high → low，输出 token 变少）。
-                </p>
-              )}
-              {altModel && altModel !== draft.model_id && (
-                <div className={styles.field}>
-                  <span className={styles.label}>
-                    省电档视觉 <span className={styles.hint}>切到省电档 + 识图选「自己看/共用」时靠它判断</span>
-                  </span>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <select
-                      className={styles.input}
-                      style={{ flex: 1, minWidth: 160 }}
-                      value={altVisionCap}
-                      disabled={!draft.provider_id || altVisionBusy}
-                      onChange={(e) => void saveAltVisionCap(e.target.value as 'unknown' | 'yes' | 'no')}
-                    >
-                      <option value="unknown">未知（按不支持处理）</option>
-                      <option value="yes">支持看图</option>
-                      <option value="no">不支持</option>
-                    </select>
-                    {altVisionBusy && <span className={styles.hint}>…</span>}
-                    {altVisionMsg && <span className={styles.hint}>{altVisionMsg}</span>}
-                  </div>
-                  <span className={styles.hint}>
-                    {`当前省电模型：${altModel}（不勾 = 切省电档时识图会退成 vlm 描述，气泡上会写「配置是自看」）`}
-                  </span>
-                </div>
-              )}
-              </div>
-            </div>
-
-            <div className={styles.row3} style={{ alignItems: 'flex-start' }}>
-              <div className={styles.field}>
-                <span className={styles.label}>温度</span>
-                <input
-                  className={styles.input}
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="2"
-                  /**
-                   * ★★ v1.4.0：`draft.temperature === undefined` = 「不发送」。
-                   *   输入框这时显示空串（不是 0：清空会变 `Number('') = 0`，
-                   *   那等于发一个温度 0 出去，正好是这次要避免的事）。
-                   */
-                  value={draft.temperature ?? ''}
-                  disabled={draft.temperature === undefined}
-                  onChange={(e) => setDraft({ ...draft, temperature: parseTemperatureInput(e.target.value) })}
-                />
-                <label className={styles.inlineCheck} title="有些模型不收 temperature（或只接受 1），传错会 400。勾上就完全不发这个参数">
-                  <input
-                    type="checkbox"
-                    checked={draft.temperature === undefined}
-                    onChange={(e) =>
-                      setDraft({ ...draft, temperature: e.target.checked ? undefined : DEFAULT_TEMPERATURE })
-                    }
-                  />
-                  不发送
-                </label>
-              </div>
-              <label className={styles.field}>
-                <span className={styles.label}>max_tokens</span>
-                <input
-                  className={styles.input}
-                  type="number"
-                  value={draft.max_tokens}
-                  onChange={(e) => setDraft({ ...draft, max_tokens: Number(e.target.value) })}
-                />
-              </label>
-              <label className={styles.field}>
-                <span className={styles.label}>说话权重（pooled 抽签）</span>
-                <input
-                  className={styles.input}
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  value={draft.speak_weight}
-                  onChange={(e) => setDraft({ ...draft, speak_weight: Number(e.target.value) })}
-                />
-              </label>
-            </div>
-
-            <div className={styles.row2}>
-              <button
-                className={styles.primaryButton}
-                onClick={() => void save()}
-                disabled={saving || draft.persona.length > PERSONA_LIMIT}
-                title={draft.persona.length > PERSONA_LIMIT ? `人设超过 ${PERSONA_LIMIT} 字上限` : undefined}
-              >
-                {saving ? '保存中…' : '保存'}
-              </button>
-              {draft.id && (
-                <button className={`${styles.smallButton} ${styles.dangerGhost}`} onClick={() => void remove()}>
-                  删除这个 agent
-                </button>
-              )}
-              {msg && <span className={styles.saveMsg}>{msg}</span>}
-            </div>
-            <p className={styles.note}>人设属于 agent 的只读 persona 块（L3）：agent 自己不可改写，只有你能改。</p>
-
-            {pendingAvatar && (
-              <AvatarPicker
-                file={pendingAvatar}
-                title="裁剪 agent 头像"
-                onCancel={() => setPendingAvatar(null)}
-                onDone={(full, thumb) => void onCroppedAgentAvatar(full, thumb)}
-              />
-            )}
-          </>
+          <AgentProfileForm
+            draft={draft}
+            agent={agent}
+            setDraft={setDraft}
+            uploadingAvatar={uploadingAvatar}
+            avatarMsg={avatarMsg}
+            pendingAvatar={pendingAvatar}
+            setPendingAvatar={setPendingAvatar}
+            agentAvatarRef={agentAvatarRef}
+            onCroppedAgentAvatar={onCroppedAgentAvatar}
+            removeAgentAvatar={removeAgentAvatar}
+            saving={saving}
+            msg={msg}
+            onSave={save}
+            onRemove={remove}
+          >
+            <AgentModelTierCards
+              draft={draft}
+              setDraft={setDraft}
+              providers={providers}
+              modelOptions={modelOptions}
+              modelsBusy={modelsBusy}
+              modelHint={modelHint}
+              modelChoice={modelChoice}
+              modelCustom={modelCustom}
+              setModelCustom={setModelCustom}
+              onRefreshModels={() => loadModels(true)}
+              reasoningCustom={reasoningCustom}
+              setReasoningCustom={setReasoningCustom}
+              visionCap={visionCap}
+              visionBusy={visionBusy}
+              visionMsg={visionMsg}
+              onSaveVisionCap={saveVisionCap}
+              altModel={altModel}
+              altModelCustom={altModelCustom}
+              setAltModelCustom={setAltModelCustom}
+              altModelDraft={altModelDraft}
+              setAltModelDraft={setAltModelDraft}
+              altIsCustom={altIsCustom}
+              altReasoning={altReasoning}
+              setAltReasoning={setAltReasoning}
+              altReasoningCustom={altReasoningCustom}
+              setAltReasoningCustom={setAltReasoningCustom}
+              altMsg={altMsg}
+              altBusy={altBusy}
+              onSaveAltModel={saveAltModel}
+              onSyncUtilityTier={syncUtilityTier}
+              altVisionCap={altVisionCap}
+              altVisionBusy={altVisionBusy}
+              altVisionMsg={altVisionMsg}
+              onSaveAltVisionCap={saveAltVisionCap}
+            />
+          </AgentProfileForm>
         )}
       </div>
     </div>
     </>
   );
 }
-
-/**
- * 全局运行时限卡（v0.14.7）：目前只有「单 turn 回复超时」。
- *
- * ★ 用户的原话：「弄成全局吧，加一条留空或者为0时不设超时，有刹车应该不怕耗时过长」。
- *   所以这里的交互是：留空 = 不设；填秒数 = 到点中断；默认 60。
- * ★ 只提示不拦：硬闸在服务端（`core/limits.ts`，1 小时上限）。
- */

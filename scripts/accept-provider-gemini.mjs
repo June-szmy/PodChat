@@ -768,7 +768,7 @@ try {
     );
 
     handler = (req, res) => {
-      if (req.url === '/v1/projects/demo-proj/locations/global/publishers/google/models?pageSize=100') {
+      if (req.url === '/v1beta1/publishers/google/models?pageSize=100') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({

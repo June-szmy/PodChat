@@ -12,6 +12,7 @@ import {
   currentBrakeEpoch,
   dropBrakeEpoch,
   isChatBraked,
+  isChatDeleting,
   type BrakeEpoch,
 } from './brake-control.js';
 import { BUDGET_DEFAULTS, readToolBudget, worstCaseRounds } from './budgets.js';
@@ -76,6 +77,7 @@ export interface OrchestratorTestHooks {
 }
 
 let orchTestHooks: OrchestratorTestHooks | null = null;
+let visionDescribeFn: typeof describeAttachments = describeAttachments;
 
 function assertOrchTestGate(): void {
   const tmpRoot = path.resolve(appRoot(), 'tmp');
@@ -85,6 +87,44 @@ function assertOrchTestGate(): void {
   if (process.env.PODCHAT_TEST !== '1' || !inTmp) {
     throw new Error('test hooks disabled outside isolated test');
   }
+}
+
+export function setVisionHookForTest(fn: typeof describeAttachments | null): void {
+  if (fn === null) {
+    visionDescribeFn = describeAttachments;
+    return;
+  }
+  assertOrchTestGate();
+  visionDescribeFn = fn;
+}
+
+export async function runEntryVision(args: {
+  chatId: string;
+  messageId: string;
+  brakeEpoch: BrakeEpoch;
+}): Promise<{ braked: boolean; message: Message | null }> {
+  const { chatId, messageId, brakeEpoch } = args;
+  await runBeforeAdmitHook('visionEntry', chatId);
+  const visionCtrl = new AbortController();
+  addToChatSet(activeEntryVisions, chatId, visionCtrl);
+  if (isChatBraked(chatId, brakeEpoch)) {
+    removeFromChatSet(activeEntryVisions, chatId, visionCtrl);
+    return { braked: true, message: getMessage(messageId) };
+  }
+  let latest: Message | null = null;
+  try {
+    await visionDescribeFn(messageId, { signal: visionCtrl.signal });
+    latest = getMessage(messageId);
+    if (latest) emit({ t: 'message_updated', chatId, msg: toMessageDtoForWire(latest)! });
+  } catch {
+    /* 识图失败或被刹车中止均不影响主流程：若刹车生效会在下面立刻收束 */
+  } finally {
+    removeFromChatSet(activeEntryVisions, chatId, visionCtrl);
+  }
+  if (visionCtrl.signal.aborted || isChatBraked(chatId, brakeEpoch)) {
+    return { braked: true, message: latest ?? getMessage(messageId) };
+  }
+  return { braked: false, message: latest ?? getMessage(messageId) };
 }
 
 export function setOrchestratorTestHooks(hooks: OrchestratorTestHooks | null): void {
@@ -403,27 +443,9 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
   const hasImage = (input.attachments ?? []).some((a) => (a.mime ?? '').startsWith('image/'));
   const visionMode = readVisionConfig().mode;
   if (hasImage && (visionMode === 'vlm' || visionMode === 'both')) {
-    await runBeforeAdmitHook('visionEntry', chat.id);
-    const visionCtrl = new AbortController();
-    addToChatSet(activeEntryVisions, chat.id, visionCtrl);
-    if (isChatBraked(chat.id, brakeEpoch)) {
-      removeFromChatSet(activeEntryVisions, chat.id, visionCtrl);
-      emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-      unregisterRound(chat.id, regToken);
-      return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
-    }
-    try {
-      await describeAttachments(userMsg.id, { signal: visionCtrl.signal });
-      const fresh = getMessage(userMsg.id);
-      if (fresh) emit({ t: 'message_updated', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
-      const after = getMessage(userMsg.id);
-      if (after) userMsg = after; // 后面选人/轮次用的是同一条，描述要带上
-    } catch {
-      /* 识图失败或被刹车中止均不影响主流程：若刹车生效会在下面立刻收束 */
-    } finally {
-      removeFromChatSet(activeEntryVisions, chat.id, visionCtrl);
-    }
-    if (visionCtrl.signal.aborted || isChatBraked(chat.id, brakeEpoch)) {
+    const vRes = await runEntryVision({ chatId: chat.id, messageId: userMsg.id, brakeEpoch });
+    if (vRes.message) userMsg = vRes.message; // 后面选人/轮次用的是同一条，描述要带上
+    if (vRes.braked) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
       unregisterRound(chat.id, regToken);
       return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
@@ -492,6 +514,11 @@ export function startRoundFromMessage(args: {
 }): { speakers: string[]; reason: string; budget: ReturnType<typeof budgetGate> } {
   const { chat, session, rules, roundToken } = args;
   const spendGate = budgetGate(rules, sessionSpend(session.stats_json));
+  if (isChatDeleting(chat.id)) {
+    emit({ t: 'turn_end', chatId: chat.id, reason: 'chat_deleting' });
+    unregisterRound(chat.id, args.regToken);
+    return { speakers: [], reason: 'chat_deleting', budget: spendGate };
+  }
   if (isChatBraked(chat.id, args.brakeEpoch)) {
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
     unregisterRound(chat.id, args.regToken);

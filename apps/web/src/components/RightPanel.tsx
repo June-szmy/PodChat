@@ -18,6 +18,26 @@ import { api } from '../lib/api.ts';
 import type { Agent, Chat } from '../lib/types.ts';
 import styles from './RightPanel.module.css';
 
+function formatLastSeen(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  return sameDay ? time : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+}
+
+function presenceTitle(agent: Agent): string {
+  const status = agent.online ? '在线' : '离线';
+  if (typeof agent.last_seen_at === 'number' && Number.isFinite(agent.last_seen_at)) {
+    return `${status} · 最后活跃 ${formatLastSeen(agent.last_seen_at)}`;
+  }
+  return agent.online ? '在线' : '离线 · 尚未活跃';
+}
+
 /** 纯展示层：给桌面右栏和手机抽屉共用 */
 export function MemberPanel({ chat, agents, onClose }: { chat: Chat; agents: Agent[]; onClose?: () => void }) {
   const typing = useStore((s) => s.typing);
@@ -71,7 +91,15 @@ export function MemberPanel({ chat, agents, onClose }: { chat: Chat; agents: Age
             <div className={styles.info}>
               <div className={styles.nameLine}>
                 <span className={styles.name}>{a.name}</span>
-                {typing[a.id] && <span className={styles.typingDot} />}
+                {typing[a.id] ? (
+                  <span className={styles.typingDot} />
+                ) : a.kind === 'external' ? (
+                  <span
+                    className={a.online ? styles.onlineDot : styles.offlineDot}
+                    title={presenceTitle(a)}
+                    aria-label={presenceTitle(a)}
+                  />
+                ) : null}
               </div>
               <div className={styles.sub}>
                 @{a.handle}

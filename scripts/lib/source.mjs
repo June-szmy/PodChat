@@ -16,13 +16,29 @@ import path from 'node:path';
 /** 仓库根（scripts/lib/ 往上两级） */
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 
-/** 把某个目录下的源码按文件名顺序拼成一份文本（默认 .ts/.tsx） */
+/** 递归收集某个目录下指定后缀的相对路径，按忽略大小写字典序排（让子目录 agents/ 紧跟 AgentsTab.tsx） */
+function collectRelPaths(baseDir, relPrefix, exts) {
+  const out = [];
+  for (const ent of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+    const abs = path.join(baseDir, ent.name);
+    if (ent.isDirectory()) {
+      out.push(...collectRelPaths(abs, rel, exts));
+    } else if (exts.some((e) => ent.name.endsWith(e))) {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+/** 把某个目录下的源码（含子目录）按路径顺序拼成一份文本（默认 .ts/.tsx） */
 export function readTree(relDir, exts = ['.ts', '.tsx']) {
   const dir = path.join(ROOT, relDir);
-  const names = fs
-    .readdirSync(dir)
-    .filter((n) => exts.some((e) => n.endsWith(e)))
-    .sort();
+  const names = collectRelPaths(dir, '', exts).sort((a, b) => {
+    const la = a.toLowerCase();
+    const lb = b.toLowerCase();
+    return la < lb ? -1 : la > lb ? 1 : a < b ? -1 : a > b ? 1 : 0;
+  });
   const parts = names.map((n) => fs.readFileSync(path.join(dir, n), 'utf8'));
   // 分隔符带文件名，报错时能看出是哪个文件（不进正则匹配面：用注释形式）
   return parts.map((t, i) => `\n// ==== ${names[i]} ====\n${t}`).join('');

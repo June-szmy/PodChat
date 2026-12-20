@@ -32,7 +32,8 @@ export type OutboundPurpose =
   | 'llm_models'
   | 'vision'
   | 'web_search'
-  | 'web_fetch';
+  | 'web_fetch'
+  | 'oauth_token';
 
 export interface OutboundContext {
   purpose: OutboundPurpose;
@@ -1354,7 +1355,7 @@ export function combineAbortSignals(
 
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const API_STRICT_PURPOSES = new Set<OutboundPurpose>(['llm_stream', 'llm_models', 'vision']);
+const API_STRICT_PURPOSES = new Set<OutboundPurpose>(['llm_stream', 'llm_models', 'vision', 'oauth_token']);
 const CROSS_ORIGIN_WHITELIST_HEADERS = new Set(['accept', 'accept-encoding', 'user-agent']);
 
 function makeSsrfBlockedError(): NodeJS.ErrnoException {

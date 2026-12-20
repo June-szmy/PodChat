@@ -8,6 +8,7 @@
 // Created by Zhili
 // Executive Produced by June
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from '../config.js';
 import {
@@ -41,7 +42,20 @@ import {
 } from '../core/repo.js';
 import { toMessageDtoForWire } from '../core/dto.js';
 import { userName } from '../core/user.js';
-import { currentBrakeEpoch, noteSystem, startRoundFromMessage, type BrakeEpoch } from '../core/orchestrator.js';
+import { currentBrakeEpoch, noteSystem, runEntryVision, startRoundFromMessage, type BrakeEpoch } from '../core/orchestrator.js';
+import { readVisionConfig } from '../core/vision.js';
+import { MAX_IMAGE_BYTES, sniffImageMime, writeBlob } from '../media/upload.js';
+import {
+  appendExtMessage,
+  claimExtUploads,
+  ExtMediaError,
+  finalizeExtUploads,
+  rollbackExtUploads,
+  stageExtImage,
+  startExtMediaSweeper,
+  type ClaimedExtUpload,
+} from '../core/ext-media.js';
+import { isChatDeleting } from '../core/brake-control.js';
 import { safeModeActive } from '../core/safe.js';
 import { matchMentions } from '../core/strategy.js';
 import { sweepStaleRounds, tryClaimExternalRound, unregisterRound, activeRounds, isRoundActive, roundEpoch } from '../core/roundreg.js';
@@ -65,6 +79,15 @@ import {
   setExternalSettings,
   windowBounds,
 } from '../core/external.js';
+import {
+  enterExtWait,
+  getExtPresence,
+  getExtPresenceNow,
+  leaveExtWait,
+  recordExtHeartbeat,
+  startExtPresenceSweeper,
+  touchExtSeen,
+} from '../core/ext-presence.js';
 import type { Agent, Chat, ChatRules, Message } from '../core/types.js';
 
 const READ_PER_MIN = 120;
@@ -140,6 +163,7 @@ function authenticate(req: FastifyRequest): { ok: true; auth: ExtAuth } | { ok: 
     lastUsedAt.set(row.id, Date.now());
     touchExternalKey(row.id);
   }
+  touchExtSeen(agent.id);
   return { ok: true, auth: { agent, keyId: row.id, keyPrefix: row.key_prefix } };
 }
 
@@ -384,6 +408,13 @@ function withCreateLock<T>(agentId: string, fn: () => T | Promise<T>): Promise<T
 // ---------------------------------------------------------------- routes
 
 export function registerExtRoutes(app: FastifyInstance, deps: { version: string }): void {
+  const stopPresenceSweeper = startExtPresenceSweeper();
+  const stopMediaSweeper = startExtMediaSweeper();
+  app.addHook('onClose', async () => {
+    stopPresenceSweeper();
+    stopMediaSweeper();
+  });
+
   // ---------- 管理面（普通会话鉴权，不用 ext key） ----------
   app.get('/api/external/channel', async () => ({ enabled: getExternalSettings().enabled }));
 
@@ -401,10 +432,14 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       cooldownSec: number;
       quotaPer5min: number;
       maxPerChat: number;
+      allowAdmin: boolean;
       structureActions: boolean;
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>;
   }>('/api/external/settings', async (req) => ({ ok: true, ...setExternalSettings(req.body ?? {}) }));
 
@@ -470,6 +505,155 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     return { ok: true };
   });
 
+  // ---------- 外部图片上传（独立 Fastify 子作用域隔离流式 parser） ----------
+  app.register(async (uploadScope) => {
+    uploadScope.removeAllContentTypeParsers();
+    uploadScope.addContentTypeParser('*', (_req, payload, done) => {
+      done(null, payload);
+    });
+
+    uploadScope.post<{ Querystring: { name?: string } }>('/api/ext/uploads/image', async (req, reply) => {
+      const payload = req.body as NodeJS.ReadableStream & { readableEnded?: boolean; destroyed?: boolean };
+      const drainStreamSafely = (maxWaitMs = 2000): Promise<void> =>
+        new Promise((resolve) => {
+          if (!payload || typeof payload.on !== 'function' || payload.readableEnded || payload.destroyed) {
+            resolve();
+            return;
+          }
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, maxWaitMs);
+          timer.unref?.();
+          payload.on('error', finish);
+          payload.once('end', finish);
+          payload.once('close', finish);
+          payload.resume();
+        });
+
+      const a = authenticate(req);
+      if (!a.ok) {
+        await drainStreamSafely(500);
+        return fail(reply, a.fail);
+      }
+      const { agent, keyPrefix } = a.auth;
+      if (rateLimited(agent.id, 'write')) {
+        await drainStreamSafely(500);
+        return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+      }
+      const cfg = getExternalSettings();
+      if (!cfg.imageEnabled) {
+        await drainStreamSafely(500);
+        return extError(reply, 403, 'EXT_IMAGE_DISABLED', { message: '外部发图未开启（设置 → 外部）' });
+      }
+
+      const clRaw = req.headers['content-length'];
+      if (clRaw !== undefined) {
+        const cl = Number(Array.isArray(clRaw) ? clRaw[0] : clRaw);
+        if (Number.isFinite(cl) && cl > MAX_IMAGE_BYTES) {
+          await drainStreamSafely(2000);
+          reply.header('Connection', 'close');
+          return extError(reply, 413, 'EXT_IMAGE_TOO_LARGE', { maxBytes: MAX_IMAGE_BYTES });
+        }
+      }
+
+      const chunks: Buffer[] = [];
+      let total = 0;
+      let tooLarge = false;
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let drainTimer: ReturnType<typeof setTimeout> | null = null;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          if (drainTimer) clearTimeout(drainTimer);
+          resolve();
+        };
+        payload.on('error', (err) => {
+          if (tooLarge || settled) {
+            done();
+          } else {
+            settled = true;
+            if (drainTimer) clearTimeout(drainTimer);
+            reject(err);
+          }
+        });
+        payload.on('data', (chunk: Buffer | string) => {
+          if (tooLarge) return;
+          const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += b.length;
+          if (total > MAX_IMAGE_BYTES) {
+            tooLarge = true;
+            chunks.length = 0;
+            // 停止追加缓冲并安全排空剩余流，避免 Windows TCP RST 导致客户端拿不到 413 JSON
+            drainTimer = setTimeout(done, 2000);
+            drainTimer.unref?.();
+            return;
+          }
+          chunks.push(b);
+        });
+        payload.once('end', done);
+        payload.once('close', done);
+      }).catch(() => {
+        /* client aborted early */
+      });
+
+      if (tooLarge) {
+        reply.header('Connection', 'close');
+        return extError(reply, 413, 'EXT_IMAGE_TOO_LARGE', { maxBytes: MAX_IMAGE_BYTES });
+      }
+
+      const buf = Buffer.concat(chunks, total);
+      const sniffed = sniffImageMime(buf);
+      if (!sniffed) {
+        return extError(reply, 400, 'EXT_UNSUPPORTED_IMAGE', { message: '仅支持 PNG / JPEG / WebP / GIF 真实图片字节' });
+      }
+
+      const rawName = typeof req.query?.name === 'string' ? req.query.name.trim().slice(0, 120) : '';
+      const name = rawName || `image${sniffed.ext}`;
+
+      try {
+        const staged = await stageExtImage({
+          agentId: agent.id,
+          buf,
+          mime: sniffed.mime,
+          ext: sniffed.ext,
+          name,
+          settings: cfg,
+        });
+        logExtAdmin({
+          ts: Date.now(),
+          agentId: agent.id,
+          keyPrefix,
+          chatId: '',
+          action: 'upload_image',
+          ok: true,
+          uploadId: staged.uploadId,
+          mime: staged.mime,
+          size: staged.size,
+        });
+        reply.code(201);
+        return {
+          ok: true,
+          uploadId: staged.uploadId,
+          mime: staged.mime,
+          size: staged.size,
+          sha256: staged.sha256,
+          expiresAt: staged.expiresAt,
+        };
+      } catch (err) {
+        if (err instanceof ExtMediaError) {
+          return extError(reply, err.status, err.code, err.extra);
+        }
+        throw err;
+      }
+    });
+  });
+
   /**
    * POST /api/ext/chats/:id/messages —— 外部写入（§4.4 / §5.4.1）。
    *
@@ -478,12 +662,19 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
    */
   app.post<{
     Params: { id: string };
-    Body: { text?: string; replyTo?: string | null; trigger?: 'none' | 'round'; clientMsgId?: string };
+    Body: {
+      text?: string;
+      replyTo?: string | null;
+      trigger?: 'none' | 'round';
+      clientMsgId?: string;
+      attachments?: unknown;
+    };
   }>('/api/ext/chats/:id/messages', async (req, reply) => {
     const a = authenticate(req);
     if (!a.ok) return fail(reply, a.fail);
     const { agent, keyId, keyPrefix } = a.auth;
     if (rateLimited(agent.id, 'write')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+    if (isChatDeleting(req.params.id)) return extError(reply, 409, 'DELETE_IN_PROGRESS', { message: '会话正在删除中' });
 
     const chat = getChat(req.params.id);
     if (!chat) return extError(reply, 404, 'EXT_NO_CHAT', { chatId: req.params.id });
@@ -492,7 +683,49 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
     const b = req.body ?? {};
     const text = typeof b.text === 'string' ? b.text.trim() : '';
-    if (!text || text.length > 4000) return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'text' });
+    if (text.length > 4000) return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'text' });
+
+    const parsedAttachments: { uploadId: string; name?: string }[] = [];
+    if (b.attachments !== undefined) {
+      if (!Array.isArray(b.attachments) || b.attachments.length < 1 || b.attachments.length > 4) {
+        return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+      }
+      const seenUploadIds = new Set<string>();
+      for (const rawItem of b.attachments) {
+        if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+          return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+        }
+        const item = rawItem as Record<string, unknown>;
+        if ('blob' in item) {
+          return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+        }
+        for (const k of Object.keys(item)) {
+          if (k !== 'uploadId' && k !== 'name') {
+            return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+          }
+        }
+        if (typeof item.uploadId !== 'string' || !item.uploadId.trim() || item.uploadId.trim().length > 64) {
+          return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+        }
+        if (item.name !== undefined && (typeof item.name !== 'string' || item.name.length > 200)) {
+          return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+        }
+        const uid = item.uploadId.trim();
+        if (seenUploadIds.has(uid)) {
+          return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'attachments' });
+        }
+        seenUploadIds.add(uid);
+        parsedAttachments.push({
+          uploadId: uid,
+          ...(typeof item.name === 'string' ? { name: item.name } : {}),
+        });
+      }
+    }
+
+    if (!text && parsedAttachments.length === 0) {
+      return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'text' });
+    }
+
     const trigger = b.trigger ?? 'none';
     if (trigger !== 'none' && trigger !== 'round') return extError(reply, 400, 'EXT_BAD_REQUEST', { field: 'trigger' });
     if (b.clientMsgId !== undefined && (typeof b.clientMsgId !== 'string' || b.clientMsgId.length < 1 || b.clientMsgId.length > 64)) {
@@ -507,7 +740,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     const session = resolveExtSendSession(chat.id);
     if (!session) return extError(reply, 409, 'EXT_NO_ACTIVE_SESSION', { chatId: chat.id });
 
-    // ② enqueue：幂等查重 + 落库（同一个同步段）
+    // ② enqueue：幂等查重优先（命中直接返 200 不碰 staging）
     if (b.clientMsgId) {
       const old = findDedupedExternalMessage(chat.id, agent.id, b.clientMsgId);
       if (old) {
@@ -522,19 +755,68 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       }
     }
 
-    const msg = appendMessage({
-      chatId: chat.id,
-      sessionId: session.id,
-      senderKind: 'agent',
-      senderId: agent.id,
-      kind: 'text',
-      body: {
-        text,
-        ...(b.replyTo ? { replyTo: b.replyTo } : {}),
-        ...(b.clientMsgId ? { clientMsgId: b.clientMsgId } : {}),
-        external: { keyId, agentId: agent.id, trigger },
-      },
-    });
+    let msg: Message;
+    if (parsedAttachments.length > 0) {
+      const cfg = getExternalSettings();
+      if (!cfg.imageEnabled) {
+        return extError(reply, 403, 'EXT_IMAGE_DISABLED', { message: '外部发图未开启（设置 → 外部）' });
+      }
+      let claimed: ClaimedExtUpload[];
+      try {
+        claimed = await claimExtUploads(agent.id, parsedAttachments);
+      } catch (err) {
+        if (err instanceof ExtMediaError) {
+          return extError(reply, err.status, err.code, err.extra);
+        }
+        throw err;
+      }
+      const claimedIds = claimed.map((c) => c.entry.uploadId);
+      try {
+        const msgAttachments = claimed.map((c) => {
+          const buf = fs.readFileSync(c.filePath);
+          const blob = writeBlob(buf, c.entry.ext, 'blobs');
+          return {
+            blob,
+            name: c.name,
+            mime: c.entry.mime,
+            size: c.entry.size,
+            extUploadId: c.entry.uploadId,
+          };
+        });
+        msg = appendExtMessage({
+          chatId: chat.id,
+          sessionId: session.id,
+          senderKind: 'agent',
+          senderId: agent.id,
+          kind: text ? 'text' : 'image',
+          body: {
+            text,
+            attachments: msgAttachments,
+            ...(b.replyTo ? { replyTo: b.replyTo } : {}),
+            ...(b.clientMsgId ? { clientMsgId: b.clientMsgId } : {}),
+            external: { keyId, agentId: agent.id, trigger },
+          },
+        });
+      } catch (err) {
+        await rollbackExtUploads(claimedIds);
+        throw err;
+      }
+      await finalizeExtUploads(claimedIds);
+    } else {
+      msg = appendExtMessage({
+        chatId: chat.id,
+        sessionId: session.id,
+        senderKind: 'agent',
+        senderId: agent.id,
+        kind: 'text',
+        body: {
+          text,
+          ...(b.replyTo ? { replyTo: b.replyTo } : {}),
+          ...(b.clientMsgId ? { clientMsgId: b.clientMsgId } : {}),
+          external: { keyId, agentId: agent.id, trigger },
+        },
+      });
+    }
 
     // ③ 判闸：顺序写死（刹车优先于钱），只有 trigger:round 才走
     let reason: 'none' | 'safe_mode' | 'trigger_cooldown' | 'trigger_quota' | 'busy' | 'internal' | 'no_speakers' | 'started' = 'none';
@@ -596,36 +878,56 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     broadcast({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
     broadcast({ t: 'chats_changed' });
 
-    // ⑤ 起轮（claim 的所有权交给 startRoundFromMessage → runRound 的 finally）
+    // ⑤ 入场视觉联动 + 起轮（claim 的所有权交给 startRoundFromMessage → runRound 的 finally）
+    const hasImage = (fresh.body?.attachments ?? []).some((att) => (att.mime ?? '').startsWith('image/'));
+    const visionMode = readVisionConfig().mode;
+    const shouldRunVision = hasImage && (visionMode === 'vlm' || visionMode === 'both');
+    let latestMsg = fresh;
+
     if (claim && roundToken && extBrakeEpoch !== null) {
-      try {
-        const started = startRoundFromMessage({
-          chat,
-          session,
-          rules,
-          roundToken,
-          roundStartedAt: Date.now(),
-          triggerText: text,
-          textForPick: text,
-          sourceMessage: fresh,
-          sourceIsTrigger: true,
-          regToken: claim,
-          triggerSource: 'external:' + agent.id,
-          brakeEpoch: extBrakeEpoch,
-        });
-        speakers = started.speakers;
-        if (speakers.length === 0) {
+      let brakedInVision = false;
+      if (shouldRunVision) {
+        const vRes = await runEntryVision({ chatId: chat.id, messageId: fresh.id, brakeEpoch: extBrakeEpoch });
+        if (vRes.message) latestMsg = vRes.message;
+        if (vRes.braked) {
           unregisterRound(chat.id, claim);
-          reason = 'no_speakers';
-        } else {
-          reason = 'started';
+          reason = 'safe_mode';
+          brakedInVision = true;
         }
-      } catch (e) {
-        unregisterRound(chat.id, claim);
-        reason = 'internal';
-        // eslint-disable-next-line no-console
-        console.error('[ext] startRoundFromMessage failed', e);
       }
+      if (!brakedInVision) {
+        try {
+          const started = startRoundFromMessage({
+            chat,
+            session,
+            rules,
+            roundToken,
+            roundStartedAt: Date.now(),
+            triggerText: text,
+            textForPick: text,
+            sourceMessage: latestMsg,
+            sourceIsTrigger: true,
+            regToken: claim,
+            triggerSource: 'external:' + agent.id,
+            brakeEpoch: extBrakeEpoch,
+          });
+          speakers = started.speakers;
+          if (speakers.length === 0) {
+            unregisterRound(chat.id, claim);
+            reason = 'no_speakers';
+          } else {
+            reason = 'started';
+          }
+        } catch (e) {
+          unregisterRound(chat.id, claim);
+          reason = 'internal';
+          // eslint-disable-next-line no-console
+          console.error('[ext] startRoundFromMessage failed', e);
+        }
+      }
+    } else if (shouldRunVision) {
+      const epoch = currentBrakeEpoch(chat.id);
+      void runEntryVision({ chatId: chat.id, messageId: fresh.id, brakeEpoch: epoch }).catch(() => {});
     }
 
     /**
@@ -681,6 +983,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     if (!a.ok) return fail(reply, a.fail);
     const { agent, keyPrefix } = a.auth;
     if (rateLimited(agent.id, 'write')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+    if (isChatDeleting(req.params.id)) return extError(reply, 409, 'DELETE_IN_PROGRESS', { message: '会话正在删除中' });
 
     const chat = getChat(req.params.id);
     if (!chat) return extError(reply, 404, 'EXT_NO_CHAT', { chatId: req.params.id });
@@ -884,6 +1187,9 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
         structureActions: s.structureActions,
         chatCreatePerDay: s.chatCreatePerDay,
         exposePaths: s.exposePaths,
+        imageEnabled: s.imageEnabled,
+        imagePerDay: s.imagePerDay,
+        imageMbPerDay: s.imageMbPerDay,
       },
       files: {
         shared: { virtual: 'shared/', ...(canExposeRoot ? { root: sharedRoot } : {}) },
@@ -1436,15 +1742,39 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     return { ok: true, rules: shown };
   });
 
+  app.post('/api/ext/heartbeat', async (req, reply) => {
+    const a = authenticate(req);
+    if (!a.ok) return fail(reply, a.fail);
+    const { agent } = a.auth;
+    if (rateLimited(agent.id, 'read')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
+    const res = recordExtHeartbeat(agent.id);
+    return {
+      ok: true,
+      online: res.online,
+      ttlSec: res.ttlSec,
+      activeWaits: res.activeWaits,
+      serverTime: res.serverTime,
+    };
+  });
+
   app.get('/api/ext/chats', async (req, reply) => {
     const a = authenticate(req);
     if (!a.ok) return fail(reply, a.fail);
     const { agent } = a.auth;
     if (rateLimited(agent.id, 'read')) return extError(reply, 429, 'EXT_RATE_LIMITED', { retryAfterSec: 60 });
 
+    const now = getExtPresenceNow();
+    const mePresence = getExtPresence(agent.id, now);
     const settings = getExternalSettings();
     const chats = listChats(true).filter((c) => memberOf(c.id, agent.id));
     return {
+      me: {
+        id: agent.id,
+        name: agent.name,
+        handle: agent.handle ?? null,
+        online: mePresence.online,
+        lastSeenAt: mePresence.lastSeenAt,
+      },
       chats: chats.map((c) => {
         const latest = maxSeq(c.id);
         const cursor = getCursor(c.id, agent.id);
@@ -1452,6 +1782,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
         const session = resolveExtSendSession(c.id) ?? latestSession(c.id);
         const members = listMembers(c.id).map((id) => {
           const ag = getAgent(id);
+          const presence = ag?.kind === 'external' ? getExtPresence(id, now) : null;
           return {
             id,
             name: ag?.name ?? (id === USER_ID ? userName() : id),
@@ -1459,6 +1790,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
             kind: id.startsWith('user:') ? 'user' : ag?.kind === 'external' ? 'external' : 'hosted',
             external: ag?.kind === 'external',
             self: id === agent.id,
+            ...(presence ? { online: presence.online, lastSeenAt: presence.lastSeenAt } : {}),
           };
         });
         return {
@@ -1564,75 +1896,109 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     /** ★ 入口快照：旧 `interrupted` 积压（重启当天）不算「等的时候被腰斩」 */
     const interruptedAtEntry = extCountMessages(chat.id, { since, status: 'interrupted' });
 
+    const waitToken = ulid();
+    enterExtWait(agent.id, waitToken);
+
     let sawRound = false;
     let everActive = false;
     let closed = false;
     reply.raw.on('close', () => {
-      if (!reply.raw.writableEnded) closed = true;
+      if (!reply.raw.writableEnded) {
+        closed = true;
+        leaveExtWait(agent.id, waitToken, { aborted: true });
+      }
     });
 
-    let reason: 'round_gone' | 'interrupted' | 'quiet' | 'count' | 'timeout' | 'closed' = 'timeout';
-    for (;;) {
-      if (closed) {
-        reason = 'closed';
-        break;
-      }
-      const rc = readCap(chat.id, agent.id);
-      const finalCount = extCountMessages(chat.id, { since, status: 'final' });
-      const interruptedNow = extCountMessages(chat.id, { since, status: 'interrupted' });
-      const busy = roundToken ? isRoundActive(chat.id, roundToken) : activeRounds(chat.id) > 0;
-      if (roundToken) {
-        if (busy) everActive = true;
-        else if (!everActive) {
-          reason = 'round_gone';
+    try {
+      let reason: 'round_gone' | 'interrupted' | 'quiet' | 'count' | 'timeout' | 'closed' | 'chat_gone' = 'timeout';
+      for (;;) {
+        if (closed) {
+          reason = 'closed';
           break;
         }
-      }
-      if (busy || rc.pending > 0 || roundEpoch(chat.id) > epochAtEntry) sawRound = true;
-      if (interruptedNow > interruptedAtEntry) {
-        reason = 'interrupted';
-        break;
-      }
-      if (untilQuiet) {
-        if (sawRound && !busy && rc.pending === 0) {
-          reason = 'quiet';
+        if (!getChat(chat.id) || isChatDeleting(chat.id)) {
+          reason = 'chat_gone';
           break;
         }
-      } else if (finalCount >= countWanted) {
-        reason = 'count';
-        break;
+        const rc = readCap(chat.id, agent.id);
+        const finalCount = extCountMessages(chat.id, { since, status: 'final' });
+        const interruptedNow = extCountMessages(chat.id, { since, status: 'interrupted' });
+        const busy = roundToken ? isRoundActive(chat.id, roundToken) : activeRounds(chat.id) > 0;
+        if (roundToken) {
+          if (busy) everActive = true;
+          else if (!everActive) {
+            reason = 'round_gone';
+            break;
+          }
+        }
+        if (busy || rc.pending > 0 || roundEpoch(chat.id) > epochAtEntry) sawRound = true;
+        if (interruptedNow > interruptedAtEntry) {
+          reason = 'interrupted';
+          break;
+        }
+        if (untilQuiet) {
+          if (sawRound && !busy && rc.pending === 0) {
+            reason = 'quiet';
+            break;
+          }
+        } else if (finalCount >= countWanted) {
+          reason = 'count';
+          break;
+        }
+        if (Date.now() - startedAt >= timeoutMs) {
+          reason = 'timeout';
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 150));
       }
-      if (Date.now() - startedAt >= timeoutMs) {
-        reason = 'timeout';
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 400));
-    }
 
-    const rc = readCap(chat.id, agent.id);
-    const rows = extReadMessages(chat.id, { kinds: EXT_READ_KINDS, floor: rc.floor, since, limit: 50, finalOnly: true });
-    const agents = agentMapFor(chat.id);
-    const messages = rows.map((m) => toExtMessageDto(m, agents, agent.id));
-    const spoke = extCountMessages(chat.id, { since, status: 'final' });
-    return {
-      messages,
-      /** 这次等到的已定稿条数（可以是 0：一轮跑完没人说话） */
-      spoke,
-      pending: rc.pending,
-      interrupted: extCountMessages(chat.id, { since, status: 'interrupted' }),
-      quiet: !(roundToken ? isRoundActive(chat.id, roundToken) : activeRounds(chat.id) > 0),
-      sawRound,
-      reason,
-      timedOut: reason === 'timeout',
-      waitedMs: Date.now() - startedAt,
-      window: extReadWindow(),
-      windowStart: rc.floor,
-      /** 客户端该 ack 到哪（永不自动推进） */
-      cursorCap: rc.cap,
-      cursor: { lastRead: getCursor(chat.id, agent.id), latestSeq: rc.latestSeq, advanced: false },
-      ...(sinceRaw !== undefined && sinceRaw < rc.floor ? { clampedTo: rc.floor } : {}),
-      hasMore: rows.length >= 50,
-    };
+      if (reason === 'chat_gone') {
+        return {
+          messages: [],
+          spoke: 0,
+          pending: 0,
+          interrupted: 0,
+          quiet: true,
+          sawRound,
+          reason: 'chat_gone',
+          timedOut: false,
+          waitedMs: Date.now() - startedAt,
+          window: extReadWindow(),
+          windowStart: rc0.floor,
+          cursorCap: rc0.cap,
+          cursor: { lastRead: cursor, latestSeq: rc0.latestSeq, advanced: false },
+          ...(sinceRaw !== undefined && sinceRaw < rc0.floor ? { clampedTo: rc0.floor } : {}),
+          hasMore: false,
+        };
+      }
+
+      const rc = readCap(chat.id, agent.id);
+      const rows = extReadMessages(chat.id, { kinds: EXT_READ_KINDS, floor: rc.floor, since, limit: 50, finalOnly: true });
+      const agents = agentMapFor(chat.id);
+      const messages = rows.map((m) => toExtMessageDto(m, agents, agent.id));
+      const spoke = extCountMessages(chat.id, { since, status: 'final' });
+      return {
+        messages,
+        /** 这次等到的已定稿条数（可以是 0：一轮跑完没人说话） */
+        spoke,
+        pending: rc.pending,
+        interrupted: extCountMessages(chat.id, { since, status: 'interrupted' }),
+        quiet: !(roundToken ? isRoundActive(chat.id, roundToken) : activeRounds(chat.id) > 0),
+        sawRound,
+        reason,
+        timedOut: reason === 'timeout',
+        waitedMs: Date.now() - startedAt,
+        window: extReadWindow(),
+        windowStart: rc.floor,
+        /** 客户端该 ack 到哪（永不自动推进） */
+        cursorCap: rc.cap,
+        cursor: { lastRead: getCursor(chat.id, agent.id), latestSeq: rc.latestSeq, advanced: false },
+        ...(sinceRaw !== undefined && sinceRaw < rc.floor ? { clampedTo: rc.floor } : {}),
+        hasMore: rows.length >= 50,
+      };
+    } finally {
+      leaveExtWait(agent.id, waitToken, { aborted: closed });
+    }
   });
 
   app.get<{ Params: { id: string }; Querystring: { since?: string; before?: string; limit?: string; scope?: string; advance?: string } }>(

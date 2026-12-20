@@ -1,8 +1,6 @@
 # §15 风险 → 断言映射（覆盖度说明书）
 
-> ⚠ **主表只到 #51（v0.21.6）**；#52–#55（v0.21.12 那轮）还单独放在
-> [`RISK-ASSERTIONS-v0.21.12.md`](./RISK-ASSERTIONS-v0.21.12.md)，**没并回这张表**。
-> 引用「51 条」时别当成全部覆盖度（2026-12-02 标注）。
+> ℹ **v1.14.1（2026-12-20）**：原单独存放于 [`RISK-ASSERTIONS-v0.21.12.md`](./RISK-ASSERTIONS-v0.21.12.md) 的 #52–#59（v0.21.12 那轮共 8 条）已全部并入本主表，原文件保留作历史存档。
 >
 > 生成于 2026-11-21 · **v0.21.6**（#27 文件能力、#28 共享区、#29 额外只读区、#30 空闲自动锁、#31 发布区、#32 截断、#33 便携包、#34~#38 v0.17 五条、#39~#42 v0.18 四条、#43 模型档位/用途档、#44 钥匙不匹配、#45 撤回、#46~#48 v0.21.5 长回复/断流/续写、#49~#51 v0.21.6 省电档视觉/错误条/草稿；#4 / #18 已在 v0.13.5 补齐）· by 知理
 >
@@ -73,9 +71,17 @@
 | 48 | **续写是假的**：点了没反应 / 实际是重跑 / 模型从头复述一遍（v0.21.5 新增风险） | `accept-continue` ③④⑤ 组 18 项：★★ **prompt 里真出现【续写】段 + 断点结尾 1200 字 + 「不要重复已经说过的任何内容」**；续写产出是新消息、原回复 `continued_by` 指向它且正文没改；3 次上限回 429；估费服务端/前端**同输入同输出**；接线断言（路由在 / 气泡按钮带估价 / 不再说「生成失败」） |
 | 49 | **配了不生效（第四次）**：省电模型的 `supports_vision` **前端没有写入入口** → 切省电档就静默退 vlm 描述，看着像「省电档不支持识图」（v0.21.6 新增风险） | `accept-ui-fixes` ① 组 13 项：`resolveVisionMode` 四边界（能看 / unknown / unknown+VLM / 勾了但 adapter 不发图）；真服务 PUT 写**两行不同的模型**；★★ **改省电档不动主档 + 反向**（两个方向都验 —— 只验一边的话，把两者写成同一个键照样绿）；只改价不清能力（v0.21.1 那条继续守）；源码断言「读的是 `altModel` 而不是 `draft.model_id`」 |
 | 50 | **报错挂在屏幕上不走**：`error` 只是字符串，没人清也没法关 → 任何一句报错挂到重启页面（v0.21.6 新增风险） | `accept-ui-fixes` ② 组 11 项：store 有 `setError/clearError` 且**每次报错换 `errorAt`**（同一句话连报两次也重新计时）；组件有计时 / **悬停暂停** / × 关闭 / 淡出动画结束才清；★★ **store 里没有定时器**（热重载会叠）；App 里不再有 `{error && <div>}` 那种写法 |
-| 51 | **切会话丢草稿**：用户正在写的东西被 `setText('')` 清掉（v0.21.6 新增风险） | `accept-ui-fixes` ③ 组 15 项：`draft.ts` 纯函数九条（空草稿不存 / **坏 JSON 当没有** / 老格式兼容 / 各 chat 隔离 / 清 key / 只有引用也算草稿）；Composer 接线五条（切走**那一刻**就写、切回来捞回、防抖 300ms、`beforeunload`、**发送成功才清**）；★ 真实 localStorage 替身跑一遍读写 —— 不是只看源码 |
+| 51 | **切会话丢草稿**：用户正在写的东西被 `setText('')` 清掉（v0.21.6 新增风险） | `accept-ui-fixes` ③ 组 15 项：`draft.ts` 纯函数九条（空草稿不存 / **坏 JSON 当没有** / 老格式兼容 / 各 chat 隔离 / 清 key / 只有引用也算草稿）；Composer 接线五条（切走**那一刻**就写、切回来捞回、防抖 300ms、`beforeunload`、**发送成功才清**）；★ 真实 localStorage 替身跑一遍读写 —— 不是只看源码 | ✅ 有 |
+| 52 | **孤儿写入（在途轮次 / 测试脚本往不存在的 chat 写消息）**（v0.21.12 新增风险）：往已删 chat 写消息沿链路不报错（`touchChat()` 0 行空操作），攒一堆无宿主孤儿行（实测 live 库 messages 孤儿 104 / cursors 4 / reflect_state 117，源头之一是 `accept-p1b.mjs` 未设 `DATA_DIR`） | `accept-orphans`：① 往不存在的 chat 写 → 抛 `ChatGoneError('CHAT_GONE')` 且库里一行没多；② chat 还在但 agent 已删 → `AGENT_GONE`；③ **阴性对照**：`system`/`user` 类不受影响（不误杀）；④ `deleteChat` 后七张表全干净。★ 还漏着的：编排层接住后只 warn 不重试仅有源码断言，未真跑删 chat 时在途轮次端到端场景 | ⚠️ **部分** |
+| 53 | **置顶会改时间戳**（v0.21.12 新增风险）：`setChatFlags()` 顺手刷 `updated_at` 导致置顶后跳到置顶块最上面，违背「置顶项之间按活跃排」 | `accept-pin-layout` ①：`setChatFlags` 前后 `updated_at` 必须**相等**；② round-trip：置顶 → 取消 → 全量快照 `(id, updated_at, pinned)` 逐行相等，**`grouped` / `flat` 两种模式各一遍**（默认是 `grouped`，只测 `flat` 等于没测默认路径） | ✅ 有 |
+| 54 | **测试进程写进 live 库**（v0.21.12 新增风险）：验收脚本在自己进程里 import 服务端模块但没设 `DATA_DIR` → 回落到 `appRoot()/data`（live 库），把孤儿写脏进 live 库 | ① `scripts/lib/isolate.mjs` 首条 import 设 `PODCHAT_TEST=1` 且缺省指到 `tmp/isolate-<pid>`；② **`db/index.ts` 硬闸**：`PODCHAT_TEST=1` 且目标路径不含 `tmp/` 直接抛错（三场景自检通过）；③ `assertIsolated()` 断言在 `tmp/` 下且父进程库路径 === 子服务 `/api/health.db`；④ `accept-orphans` 逐个断言 15 个脚本均含 `assertIsolated` | ✅ 有 |
+| 55 | **断言「正确实现也会红」**（v0.21.12 新增风险）：为让断言「能失败」把阈值写反，逼实现迁就错断言（如 `ulid()` 溢出后 `lastTime` 推进到 T+1，后续 `ulid(T)` 时间戳段相等而非严格大于） | `accept-pin-layout` ③：时间戳段 **≥**、整串严格递增（靠 rand 段区分）；另加「溢出后连续 8 次，9 个 id 两两不等且严格递增」 | ✅ 有 |
+| 56 | **两条归档路由只接了一条**（v0.21.12 新增风险）：`reflect()` 有四个调用点（自动 / PUT 归档 / POST 归档 / 手动），两条归档路由漏传 `source` 会绕过全局反思开关闸 | `accept-reflect-toggle` ⑥：源码断言两条归档路由**都**传 `'archive'`（命中数 = 2）+ 运行时断言 `reflect(source='archive')` 关着时 `skipped === '反思已关闭'` | ✅ 有 |
+| 57 | **三道闸只装了一道**（v0.21.12 新增风险）：调用顺序 `tickReflection()` → `shouldReflect()` → `reflect()`，只堵最后一道会导致关闭后计数照涨、`reflect_state` 行照建 | `accept-reflect-toggle` ②：全关状态下逐入口调用，靠返回形状 + 副作用分辨：`tickReflection` 返回 `void` 且新 chat 的 **`reflect_state` 行数仍为 0**；`shouldReflect` 给 `{yes:false, reason:'反思已关闭'}`；`reflect(auto/archive)` 给 `{ok:false, skipped:'反思已关闭'}`；`reflect(manual)` **放行** | ✅ 有 |
+| 58 | **基线锚定把「开着」当成「从关到开」**（v0.21.12 新增风险）：`writeReflectEnabled(true)` 重复调用时再次锚定，把还没反思的消息全跳过 | `accept-reflect-toggle` ④：① 关着聊 30 条 → 开灯 → 水位线 = 当前 MAX(seq)；② **连着再开 3 次 → `anchored === 0`，水位线不动**；③ 空群（`MAX(seq)` 是 NULL）不炸且锚成 0；④ 空库（settings 没这键）点开也不锚定 | ✅ 有 |
+| 59 | **动作表两处渲染漂掉**（v0.21.12 新增风险）：悬停条和右键菜单各写一遍按钮，菜单加了、悬停条忘了 | `accept-menu` ②：① 两处都调 `messageActions()`（命中数 = 2）；② 组件里**不许出现动作文案的字面量**（`复制正文` / `复制为 Markdown` 等）；③ 动作表统一定义在 `lib/messageActions.ts` | ✅ 有 |
 
-**统计（v0.21.6）：✅ 有 43 条 / ⚠️ 部分 6 条 / ❌ 缺口 0 条 / 边界 2 条。**
+**统计（v1.14.1 并表后）：✅ 有 50 条 / ⚠️ 部分 7 条 / ❌ 缺口 0 条 / 边界 2 条（共 59 条）。**
 
 ★ v0.21.6 新增四条（#49~#51）的共同点：**都不会写错代码，所以测试不会红** ——
 字段在、判定在，就差一根线（省电档少一个下拉 / 错误少一个清理 / 切会话多一行 `setText('')`）。

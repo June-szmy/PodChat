@@ -100,6 +100,12 @@ export interface ExternalSettings {
    *   `root` 会照漏给远程（小克 2026-12-08 指出的）。所以第三道闸交给用户显式开。
    */
   exposePaths: boolean;
+  /** ★ v1.16.1（R4b）：外部发图总开关（默认关）。 */
+  imageEnabled: boolean;
+  /** ★ v1.16.1（R4b）：每个外部 agent 每日最多发图张数（默认 50，范围 0..500，0 = 不限但受 500 硬天花板约束）。 */
+  imagePerDay: number;
+  /** ★ v1.16.1（R4b）：每个外部 agent 每日最多发图体积 MiB（默认 50，范围 0..500，0 = 不限但受 500 MiB 硬天花板约束）。 */
+  imageMbPerDay: number;
 }
 
 function num(key: string, dflt: number, min: number, max: number): number {
@@ -125,6 +131,10 @@ export function getExternalSettings(): ExternalSettings {
     chatCreatePerDay: num('external.chat_create_per_day', 5, 0, 50),
     /** ★ v1.8：对外显示本机绝对路径，默认**关** */
     exposePaths: (getSetting('external.expose_paths')?.plain ?? '0') === '1',
+    /** ★ v1.16.1（R4b）：外部发图总开关，默认**关** */
+    imageEnabled: (getSetting('external.image_enabled')?.plain ?? '0') === '1',
+    imagePerDay: num('external.image_per_day', 50, 0, 500),
+    imageMbPerDay: num('external.image_mb_per_day', 50, 0, 500),
   };
 }
 
@@ -141,6 +151,9 @@ export function setExternalSettings(patch: Partial<ExternalSettings>): ExternalS
   }
   if (patch.chatCreatePerDay !== undefined) setSetting('external.chat_create_per_day', { plain: String(clampInt(patch.chatCreatePerDay, 0, 50)) });
   if (patch.exposePaths !== undefined) setSetting('external.expose_paths', { plain: patch.exposePaths ? '1' : '0' });
+  if (patch.imageEnabled !== undefined) setSetting('external.image_enabled', { plain: patch.imageEnabled ? '1' : '0' });
+  if (patch.imagePerDay !== undefined) setSetting('external.image_per_day', { plain: String(clampInt(patch.imagePerDay, 0, 500)) });
+  if (patch.imageMbPerDay !== undefined) setSetting('external.image_mb_per_day', { plain: String(clampInt(patch.imageMbPerDay, 0, 500)) });
   return getExternalSettings();
 }
 

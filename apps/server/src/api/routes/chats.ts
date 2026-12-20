@@ -56,8 +56,8 @@ import {
   visibleMessages,
 } from '../../core/repo.js';
 import {
+  abortChatActivity,
   continueMessage,
-  dropBrakeEpoch,
   engageChatBrake,
   noteSystem,
   previewRound,
@@ -66,6 +66,12 @@ import {
   USER_ID,
   activeQueue,
 } from '../../core/orchestrator.js';
+import {
+  bumpBrakeEpoch,
+  isChatDeleting,
+  markChatDeleting,
+  unmarkChatDeleting,
+} from '../../core/brake-control.js';
 import { abortTurn } from '../../core/turn.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../../core/dto.js';
 import { canRecall } from '../../core/recall.js';
@@ -188,11 +194,26 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
 
 
   app.put<{ Params: { id: string } }>('/api/chats/:id', async (req, reply) => {
+    if (isChatDeleting(req.params.id)) {
+      reply.code(409);
+      return { error: 'DELETE_IN_PROGRESS', message: '会话正在删除中' };
+    }
     const b = (req.body ?? {}) as Record<string, unknown>;
     const existing = getChat(req.params.id);
     if (!existing) {
       reply.code(404);
       return { error: 'chat 不存在' };
+    }
+    let normalizedArchived: 0 | 1 | undefined;
+    if (b.archived === undefined) {
+      normalizedArchived = undefined;
+    } else if (b.archived === 1 || b.archived === true) {
+      normalizedArchived = 1;
+    } else if (b.archived === 0 || b.archived === false) {
+      normalizedArchived = 0;
+    } else {
+      reply.code(400);
+      return { error: 'INVALID_ARCHIVED', message: 'archived 必须为 0/1 或布尔值' };
     }
     const prevActive = safeModeActive(chatRules(existing));
     const incomingRules = b.rules as Record<string, unknown> | undefined;
@@ -208,7 +229,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
         rulesPatch: incomingRules as never,
         otherUpdates: {
           title: b.title !== undefined ? (b.title as string | null) : undefined,
-          archived: b.archived as number | undefined,
+          archived: normalizedArchived,
           avatar_blob: b.avatar_blob !== undefined ? (b.avatar_blob as string | null) : undefined,
           avatar_thumb_blob: b.avatar_thumb_blob !== undefined ? (b.avatar_thumb_blob as string | null) : undefined,
         },
@@ -218,7 +239,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       updated = updateChat(req.params.id, {
         title: b.title !== undefined ? (b.title as string | null) : undefined,
         rules: b.rules as never,
-        archived: b.archived as number | undefined,
+        archived: normalizedArchived,
         // ★ v0.11：群聊/DM 能换头像了
         avatar_blob: b.avatar_blob !== undefined ? (b.avatar_blob as string | null) : undefined,
         avatar_thumb_blob: b.avatar_thumb_blob !== undefined ? (b.avatar_thumb_blob as string | null) : undefined,
@@ -227,6 +248,10 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     if (!updated) {
       reply.code(404);
       return { error: 'chat 不存在' };
+    }
+    if (!nextWillEngage && existing.archived === 0 && normalizedArchived === 1) {
+      bumpBrakeEpoch(req.params.id);
+      abortChatActivity(req.params.id);
     }
     const { broadcast } = await import('../../api/ws.js');
     broadcast({ t: 'chats_changed' });
@@ -269,12 +294,35 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
   });
 
 
-  app.delete<{ Params: { id: string } }>('/api/chats/:id', async (req) => {
-    deleteChat(req.params.id);
-    // ★ v0.13.2：群没了，它那份表情窗口快照也一起清掉（免得设置里攒一堆孤儿键）
-    dropStickerWindow(req.params.id);
-    dropBrakeEpoch(req.params.id);
-    return { ok: true };
+  app.delete<{ Params: { id: string }; Querystring: { archivedOnly?: string } }>('/api/chats/:id', async (req, reply) => {
+    const id = req.params.id;
+    if (isChatDeleting(id)) {
+      reply.code(409);
+      return { error: 'DELETE_IN_PROGRESS', message: '会话正在删除中' };
+    }
+    const chat = getChat(id);
+    if (!chat) {
+      reply.code(404);
+      return { error: 'NOT_FOUND', message: '会话不存在' };
+    }
+    const archivedOnly = req.query?.archivedOnly === '1' || req.query?.archivedOnly === 'true';
+    if (archivedOnly && chat.archived !== 1) {
+      reply.code(409);
+      return { error: 'CHAT_NOT_ARCHIVED', message: '只能删除已归档的会话' };
+    }
+    markChatDeleting(id);
+    try {
+      bumpBrakeEpoch(id);
+      abortChatActivity(id);
+      const deleted = deleteChat(id);
+      // ★ v0.13.2：群没了，它那份表情窗口快照也一起清掉（免得设置里攒一堆孤儿键）
+      dropStickerWindow(id);
+      const { broadcast } = await import('../../api/ws.js');
+      broadcast({ t: 'chats_changed', chatId: id });
+      return { ok: true, id, deleted };
+    } finally {
+      unmarkChatDeleting(id);
+    }
   });
 
   /**
@@ -446,6 +494,10 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
   }>(
     '/api/chats/:id/messages',
     async (req, reply) => {
+      if (isChatDeleting(req.params.id)) {
+        reply.code(409);
+        return { error: 'DELETE_IN_PROGRESS', message: '会话正在删除中' };
+      }
       const b = req.body ?? ({} as never);
       const text = String(b.text ?? '').trim();
       const attachments = Array.isArray(b.attachments) ? b.attachments : undefined;
@@ -520,6 +572,11 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
    */
 
   app.post<{ Params: { id: string } }>('/api/messages/:id/retry', async (req, reply) => {
+    const m = getMessage(req.params.id);
+    if (m && isChatDeleting(m.chat_id)) {
+      reply.code(409);
+      return { error: 'DELETE_IN_PROGRESS', message: '会话正在删除中' };
+    }
     const r = await retryMessage(req.params.id);
     if (r.reason === 'not_found') reply.code(404);
     else if (r.reason === 'not_retryable') reply.code(400);
@@ -539,6 +596,11 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
    */
 
   app.post<{ Params: { id: string } }>('/api/messages/:id/continue', async (req, reply) => {
+    const m = getMessage(req.params.id);
+    if (m && isChatDeleting(m.chat_id)) {
+      reply.code(409);
+      return { error: 'DELETE_IN_PROGRESS', message: '会话正在删除中' };
+    }
     const r = await continueMessage(req.params.id);
     if (r.reason === 'not_found') reply.code(404);
     else if (r.reason === 'not_continuable') reply.code(400);

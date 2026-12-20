@@ -14,7 +14,7 @@
 ## 一句话
 
 **能用真 API 聊了，群聊有刹车，记忆能自动注入，钱能算清楚了，图能拖进来了，会话能真分叉了，手机也能连上了。**
-P0 / P1 / P2a / P2b + P3 成本面板 + v0.10 局域网 + v0.11 便利性第 1 轮全绿（**151 套脚本 / 4838 项断言**）。
+P0 / P1 / P2a / P2b + P3 成本面板 + v0.10 局域网 + v0.11 便利性第 1 轮全绿（**156 套脚本 / 4920 项断言**）。
 v0.6.2 修掉了 KNOWN-ISSUES 第 5 条那一族「说记账其实没记账」（见 `docs/changelogs/CHANGELOG-v0.6.2.md`）。
 v0.10 补上了局域网访问（见 `docs/changelogs/CHANGELOG-v0.10.md`）；v0.10.1 补上了千问第五轮打出来的 8 个窟窿（见 `docs/changelogs/CHANGELOG-v0.10.1.md`）；v0.11 做了便利性第 1 轮（见 `docs/changelogs/CHANGELOG-v0.11.md`）。
 剩下的都是「按设计不做」或「触发条件没到」，不是坏的。
@@ -36,7 +36,7 @@ node scripts/build-dist.mjs
 Get-NetTCPConnection -State Listen -LocalPort 2333 | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
 Start-Process node -ArgumentList 'dist/server.js' -WorkingDirectory $PWD -NoNewWindow
 
-# 3) 全套回归（151 套 / 4838 项，约 7 分钟；跑完会自动写 tmp/accept-count.json）
+# 3) 全套回归（156 套 / 4920 项，约 7 分钟；跑完会自动写 tmp/accept-count.json）
 node scripts/accept-all.mjs
 ```
 
@@ -211,7 +211,8 @@ vault 是口令模式（重启后锁着，要在页面输一次）。数据在 `
 | **v0.15 文件能力二期** | ① `grep_file`（ReDoS 防护）② `append_file` / `stat` / 显式 `if_match` ③ pdf / zip 解析（**范围决定，不是技术不允许**；`pdfjs-dist` 是纯 JS）④ 文件浏览 UI：公开到共享区按钮、审计列表、「这是我写的指令」标记 | 一期（v0.14.0）已经能用：沙盒 / 8 个工具 / 索引 / 围栏 / 长回复兜底。二期是「更顺手」和「更省 token」 |
 | **#14 Windows 路径断言**（P2） | 出问题只在别人机器上出，症状是「起不来」 | 数据目录名含中文与空格时仍能建库、能读写 blob |
 | **#11 前端 Markdown 的 XSS 断言**（P2） | 现在验的是导出件安全，不是界面安全 | 要 jsdom，成本略高 |
-| **设置页列冲突组** | 接口已经给了 `conflict` 字段，但 UI 还没画「这 N 组名字冲突，请改一个」。现在只在改名字时被拒并说出撞谁 | 低优先 |
+| ~~**设置页列冲突组**~~ | ✅ **v1.14.1 已做完**（`CHANGELOG-v1.14.1.md`）：`StickerTab.tsx` 接入 `conflict` 字段，提供顶部告警条、「仅看冲突 / 查看全部」筛选切换、冲突红徽章与「去改名」一键聚焦 | — |
+| ~~**R4b 外部 Agent 发图**~~ | ✅ **v1.16.1 已做完**（`CHANGELOG-v1.16.1.md`）：独立开关 `external.image_enabled`（默认关）+ 单锁原子配额 `quota.json`（`0=不限` 受 500 硬顶约束）+ `POST /api/ext/uploads/image` 与带图发送 + 落库优先防丢图与崩溃恢复 + 共享 `runEntryVision` 入场视觉联动（`accept-ext-image` 18 项，全量 156 套 / 4920 项全绿） | — |
 | **刹车第三道闸**（in-flight abort） | 红按钮的语义是「立刻闭嘴」，现在只停在**两个子轮之间**（最多多发一条完整消息）。要真正掐断，得在流式循环里按 chunk 查刹车标志并 abort —— 半截消息落库标 `aborted`，口径与 §7.6 的取消一致 | 要动流式循环 |
 | **拆 `label` / `hint`** | 千问第六轮最有价值的一条：`[deepseek肯定]` 只告诉模型「它叫什么」，不告诉它「什么时候该用」。加一个 60~80 字节的 `hint`（只进 prompt 不进 `body.text`），清单里给「label — hint」，选得准得多 | 要改 schema + UI + 起名 prompt |
 | ~~**表情功能**~~ | ✅ **v0.13 已做完**（见 `docs/changelogs/CHANGELOG-v0.13.md`）：schema v8 + `stickers` 表，标签上限（v0.13 是 20 字节，**v0.21.20 已提到 40**），AI 起名只回建议不落库，`send_sticker` 工具，图不进上下文 | — |
@@ -257,7 +258,7 @@ vault 是口令模式（重启后锁着，要在页面输一次）。数据在 `
 ## 八、怎么验
 
 ```powershell
-node scripts/accept-parallel.mjs   # 151 套 / 4838 项，约 7 分钟；跑完写 tmp/accept-count.json
+node scripts/accept-parallel.mjs   # 156 套 / 4920 项，约 7 分钟；跑完写 tmp/accept-count.json
 node scripts/accept-count.mjs     # 对账文档里的「N 套 / M 项」，--write 自动改
 ```
 

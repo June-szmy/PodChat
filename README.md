@@ -223,12 +223,12 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 
 ## 文档与现状
 
-- 设计文档：[docs/DESIGN.md](./docs/DESIGN.md)（入口 + 章节地图，正文在 `docs/design/spec/` 九篇；版本沿革表到 v1.4.0）
-- 最新交接：[docs/handoff/HANDOFF-20261205-v1.4.0.md](./docs/handoff/HANDOFF-20261205-v1.4.0.md)（**v1.4.0**：温度「不发送」/ 文件索引膨胀两层根因 + 回收 54 MB / 额外只读区大小写误判 / 前端 `max_tokens` 兜底）；当前现状看 [docs/HANDOFF.md](./docs/HANDOFF.md)
+- 设计文档：[docs/DESIGN.md](./docs/DESIGN.md)（入口 + 章节地图，正文在 `docs/design/spec/` 九篇；版本沿革表到 v1.16.1-remote.1）
+- 最新交接：[docs/handoff/HANDOFF-20261220-v1.16.1-remote.1.md](./docs/handoff/HANDOFF-20261220-v1.16.1-remote.1.md)（**v1.16.1-remote.1**：远程访问分支同步主线 v1.14.0~v1.16.1，保留默认端口 22303 与远程访问模式）；当前现状看 [docs/HANDOFF.md](./docs/HANDOFF.md)
 - **更新日志**（每一版做了什么）：[docs/CHANGELOG-SUMMARY.md](./docs/CHANGELOG-SUMMARY.md)
 - 已知问题与边界：[docs/KNOWN-ISSUES.md](./docs/KNOWN-ISSUES.md)
 - 细节与「定稿和实现哪里不一样」：[docs/reference/PROGRESS.md](./docs/reference/PROGRESS.md) 和 [docs/design/DESIGN-落地差异.md](./docs/design/DESIGN-落地差异.md)
-- 验收：`node scripts/accept-all.mjs`（151 套 / 4838 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
+- 验收：`node scripts/accept-all.mjs`（156 套 / 4920 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
 
 ---
 

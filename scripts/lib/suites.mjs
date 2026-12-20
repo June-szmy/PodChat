@@ -229,6 +229,16 @@ export const SUITES = [
   { name: 'v1.13.0 UI 与顺路小项（原生预设联动与 /openai 警告 / 搜索 timeoutMs 钳位与 UI / 路径前缀报错回显与提示 / EXTERNAL-API 六处对账）', file: 'scripts/accept-v113-ui-and-small.mjs', tsx: true },
   // ★ v1.13.1：排障修补（上下文去重与前缀稳定 / 纯表情头像与 me 同步 / 旧归档段按需拉取与计数统一 / 气泡时间）
   { name: 'v1.13.1 排障修补与气泡时间（上下文去重与前缀稳定 / 原生合并换行 / 表情头像与 me 同步 / 旧段按需拉取与计数统一 / 气泡时间）', file: 'scripts/accept-v1131-fixes.mjs', tsx: true },
+  // ★ v1.14.0：归档文件夹删除整个已归档会话（7 表+群记忆级联 / 慢流硬中止 / epoch 永不归零 / TOCTOU 防孤儿 / /wait 早退 / 前端退避与二次确认）
+  { name: 'v1.14.0 归档文件夹删整会话（级联与留存 / 409·404 / 慢流中止与 epoch / reflect·summarize TOCTOU / wait 早退 / 并发拒写 / WS 广播 / 前端退避与接线）', file: 'scripts/accept-archive-delete-chat.mjs', tsx: true },
+  // ★ v1.14.1：卫生与结构插空批（by 知鱼：AgentsTab 拆解与守卫 / 冲突表情 UI / E1 顶栏跟随全局 / E2 外部标注 / 文档核销）
+  { name: 'v1.14.1 卫生与结构插空批（AgentsTab 拆解与单测 / 守卫同步 / 冲突表情闭环与 UI / E1 跟随全局 / E2 外部标注 / RISK-ASSERTIONS 与文档核销）', file: 'scripts/accept-v1141-hygiene.mjs', tsx: true },
+  // ★ v1.15.0：Google Cloud ADC / OAuth2 认证模式（by 知鱼）
+  { name: 'google-adc-oauth2', file: 'scripts/accept-google-adc-oauth2.mjs', tsx: true },
+  // ★ v1.16.0（R4a）：外部 Agent 在线心跳与 35s 短租约（by 知鱼）
+  { name: 'v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线）', file: 'scripts/accept-ext-presence.mjs', tsx: true },
+  // ★ v1.16.1（R4b）：外部 Agent 发图（by 知鱼）
+  { name: 'v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档）', file: 'scripts/accept-ext-image.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

@@ -158,5 +158,10 @@
 | v1.13.0 Gemini 原生 Adapter（URL 规范化与 /openai fail-closed / 思考世代分派与 off 防 400 / 分片合并与 thoughtSignature 两跳全量独占 / listModels 翻页过滤） | 24 | `scripts/accept-provider-gemini.mjs` |
 | v1.13.0 UI 与顺路小项（原生预设联动与 /openai 警告 / 搜索 timeoutMs 钳位与 UI / 路径前缀报错回显与提示 / EXTERNAL-API 六处对账） | 18 | `scripts/accept-v113-ui-and-small.mjs` |
 | v1.13.1 排障修补与气泡时间（上下文去重与前缀稳定 / 原生合并换行 / 表情头像与 me 同步 / 旧段按需拉取与计数统一 / 气泡时间） | 16 | `scripts/accept-v1131-fixes.mjs` |
+| v1.14.0 归档文件夹删整会话（级联与留存 / 409·404 / 慢流中止与 epoch / reflect·summarize TOCTOU / wait 早退 / 并发拒写 / WS 广播 / 前端退避与接线） | 15 | `scripts/accept-archive-delete-chat.mjs` |
+| v1.14.1 卫生与结构插空批（AgentsTab 拆解与单测 / 守卫同步 / 冲突表情闭环与 UI / E1 跟随全局 / E2 外部标注 / RISK-ASSERTIONS 与文档核销） | 12 | `scripts/accept-v1141-hygiene.mjs` |
+| google-adc-oauth2 | 24 | `scripts/accept-google-adc-oauth2.mjs` |
+| v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线） | 13 | `scripts/accept-ext-presence.mjs` |
+| v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档） | 18 | `scripts/accept-ext-image.mjs` |
 
-**合计：151 套 / 4838 项**
+**合计：156 套 / 4920 项**

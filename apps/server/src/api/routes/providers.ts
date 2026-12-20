@@ -54,7 +54,12 @@ import {
   updateProvider,
   visibleMessages,
 } from '../../core/repo.js';
-import { adapterFor, capabilitiesFor, providerConfig } from '../../providers/index.js';
+import { adapterFor, capabilitiesFor, providerConfig, VaultLockedError } from '../../providers/index.js';
+import {
+  formatGeminiSecretMask,
+  invalidateGoogleTokenCache,
+  validateAndPrepareGeminiAuth,
+} from '../../providers/google-auth.js';
 import { keyring, encryptSecret, decryptSecret, maskSecret, pack } from '../../crypto/envelope.js';
 import { allKnownModels, readModelCache, saveModelList, STALE_MS } from '../../core/models.js';
 import { clearUtilityCircuits } from '../../core/utility.js';
@@ -70,7 +75,14 @@ import type { Agent, Chat, ChatRules, Message } from '../../core/types.js';
 export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps): void {
   // ------------------------------------------------------------ providers
   app.get('/api/providers', async () =>
-    listProviders().map((p) => toProviderSafe(p, p.api_key_enc && !keyring.locked ? '****' : null)),
+    listProviders().map((p) =>
+      toProviderSafe(
+        p,
+        formatGeminiSecretMask(p.kind, p.extra_json, Boolean(p.api_key_enc), {
+          maskApiKey: () => (!keyring.locked ? '****' : null),
+        }),
+      ),
+    ),
   );
 
 
@@ -83,6 +95,51 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
       reply.code(400);
       return { error: 'label 与 base_url 必填' };
     }
+
+    if (kind === 'gemini') {
+      const prepared = validateAndPrepareGeminiAuth({
+        extra: (b.extra as Record<string, unknown> | null | undefined) ?? null,
+        apiKeyInput: b.api_key ? String(b.api_key) : null,
+      });
+      if (!prepared.ok) {
+        reply.code(400);
+        return { error: prepared.code, message: prepared.message };
+      }
+      const extraJson = Object.keys(prepared.extra).length > 0 ? JSON.stringify(prepared.extra) : null;
+      if (prepared.secretToEncrypt !== null) {
+        if (keyring.locked) {
+          reply.code(423);
+          return { error: 'LOCKED', message: '先解锁才能保存密钥' };
+        }
+        const id = `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const { cipher, wrappedDek } = encryptSecret(keyring.peek(), prepared.secretToEncrypt, `provider:${id}:api_key`);
+        const row = insertProvider({
+          id,
+          label,
+          kind,
+          base_url: baseUrl,
+          api_key_enc: cipher,
+          key_dek_enc: wrappedDek,
+          extra_json: extraJson,
+        });
+        return toProviderSafe(
+          row,
+          formatGeminiSecretMask(row.kind, row.extra_json, true, {
+            maskApiKey: () => maskSecret(prepared.secretToEncrypt!),
+          }),
+        );
+      }
+      const row = insertProvider({
+        label,
+        kind,
+        base_url: baseUrl,
+        api_key_enc: null,
+        key_dek_enc: null,
+        extra_json: extraJson,
+      });
+      return toProviderSafe(row, formatGeminiSecretMask(row.kind, row.extra_json, false));
+    }
+
     let apiKeyEnc: Uint8Array | null = null;
     let keyDekEnc: Uint8Array | null = null;
     if (b.api_key) {
@@ -121,6 +178,44 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
     if (b.label !== undefined) patch.label = String(b.label);
     if (b.kind !== undefined) patch.kind = String(b.kind);
     if (b.base_url !== undefined) patch.base_url = String(b.base_url);
+    const nextKind = b.kind !== undefined ? String(b.kind) : cur.kind;
+
+    if (nextKind === 'gemini') {
+      const existingExtra = cur.extra_json ? ((safeParse(cur.extra_json) as Record<string, unknown> | null) ?? null) : null;
+      const prepared = validateAndPrepareGeminiAuth({
+        extra: b.extra !== undefined ? ((b.extra as Record<string, unknown> | null) ?? {}) : undefined,
+        apiKeyInput: b.api_key !== undefined && b.api_key !== null ? String(b.api_key) : null,
+        existingExtra,
+        existingHasKey: Boolean(cur.api_key_enc && cur.key_dek_enc),
+      });
+      if (!prepared.ok) {
+        reply.code(400);
+        return { error: prepared.code, message: prepared.message };
+      }
+      patch.extra_json = Object.keys(prepared.extra).length > 0 ? JSON.stringify(prepared.extra) : null;
+      if (prepared.clearSecret) {
+        patch.api_key_enc = null;
+        patch.key_dek_enc = null;
+      } else if (prepared.secretToEncrypt !== null) {
+        if (keyring.locked) {
+          reply.code(423);
+          return { error: 'LOCKED', message: '先解锁才能保存密钥' };
+        }
+        const { cipher, wrappedDek } = encryptSecret(keyring.peek(), prepared.secretToEncrypt, `provider:${cur.id}:api_key`);
+        patch.api_key_enc = cipher;
+        patch.key_dek_enc = wrappedDek;
+      }
+      const row = updateProvider(cur.id, patch as never);
+      invalidateGoogleTokenCache(cur.id);
+      clearUtilityCircuits();
+      return toProviderSafe(
+        row!,
+        formatGeminiSecretMask(row!.kind, row!.extra_json, Boolean(row!.api_key_enc), {
+          maskApiKey: () => (prepared.secretToEncrypt ? maskSecret(prepared.secretToEncrypt) : null),
+        }),
+      );
+    }
+
     if (b.extra !== undefined) patch.extra_json = JSON.stringify(b.extra);
     if (b.api_key) {
       if (keyring.locked) {
@@ -132,6 +227,7 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
       patch.key_dek_enc = wrappedDek;
     }
     const row = updateProvider(cur.id, patch as never);
+    invalidateGoogleTokenCache(cur.id);
     // 换了 key / 地址 → 可能之前熔断过，立刻允许重试
     clearUtilityCircuits();
     return toProviderSafe(row!, b.api_key ? maskSecret(String(b.api_key)) : null);
@@ -153,6 +249,7 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
       }
       throw e;
     }
+    invalidateGoogleTokenCache(req.params.id);
     applyProxyConfigChange();
     return { ok: true };
   });
@@ -194,7 +291,16 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
       };
     }
     const adapter = adapterFor(cfg.kind);
-    return adapter.test(cfg);
+    try {
+      return await adapter.test(cfg);
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      if (e instanceof VaultLockedError || err.code === 'LOCKED') {
+        reply.code(423);
+        return { ok: false, error: 'LOCKED', code: 'LOCKED', message: err.message, detail: err.message };
+      }
+      throw e;
+    }
   });
 
   /**
@@ -230,13 +336,18 @@ export function registerProvidersRoutes(app: FastifyInstance, deps: ServerDeps):
       saveModelList(req.params.id, models);
       return { models, cached: false, at: Date.now(), stale: false };
     } catch (e) {
+      const err = e as Error & { code?: string };
+      if (e instanceof VaultLockedError || err.code === 'LOCKED') {
+        reply.code(423);
+        return { error: 'LOCKED', code: 'LOCKED', message: err.message };
+      }
       /**
        * ★ 拉失败了**别把缓存冲掉**，把它当降级返回。
        *   这是「离线也能配 agent」的关键：上游挂了不代表以前知道的模型名就不存在了。
        */
-      if (cached) return { models: cached.models, cached: true, at: cached.at, stale: true, note: `上游拉取失败（${(e as Error).message.slice(0, 80)}），用的是缓存` };
+      if (cached) return { models: cached.models, cached: true, at: cached.at, stale: true, note: `上游拉取失败（${err.message.slice(0, 80)}），用的是缓存` };
       reply.code(400);
-      return { error: (e as Error).message };
+      return { error: err.message };
     }
   });
 

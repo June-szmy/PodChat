@@ -14,6 +14,8 @@
 // Executive Produced by June
 import { adapterFor, providerConfig } from '../providers/index.js';
 import { getAgent, getChat, getSession, listMembers, patchSessionStats, touchChat, visibleMessages, chatRules } from './repo.js';
+import { formatAgentDisplayName } from './dto.js';
+import { isChatDeleting } from './brake-control.js';
 import { readTurnTimeoutMs, sendBackgroundTemperature } from './limits.js';
 import { summaryEnabled } from './summaryswitch.js';
 import { resolveModel } from './modeltier.js';
@@ -45,6 +47,7 @@ export interface SummaryResult {
   missing?: string[];
   /** 自愈率：这次是不是「重试一次才过」（v0.6.1） */
   healed?: boolean;
+  reason?: string;
   error?: string;
 }
 
@@ -312,7 +315,7 @@ async function summarizeSessionInner(
   const session = getSession(sessionId);
   if (!session) return { ok: false, error: 'session 不存在' };
   const chat = getChat(session.chat_id);
-  if (!chat) return { ok: false, error: 'chat 不存在' };
+  if (!chat || isChatDeleting(chat.id)) return { ok: false, reason: 'chat_gone', error: 'chat 不存在' };
 
   const anchor = session.summary_until_seq ?? 0;
   const all = visibleMessages(chat.id, { sessionId, limit: 5000 }).filter(
@@ -542,7 +545,26 @@ async function summarizeSessionInner(
   const finalCheck = checkSummaryDates(summary, sourceDates);
 
   const untilSeq = take[take.length - 1]!.seq;
-  getDb().prepare('UPDATE sessions SET summary=?, summary_until_seq=? WHERE id=?').run(summary, untilSeq, sessionId);
+  const db = getDb();
+  let chatGone = false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const chatAlive = db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chat.id);
+    const sessAlive = db.prepare('SELECT 1 FROM sessions WHERE id = ? AND chat_id = ?').get(sessionId, chat.id);
+    if (!chatAlive || !sessAlive || isChatDeleting(chat.id)) {
+      db.exec('ROLLBACK');
+      chatGone = true;
+    } else {
+      db.prepare('UPDATE sessions SET summary=?, summary_until_seq=? WHERE id=?').run(summary, untilSeq, sessionId);
+      db.exec('COMMIT');
+    }
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  if (chatGone) {
+    return { ok: false, reason: 'chat_gone' };
+  }
 
   // ★ 摘要的费用进账本 + session.aux（成本面板要能看见「记忆系统自己花了多少」）
   //   ★ v0.6.1：detail 里带「几次」，成本面板靠它把「自愈重试」单独拆出来算钱
@@ -636,7 +658,8 @@ function safeStats(json: string | null): Record<string, unknown> {
 function senderName(m: Message, id: string | null): string {
   if (m.sender_kind === 'user') return userName();
   if (m.sender_kind === 'system') return '系统';
-  return (id ? getAgent(id)?.name : null) ?? id ?? '某人';
+  const agent = id ? getAgent(id) : null;
+  return agent ? formatAgentDisplayName(agent) : (id ?? '某人');
 }
 
 function pickSummarizerAgent(chat: Chat, preferId?: string): Agent | null {

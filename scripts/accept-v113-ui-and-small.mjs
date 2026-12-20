@@ -204,14 +204,17 @@ console.log('\n--- 6. 省电档自定义模型（custom:true 放行 + 默认仍 
   );
 
   const agentsSrc = readFile('apps/web/src/components/settings/AgentsTab.tsx');
+  const tierCardsSrc = readFile('apps/web/src/components/settings/agents/AgentModelTierCards.tsx');
+  const profileFormSrc = readFile('apps/web/src/components/settings/agents/AgentProfileForm.tsx');
   ok(
-    '6.2 AgentsTab.tsx 省电模型含「自定义…」与新建态暂存随建写入，且温度 row3 顶部对齐',
-    agentsSrc.includes('altModelCustom') &&
-      agentsSrc.includes('输入省电模型 ID') &&
+    '6.2 AgentsTab + AgentModelTierCards 省电模型含「自定义…」与新建态暂存随建写入，且温度 row3 顶部对齐',
+    tierCardsSrc.includes('altModelCustom') &&
+      tierCardsSrc.includes('输入省电模型 ID') &&
       /custom:\s*true/.test(agentsSrc) &&
+      !tierCardsSrc.includes('disabled={!draft.id || altBusy}') &&
       !agentsSrc.includes('disabled={!draft.id || altBusy}') &&
       agentsSrc.includes('created.id') &&
-      agentsSrc.includes("alignItems: 'flex-start'"),
+      profileFormSrc.includes("alignItems: 'flex-start'"),
     '',
   );
 }

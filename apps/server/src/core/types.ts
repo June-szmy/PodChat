@@ -53,7 +53,7 @@ export interface MessageBody {
   external?: { keyId: string; agentId: string; trigger: 'none' | 'round' };
   /** 外部写入的幂等键（§4.4.1）：同 agent + 同 chat 最近 200 条里命中就返回旧消息。 */
   clientMsgId?: string;
-  attachments?: { blob: string; name?: string; mime?: string; size?: number }[];
+  attachments?: { blob: string; name?: string; mime?: string; size?: number; extUploadId?: string }[];
   /**
    * 图片描述（DESIGN §22，v0.7）。由识图模型看一次写回来，和 `text` 并列。
    * ★ 它**不进 FTS 索引、不进 L2/L3 记忆**：这是模型转述，可信度低于用户原话。
@@ -607,4 +607,5 @@ export type WsEvent =
   | { t: 'agents_changed' }
   /** ★ v0.12 刹车总开关：所有人立刻点亮/熄灭红按钮，不等轮询 */
   | { t: 'safe_mode'; chatId: string; on: boolean }
-  | { t: 'lock'; locked: boolean };
+  | { t: 'lock'; locked: boolean }
+  | { t: 'ext_presence'; agentId: string; online: boolean; lastSeenAt: number | null };

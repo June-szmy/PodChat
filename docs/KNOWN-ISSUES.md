@@ -47,7 +47,7 @@
 | **消息正文不加密** | 有意取舍：正文加密与「可 grep / 可导出 / FTS 检索 / 零原生编译分发」互斥（DESIGN §11.2 已论证） |
 | **没有多用户 / 权限体系** | 单机应用，安全边界就是这台机器。局域网模式的令牌是「进这扇门的钥匙」，**不是账号** —— 拿到它的人就是「你」 |
 | **验收脚本曾经会写进 live 库** | ✅ **已修（2026-11-21）**：`accept-p1` / `p1b` / `p2a` / `smoke-p0` / `ollama` / `passphrase` 六个脚本原来写死 `127.0.0.1:2333`（= 你正在用的库），测试记忆就混进去了。现在全部改成独立端口 + 独立 `DATA_DIR`。**以后新写验收脚本一律照 `accept-interactions.mjs` 的模板（自己起进程 + tmp 数据目录）** |
-| **冲突项在 UI 上只提示不列出** | `conflict=1` 的表情已经冻结（不参与命中）、接口也给了字段，但设置页还没画「这 N 组名字冲突，请改一个」。现在的体验是「改的时候被拒并说出撞谁」，够用但不主动 |
+| ~~**冲突项在 UI 上只提示不列出**~~ | ✅ **v1.14.1 已修（2026-12-20，by 知鱼）**：`StickerTab.tsx` 接入 `GET /api/stickers` 的 `conflict` 字段，存在重名冲突时顶部显示告警条与「仅看冲突 / 查看全部」筛选切换（仅看冲突时跨组汇总并禁拖拽、冲突清零自动退回），冲突卡片标红徽章并提供「去改名」一键聚焦编辑框；见 `docs/changelogs/CHANGELOG-v1.14.1.md` |
 | **识图 self 档「过后失忆」**（v0.21；v0.21.14 起可调 + 有后路） | 图默认只活在「发图那一轮 + 紧接着一轮」。v0.21.14 起两件事变了：① 设置页可调「图活几轮」（0/1/2）；② 滑出窗口的图**不再静默**，会留占位，模型的 `view_image` 能按需重看。★ 但**不会自动再带图** —— 窗口调到 2 就多花 token（一张按 1200 估） |
 | ~~**识图「两套口径」：摘要吃掉图后完全静默**~~ | ✅ **已修（v0.21.14）**：三个口径拆开（预算上界带 anchor / 差集全集**不带** / 入口门看窗口），差集报 `out_of_context`、占位并进 system 末尾、`body.vision` 判据改成「窗口内有图或重看过」。新增 `view_image` 按需重看（能看图给原图、看不了给描述）。见 `docs/changelogs/CHANGELOG-v0.21.14.md` |
 | **图滑出 L1 后摘要层断链（按设计接受）** | self/both 档只给「被丢的图」补描述，能看图的那张 `imageText` 永远是 null；图滑出后 `summarize.renderLine` 只能写 `[图片]（未识别）`。★ 六月 11-27 拍定走**乙：接受断链** —— 不给每张图强制补一次 VLM 描述（那会把「每张图是否产生一次识图费用」的默认值改掉）。chat 内的可追溯性由「占位 + `view_image`」兜住，丢的只是 L2 摘要里的叙事层 |
@@ -99,6 +99,7 @@
 | **工具结果不跨轮累积**（v0.14.10 实测） | L1 只带最近几条消息，上一轮 `read_file` 读到的正文下一轮就不在上下文里了（千问评审时原话：「前 400 行的正文已经不在了」）。所以长文档要么**一轮读完**（`limit:0` + 截断补偿多给 2 轮），要么边读边把要点写进 `self/`。别指望「上一轮读过了」 |
 | **单轮上下文有物理上限**（v0.14.10） | 装配预算 48k token，工具结果在它之外。128KB 中文 ≈ 4 万 token 已经吃掉大半；16MiB 是「能分片读 / 能搜」，不是「一次塞进 prompt」 |
 | **存量重复私聊不自动合并**（v0.14.11） | 去重只保证「以后不再新增」；老库里同一个 agent 的多条私聊还在。合并要把 `messages` / `sessions` 的 `chat_id` 搬过去，动时间线和 `round_token`，风险大于收益，所以只提供「手动归档 / 删除」。⚠️ `DELETE /api/chats/:id` 是**硬删**（消息、会话、成员一起删），清重复前先确认里面没有要留的 |
+| **已归档会话硬删除无回收站且不清理磁盘 blob 引用**（v1.14.0） | 归档文件夹删除整条已归档会话会同事务级联清理消息、会话段、成员与群级记忆（`owner_kind='group'`），属不可逆硬删（无回收站/撤销，依赖前端独立二次确认浮层与 `?archivedOnly=1` 护栏）；按设计保留 `cost_ledger`、`vision_cache`、`agent`/`user` 记忆以及 `data/blobs/` / `data/avatars/` 磁盘文件，不做 blob 引用计数回收；单个已归档会话段保持只读，不支持单独删除 |
 | **「取消归档」不会自动把新消息接回那段**（v0.14.11 限制 → **v0.21.16 已提供出路**） | 取消归档只把 `status` 改回 active、清 `ended_at`，**`started_at` 不动**；不指定写目标时，新消息仍落 `activeSession()` = `started_at` 最大的那条 active（默认行为**故意没改**）。要写进某一段必须**显式**：归档段点「取消归档并继续」，其它 active 段点「在这段里继续」—— 之后输入框上方会出现「将发到：<段名>」，`×` 退出。★ 仍存在的边界：① 往锚点已贴尾的段写，L1 只剩摘要 + 你这一句（不是接着那段的口吻聊）；② 「新会话」依旧会把当前所有 active 段一起归档（`repo.ts:585`，治孤立 active 的闸，不许放宽），设了写目标时会先弹二次确认 |
 | **发布区遇到「大小写变体」是 fail-closed**（v0.15.0） | 磁盘上只要有 `shared/agents/ALICE/` 这种和冻结名对不上的目录，**连规范的 `alice` 也读写都拒**（`publish_dir_conflict`）。理由：状态本身歧义，猜哪一个都可能把两个 agent 的文件混在一起。修法是用户去设置页把那个目录改名或删掉 |
 | **审计轮转后老文件 agent 删不掉**（v0.15.0） | 发布区删除的归属判定读**审计尾部 4MB** 的 `publish_write`；轮转出去的老文件查不到记录 → `publish_not_owned` 拒删（fail-closed）。要删只能用户从 设置 → 共享区 删 |
@@ -237,15 +238,15 @@
 |---|---|---|---|
 | 1 | **「跟随全局」的群上外部改不了规则** | `PUT /rules` 直接 400 `EXT_RULES_INHERITED`；默认建的群都是这个模式 | 那 7 个键写进去会被全局盖住（`chatRules()` 整份吃全局），v1.7.0 是回 200 但没用 —— 拒写比假装成功诚实 |
 | 2 | **`rules_mode` 不在外部白名单** | 外部 agent 不能把群切成「独立配置」 | 那等于改群的行为模式，权限比改几个数值大一圈；要做单独评审 |
-| 3 | **界面还没有「跟随全局」的显式提示** | 用户只在改规则被拒时从文案知道 | 前端这版没动；`rulesMode` 已经在 `GET /api/ext/chats` 里，界面接上是下一步 |
+| ~~3~~ | ~~**界面还没有「跟随全局」的显式提示**~~ | ✅ **v1.14.1 已修（2026-12-20，by 知鱼）**：`ChatView.tsx` 群顶栏成员数旁在 `kind === 'group' && rules_mode === 'inherit'` 时展示可点击轻徽章「跟随全局」，点击直接打开群规则设置 | 见 `docs/changelogs/CHANGELOG-v1.14.1.md` |
 
 ## 二·十三、v1.7.2 新增的边界（2026-12-07）
 
 | # | 边界 | 影响 | 为什么这样 |
 |---|---|---|---|
-| 1 | **摘要 / 反思里的外部 agent 只写名字** | 摘要里「知理」与「知理（内部）」分不出来 | 这版只修了 L1（原文窗 + 现在块）；摘要走 `summarize.ts` 自己的 `senderName()`，要改得连摘要格式一起动 |
+| ~~1~~ | ~~**摘要 / 反思里的外部 agent 只写名字**~~ | ✅ **v1.14.1 已修（2026-12-20，by 知鱼）**：`core/dto.ts` 抽出 `formatAgentDisplayName(agent)`（外部返 `【<name>·外部】`），由 `context.ts`/`summarize.ts`/`reflect.ts` 三处统一调用 | 见 `docs/changelogs/CHANGELOG-v1.14.1.md` |
 | 2 | **只给 `external:` 触发加前缀** | 用户自己说话「## 现在」块仍是裸正文 | 给用户的话也加前缀会让模型以为用户在自称；「不加前缀 = 用户本人」这条约定保持 |
-| 3 | **外部 agent 仍不能发图 / 发文件** | 只能发文字 + 引用某条消息 | 要新增上传口、messages 接 blob、配额归属、回收站与审计，属新功能（六月 12-07 定：后续再做） |
+| 3 | **外部 agent 非位图 / 通用文件仍不能发**（位图发图已于 **v1.16.1** 落地） | ✅ **v1.16.1 已落地位图发图**（PNG / JPEG / WebP / GIF，单张 ≤ 5 MiB、单条 ≤ 4 张，默认关独立开关 `external.image_enabled`）；SVG、PDF 与其余非位图通用文件仍不支持通过外部通道直接上传发送 | 见 `docs/changelogs/CHANGELOG-v1.16.1.md` 与下节二·二十三；非位图文件涉及解析与安全面扩展，当前按设计暂不开放 |
 | 4 | **可抄地址只按地址段排除两类** | 198.18/15、169.254/16 被过滤；其它奇怪的虚拟网卡仍可能漏（靠名字前缀兜） | 名字不可靠（本机代理叫 `CordC`），但白名单化（只留 10/8、172.16/12、192.168/16）会误伤公网 IP 部署 |
 
 ## 二·十四、v1.7.4 新增的边界（2026-12-08）
@@ -307,7 +308,7 @@
 | **供应商的输出上限** | 我们发 `params.max_tokens`，但**供应商可以照自己的上限截**（实测 `open-design` 的 `claude-sonnet-5.5` 截在 8192，而请求的是 524288）。v0.15.1 起截断会落 `body.truncated` 并在气泡上标出来；但「上限是多少」仍然要撞了才知道，没做成配置表 |
 | **数据在** | 程序旁 `data/`（可用 `DATA_DIR` 改）。`app.db` 是 WAL 模式，**备份要连 `-wal` 一起拷，或者用设置页的「一键备份」** |
 | **口令丢了** | 密钥永远打不开。没有恢复机制，这是设计的代价 |
-| **库血统** | `/api/health` 会报 `schema.version`（v9）+ `design`（v0.13.3）+ `lineage`（库出生时的设计版本）。报 bug 时先看这个 |
+| **库血统** | `/api/health` 会报 `schema.version`（当前 v14）+ `design`（当前版本号）+ `lineage`（库出生时的设计版本）。报 bug 时先看这个 |
 | **防火墙** | 首次开局域网模式，Windows 会弹「允许 node.exe 访问网络」——**要选专用网络并允许**，否则手机连不上（这是系统层的，不是程序的） |
 
 ---
@@ -375,15 +376,36 @@
 | 1 | **存量 `kind='gemini'` 配 `/openai` URL 升级即 fail-closed 报 `CONFIG`** | 此前按「P1 暂按兼容端点走」建的 `kind='gemini'` 若 URL 指向 `.../openai`，发请求前即拒并提示改法 | 避免静默猜测改写路径或发错端点 404；前端同步给黄色警示与一键切换 |
 | 2 | **`providerBlocks` 仅活在单 turn 内存，不落库** | 跨 turn 续写或重启恢复后不复用前序思考签名；同 turn 多跳工具循环（含 `maxTokensLimit` 重试）内完整保留 | 思考签名与原始思考块体积大且仅用于同一轮次内工具回灌；保持 schema v14 不变 |
 | 3 | **反思模型维持 v0.19 固定主档口径（C17）** | 即使配置了用途档（`pickUtility('summary')`），`reflect.ts` 仍用主档模型 | 经评审与六月确认维持 v0.19 旧决定，避免廉价模型往长期记忆写空话或操作流水 |
-| 4 | **OpenAI Responses / Azure / Vertex OAuth（ADC）与 Interactions API 未含在本版** | 当前专用原生 adapter 为 `openai-compat` / `anthropic` / `gemini`（含 AI Studio 与 Google Cloud Gemini 平台 API 密钥 `.../publishers/google` 路径）/ `ollama` / `mock` | 聚焦静态 API 密钥协议，OAuth/ADC 与其余协议留待后续评估 |
+| 4 | **OpenAI Responses / Azure / Vertex OAuth（ADC）与 Interactions API 未含在本版** | 当前专用原生 adapter 为 `openai-compat` / `anthropic` / `gemini`（含 AI Studio 与 Google Cloud Gemini 平台 API 密钥 `.../publishers/google` 路径）/ `ollama` / `mock` | 聚焦静态 API 密钥协议，OAuth/ADC 与其余协议留待后续评估（注：Google Cloud ADC / OAuth2 已于 v1.15.0 落地，见下节） |
+
+---
+
+## 二·二十二、v1.15.0 新增的边界（2026-12-20 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **不做 GCE / Cloud Run Metadata Server 探测（`169.254.169.254`）** | 仅支持显式导入 Service Account JSON、Authorized User ADC JSON 与受控本机 `adc_file`，不自动探测云主机元数据端点 | `outbound.ts` 对 `169.254.169.254` 按非回环地址处理可能误走代理；桌面端盲探慢且引入 SSRF 风险 |
+| 2 | **不做浏览器交互式 OAuth2 登录流** | 不提供在 PodChat 内点击跳转 Google 网页授权登录的流程，需导入凭据 JSON 或通过本机 `gcloud auth application-default login` 生成 ADC 文件 | 桌面单机应用无公网回调服务与 OAuth 应用审核流程，避免维护本地临时回调端口与客户端密钥 |
+| 3 | **`adc_file` 仅支持 `env` 与 `gcloud_default` 两受控来源** | `env` 读取 `GOOGLE_APPLICATION_CREDENTIALS`，`gcloud_default` 读取平台默认位置（Windows `%APPDATA%\gcloud\application_default_credentials.json`，POSIX 优先 `XDG_CONFIG_HOME`）；传入任意自定义文件路径返 `400` | 保持默认零外部文件读取，并防止经配置接口读取任意本机文件 |
+| 4 | **真实 GCP Service Account 对 Vertex AI 端点换票、拉取 39 个模型与日常使用已于 v1.15.1 实测通过；`adc_file` 本机文件模式与 `gcloud` 刷新仍待手测** | 本地 `accept-google-adc-oauth2`（24 项）使用本地 mock OAuth2 / Vertex / HTTP 代理桩验证全链逻辑；真实 GCP Service Account 对 Vertex AI `global` 端点已于 v1.15.1 完成连通测试（39 个模型）与日常使用实测，`adc_file` 本机文件模式与 `gcloud` 刷新路径尚未在对应环境实测 | 自动化验收须保持零外网依赖与可复现，剩余本机 `adc_file` 与 `gcloud` 刷新路径留待有对应环境时核验 |
+
+---
+
+## 二·二十三、v1.16.1 新增的边界（2026-12-20 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
+| 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 156 套 / 4920 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 151 套 / 4838 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「151 套 / 4838 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 156 套 / 4920 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「156 套 / 4920 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

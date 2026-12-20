@@ -7,6 +7,7 @@ import { getDb } from '../db/index.js';
 import { getSetting, setSetting } from '../core/repo.js';
 import { listProxyAuthScopes, proxyAuthAad, readProxyAuthRecord } from '../core/proxy-config.js';
 import { resetOutboundProxyAgents } from '../core/outbound.js';
+import { invalidateGoogleTokenCache } from '../providers/google-auth.js';
 import {
   checkSentinel,
   deriveKek,
@@ -214,6 +215,7 @@ async function changePassphraseLocked(oldPassphrase: string, newPassphrase: stri
      */
     keyring.setKek(newKek);
     keyring.setMode('passphrase');
+    invalidateGoogleTokenCache();
     return { ok: true, rewrapped };
   } catch (e) {
     return { ok: false, reason: `改口令失败，已回滚：${e instanceof Error ? e.message : String(e)}` };
@@ -226,6 +228,7 @@ async function changePassphraseLocked(oldPassphrase: string, newPassphrase: stri
 export function lock(): Promise<void> {
   return withPassphraseOp(() => {
     keyring.lock();
+    invalidateGoogleTokenCache();
     resetOutboundProxyAgents();
   });
 }

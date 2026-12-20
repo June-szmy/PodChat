@@ -81,8 +81,10 @@ export function StickersTab() {
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   /** 正在「移到…」的那张 */
   const [moving, setMoving] = useState<string | null>(null);
+  const [onlyConflict, setOnlyConflict] = useState(false);
   const [cell, setCell] = useState<number>(() => readTabCell());
   const fileRef = useRef<HTMLInputElement>(null);
+  const editLabelRef = useRef<HTMLInputElement>(null);
 
   const bytes = utf8Bytes(label);
   const over = bytes > labelMax;
@@ -111,9 +113,15 @@ export function StickersTab() {
   }, []);
 
   const byId = useMemo(() => new Map(stickers.map((s) => [s.id, s])), [stickers]);
+  const conflictCount = useMemo(() => stickers.filter((s) => s.conflict).length, [stickers]);
+  useEffect(() => {
+    if (conflictCount === 0 && onlyConflict) setOnlyConflict(false);
+  }, [conflictCount, onlyConflict]);
   const group = groups.find((g) => g.id === activeGroup) ?? groups[0] ?? { id: DEFAULT_GROUP, name: '默认', ids: [] };
-  /** 当前组要显示的贴纸（按组内顺序） */
-  const view = group.ids.map((id) => byId.get(id)).filter((s): s is StickerDto => !!s);
+  /** 当前组要显示的贴纸（按组内顺序；勾选「仅看冲突」时跨组汇总冲突表情） */
+  const view = onlyConflict
+    ? stickers.filter((s) => s.conflict)
+    : group.ids.map((id) => byId.get(id)).filter((s): s is StickerDto => !!s);
 
   function pickCell(n: number): void {
     setCell(n);
@@ -229,6 +237,7 @@ export function StickersTab() {
     setEditLabel(s.label);
     setEditAliases(s.aliases.join(', '));
     setMsg('');
+    requestAnimationFrame(() => editLabelRef.current?.focus());
   }
 
   async function saveEdit(s: StickerDto) {
@@ -411,6 +420,33 @@ export function StickersTab() {
         </span>
       </div>
 
+      {conflictCount > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '8px 12px',
+            marginBottom: 10,
+            borderRadius: 8,
+            border: '1px solid rgba(220, 38, 38, 0.35)',
+            background: 'rgba(220, 38, 38, 0.08)',
+            color: '#b91c1c',
+            fontSize: 13,
+          }}
+        >
+          <span>有 {conflictCount} 张表情存在重名冲突，暂无法被触发，请改名消除冲突。</span>
+          <button
+            type="button"
+            className={styles.smallButton}
+            onClick={() => setOnlyConflict((v) => !v)}
+          >
+            {onlyConflict ? '查看全部' : '仅看冲突'}
+          </button>
+        </div>
+      )}
+
       <div className={styles.groupWrap}>
         {/* 左：组 */}
         <div className={styles.groupCol}>
@@ -451,7 +487,7 @@ export function StickersTab() {
                 <div
                   key={s.id}
                   className={`${styles.card} ${dragFrom === i ? styles.cardDrag : ''}`}
-                  draggable={editing !== s.id}
+                  draggable={!onlyConflict && editing !== s.id}
                   onDragStart={() => setDragFrom(i)}
                   onDragEnd={() => setDragFrom(null)}
                   onDragOver={(e) => e.preventDefault()}
@@ -459,7 +495,7 @@ export function StickersTab() {
                     e.preventDefault();
                     const from = dragFrom;
                     setDragFrom(null);
-                    if (from !== null) moveWithin(from, i);
+                    if (!onlyConflict && from !== null) moveWithin(from, i);
                   }}
                 >
                   <div className={styles.cardImg} onClick={() => setZoom(s)} title="点一下看大图">
@@ -467,7 +503,7 @@ export function StickersTab() {
                   </div>
                   {editing === s.id ? (
                     <div className={styles.cardEdit}>
-                      <input className={styles.input} value={editLabel} autoFocus onChange={(e) => setEditLabel(e.target.value)} placeholder="[描述]" />
+                      <input ref={editLabelRef} className={styles.input} value={editLabel} autoFocus onChange={(e) => setEditLabel(e.target.value)} placeholder="[描述]" />
                       <input className={styles.input} value={editAliases} onChange={(e) => setEditAliases(e.target.value)} placeholder="别名，逗号分隔" />
                       <div className={styles.cardEditRow}>
                         <button className={styles.primaryButton} onClick={() => void saveEdit(s)}>
@@ -480,16 +516,42 @@ export function StickersTab() {
                     </div>
                   ) : (
                     <>
+                      {s.conflict && (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              padding: '1px 6px',
+                              borderRadius: 4,
+                              background: '#dc2626',
+                              color: '#fff',
+                              fontSize: 11,
+                              fontWeight: 600,
+                              lineHeight: 1.5,
+                            }}
+                          >
+                            重名冲突
+                          </span>
+                          <button
+                            type="button"
+                            className={styles.smallButton}
+                            onClick={() => openEditor(s)}
+                            title="重名冲突会导致该表情无法触发，点击改名"
+                          >
+                            去改名
+                          </button>
+                        </div>
+                      )}
                       <button className={styles.cardLabel} onClick={() => openEditor(s)} title="点一下改描述和别名">
                         {s.label}
                       </button>
                       <div className={styles.cardMeta}>
                         <span>用过 {s.uses} 次</span>
                         <span className={styles.cardActions}>
-                          <button className={styles.iconBtn} onClick={() => moveWithin(i, i - 1)} disabled={i === 0} title="组内上移">
+                          <button className={styles.iconBtn} onClick={() => moveWithin(i, i - 1)} disabled={onlyConflict || i === 0} title="组内上移">
                             ↑
                           </button>
-                          <button className={styles.iconBtn} onClick={() => moveWithin(i, i + 1)} disabled={i === view.length - 1} title="组内下移">
+                          <button className={styles.iconBtn} onClick={() => moveWithin(i, i + 1)} disabled={onlyConflict || i === view.length - 1} title="组内下移">
                             ↓
                           </button>
                           <button className={styles.smallButton} onClick={() => setMoving(moving === s.id ? null : s.id)} title="移到别的分组">
