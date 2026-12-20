@@ -3,6 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { chatFlags, chatRules, getAgent, listMembers } from './repo.js';
+import { getExtPresence } from './ext-presence.js';
 import type { Agent, Chat, LastMessagePreview, Message, ProviderSafe } from './types.js';
 
 export interface MessageDto {
@@ -178,6 +179,7 @@ export function toMessageDtoForWire(m: Message | null): MessageDto | null {
 }
 
 export function toAgentDto(a: Agent) {
+  const extPresence = a.kind === 'external' ? getExtPresence(a.id) : null;
   return {
     id: a.id,
     name: a.name,
@@ -196,6 +198,7 @@ export function toAgentDto(a: Agent) {
     speak_weight: a.speak_weight,
     last_spoke_at: a.last_spoke_at,
     enabled: a.enabled,
+    ...(extPresence ? { online: extPresence.online, last_seen_at: extPresence.lastSeenAt } : {}),
   };
 }
 

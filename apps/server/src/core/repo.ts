@@ -1677,6 +1677,25 @@ export function findDedupedExternalMessage(chatId: string, agentId: string, clie
   return row ? toMessage(row) : null;
 }
 
+/** v1.16.1（R4b）：检查该外部 agent 是否已有未删除消息消费过指定 uploadId。 */
+export function hasMessageWithExtUploadId(agentId: string, uploadId: string): boolean {
+  if (!agentId || !uploadId) return false;
+  const row = getDb()
+    .prepare(
+      `SELECT 1 AS hit FROM messages
+        WHERE sender_kind = 'agent' AND sender_id = ? AND deleted = 0
+          AND body_json LIKE '%' || ? || '%'
+          AND json_type(messages.body_json, '$.attachments') = 'array'
+          AND EXISTS (
+            SELECT 1 FROM json_each(messages.body_json, '$.attachments')
+            WHERE json_extract(value, '$.extUploadId') = ?
+          )
+        LIMIT 1`,
+    )
+    .get(agentId, uploadId, uploadId) as { hit: number } | undefined;
+  return row !== undefined;
+}
+
 /** v0.20：给已落库的消息补挂 round_token（外部 trigger:'round' 的顺序：先落库、claim 后才补）。 */
 export function setMessageRoundToken(id: string, roundToken: string): void {
   getDb().prepare('UPDATE messages SET round_token = ? WHERE id = ?').run(roundToken, id);

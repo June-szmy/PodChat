@@ -228,7 +228,7 @@ export const api = {
   lockState: () =>
     req<{ locked: boolean; mode: 'passphrase' | 'auto'; hasPassphrase: boolean; salt: string | null }>('/api/lock-state'),
 
-  /** ★ v0.20 外部 agent 通道；★ v1.5 加结构口开关 / 读窗口 / 每日建群数 */
+  /** ★ v0.20 外部 agent 通道；★ v1.5 加结构口开关 / 读窗口 / 每日建群数；★ v1.16.1 加发图开关与配额 */
   externalSettings: () =>
     req<{
       enabled: boolean;
@@ -240,6 +240,9 @@ export const api = {
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>('/api/external/settings'),
   setExternalSettings: (
     patch: Partial<{
@@ -252,6 +255,9 @@ export const api = {
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>,
   ) =>
     req<{
@@ -265,6 +271,9 @@ export const api = {
       readWindow: number;
       chatCreatePerDay: number;
       exposePaths: boolean;
+      imageEnabled: boolean;
+      imagePerDay: number;
+      imageMbPerDay: number;
     }>('/api/external/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   externalKeys: () =>
     req<{

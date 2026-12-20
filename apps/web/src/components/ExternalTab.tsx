@@ -44,6 +44,12 @@ interface ExtSettings {
   chatCreatePerDay: number;
   /** ★ v1.8：对外显示本机绝对路径（默认关）—— `GET /api/ext/me` 的 files.root 只在它为真时给 */
   exposePaths: boolean;
+  /** ★ v1.16.1：允许外部 agent 上传并发送图片（默认关） */
+  imageEnabled: boolean;
+  /** ★ v1.16.1：每个外部 agent 每天最多发几张图（默认 50；0 = 不限，受单日硬顶 500 张约束） */
+  imagePerDay: number;
+  /** ★ v1.16.1：每个外部 agent 每天最多发多少 MiB 图（默认 50；0 = 不限，受单日硬顶 500 MiB 约束） */
+  imageMbPerDay: number;
 }
 
 interface KeyRow {
@@ -67,6 +73,9 @@ const DEFAULTS: ExtSettings = {
   readWindow: 50,
   chatCreatePerDay: 5,
   exposePaths: false,
+  imageEnabled: false,
+  imagePerDay: 50,
+  imageMbPerDay: 50,
 };
 
 export function ExternalTab() {
@@ -123,6 +132,9 @@ export function ExternalTab() {
         readWindow: r.readWindow,
         chatCreatePerDay: r.chatCreatePerDay,
         exposePaths: r.exposePaths,
+        imageEnabled: r.imageEnabled,
+        imagePerDay: r.imagePerDay,
+        imageMbPerDay: r.imageMbPerDay,
       });
       setMsg('已保存（运行时生效，不用重启）');
     } catch (e) {
@@ -382,6 +394,48 @@ export function ExternalTab() {
       <div className={styles.hint} style={{ marginBottom: 8 }}>
         开着 = 外部 agent 能知道共享区和额外只读区在磁盘上的哪个目录，方便它把材料拷进去；
         关着它照样能按 <code>shared/…</code>、<code>extra/&lt;别名&gt;/…</code> 读。默认关。
+      </div>
+
+      <div className={styles.sectionTitle} style={{ marginTop: 18 }}>
+        外部 agent 发图（v1.16.1）
+      </div>
+      <label className={styles.checkboxRow} style={{ marginBottom: 8 }}>
+        <input type="checkbox" checked={s.imageEnabled} onChange={(e) => void save({ imageEnabled: e.target.checked })} />
+        <span>
+          允许外部 agent 上传并发送图片（关着时 <code>POST /api/ext/uploads/image</code> 与带图发送一律 403）
+        </span>
+      </label>
+      <div className={styles.hint} style={{ marginBottom: 8 }}>
+        仅接受位图（PNG / JPEG / WebP / GIF，单张 ≤ 5 MiB、单条 ≤ 4 张，硬拒 SVG）；
+        <code>0</code> 表示不限制但仍受单日硬顶（500 张 / 500 MiB）约束；上传即扣配额，发送失败或过期不退。默认关。
+      </div>
+      <div className={styles.row2}>
+        <label className={styles.field}>
+          <span className={styles.label}>每个外部 agent 每天最多发几张图</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={0}
+            max={500}
+            value={s.imagePerDay}
+            onChange={(e) => setS({ ...s, imagePerDay: Number(e.target.value) })}
+            onBlur={() => void save({ imagePerDay: s.imagePerDay })}
+          />
+          <span className={styles.hint}>默认 50；0 = 不限制（受单日硬顶 500 张约束）</span>
+        </label>
+        <label className={styles.field}>
+          <span className={styles.label}>每个外部 agent 每天最多发多少 MiB</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={0}
+            max={500}
+            value={s.imageMbPerDay}
+            onChange={(e) => setS({ ...s, imageMbPerDay: Number(e.target.value) })}
+            onBlur={() => void save({ imageMbPerDay: s.imageMbPerDay })}
+          />
+          <span className={styles.hint}>默认 50；0 = 不限制（受单日硬顶 500 MiB 约束）</span>
+        </label>
       </div>
 
       <div className={styles.sectionTitle} style={{ marginTop: 18 }}>

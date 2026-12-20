@@ -238,6 +238,9 @@ export interface Agent {
   speak_weight: number;
   last_spoke_at: number | null;
   enabled: number;
+  /** ★ v1.16.0（R4a）：外部 agent 运行时在线态与最后活跃时间戳（hosted 不含） */
+  online?: boolean;
+  last_seen_at?: number | null;
 }
 
 export interface ChatRules {

@@ -43,7 +43,13 @@ export type ExtAdminAction =
   /** ★ v1.7：外部 agent 退自己（`DELETE /api/ext/chats/:id/members/:memberId`） */
   | 'chat_member_remove'
   /** ★ v1.7：外部 agent 改群规则（`PUT /api/ext/chats/:id/rules`） */
-  | 'chat_rules';
+  | 'chat_rules'
+  /** ★ v1.16.1（R4b）：外部 agent 上传图片 */
+  | 'upload_image'
+  /** ★ v1.16.1（R4b）：外部发图暂存超期清扫 */
+  | 'upload_expired'
+  /** ★ v1.16.1（R4b）：外部发图崩溃自愈 */
+  | 'media_recovery';
 
 export interface ExtAdminEntry {
   ts: number;
@@ -87,6 +93,14 @@ export interface ExtAdminEntry {
   leftAfter?: number;
   /** ★ v1.7 `chat_rules`：这次动了几个键（不记键名与值，留给指纹） */
   keys?: number;
+  /** ★ v1.16.1（R4b）：外部图片上传/过期的暂存 ID（不含图片字节或本机路径） */
+  uploadId?: string;
+  /** ★ v1.16.1（R4b）：嗅探到的图片 MIME */
+  mime?: string;
+  /** ★ v1.16.1（R4b）：图片字节数 */
+  size?: number;
+  /** ★ v1.16.1（R4b）：自愈或审计简短说明（绝不含本机绝对路径） */
+  detail?: string;
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;

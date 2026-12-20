@@ -22,6 +22,7 @@ import { readAutolockMinutes, shouldAutoLock } from './core/autolock.js';
 import { activateLan, lanUrls, localIPv4, readLanConfig } from './core/lan.js';
 import { logOutboundStartupStatus, resetOutboundProxyAgents } from './core/outbound.js';
 import { installProxyResolver } from './core/proxy-config.js';
+import { initExtMedia } from './core/ext-media.js';
 
 /** ★ v0.21.21：版本号必须和 package.json 的 ersion 一致（发布脚本读它写 SHA256SUMS 旁边的说明） */
 
@@ -133,6 +134,13 @@ async function main(): Promise<void> {
   // ★ 启动 reconcile：streaming/queued → interrupted（P0 硬门槛）
   const fixed = reconcileStale();
   if (fixed > 0) log(`[boot] reconcile: ${fixed} 条未完成消息 → interrupted`);
+
+  try {
+    initExtMedia();
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[ext-media] init failed:', err);
+  }
 
   maybeAutoUnlock();
   await seedIfEmpty();

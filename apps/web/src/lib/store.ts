@@ -1124,6 +1124,16 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
       set((s) => ({ typing: { ...s.typing, [agentId]: on } }));
       break;
     }
+    case 'ext_presence': {
+      const agentId = ev.agentId as string;
+      if (!agentId) break;
+      const online = !!ev.online;
+      const lastSeenAt = typeof ev.lastSeenAt === 'number' ? ev.lastSeenAt : null;
+      set((s) => ({
+        agents: s.agents.map((a) => (a.id === agentId ? { ...a, online, last_seen_at: lastSeenAt } : a)),
+      }));
+      break;
+    }
     case 'message_updated': {
       // 识图描述回来了（DESIGN §22）：只替换这一条，不动别的
       const msg = ev.msg as Message;
