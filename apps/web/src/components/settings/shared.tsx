@@ -9,6 +9,7 @@ import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type A
 import { useStore } from '../../lib/store.ts';
 import { readTemperature, writeTemperature, parseTemperatureInput, DEFAULT_TEMPERATURE } from '../../lib/agentParams.ts';
 import type { Agent, Chat, ChatRules, Provider, ThemeMode } from '../../lib/types.ts';
+import type { GeminiAdcSource, GeminiAuthMode } from './providers/gemini-auth-helpers.ts';
 
 export type Tab = 'profile' | 'providers' | 'agents' | 'external' | 'chats' | 'ui' | 'rules' | 'stickers' | 'shared' | 'vision' | 'search' | 'cost' | 'data' | 'security';
 
@@ -127,10 +128,33 @@ export interface ProviderDraft {
   residueRecover: boolean;
   /** 保留 extra_json 中已有的其他键（如 nativeToolRole / headers），避免保存时覆盖丢失 */
   extraBase?: Record<string, unknown>;
+  /** ★ v1.15.0：Google Cloud ADC / OAuth2 表单字段（仅 kind==='gemini' 生效） */
+  authMode: GeminiAuthMode;
+  adcSource: GeminiAdcSource;
+  quotaProjectId: string;
+  scopesText: string;
+  oauthClientEmail: string;
+  oauthProjectId: string;
+  vertexProject: string;
+  vertexRegion: string;
 }
 
 
-export const emptyProvider = (): ProviderDraft => ({ label: '', kind: 'openai-compat', base_url: '', api_key: '', residueRecover: false });
+export const emptyProvider = (): ProviderDraft => ({
+  label: '',
+  kind: 'openai-compat',
+  base_url: '',
+  api_key: '',
+  residueRecover: false,
+  authMode: 'api_key',
+  adcSource: 'env',
+  quotaProjectId: '',
+  scopesText: '',
+  oauthClientEmail: '',
+  oauthProjectId: '',
+  vertexProject: '',
+  vertexRegion: 'global',
+});
 
 
 export interface AgentDraft {
