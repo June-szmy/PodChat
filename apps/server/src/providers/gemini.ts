@@ -97,6 +97,27 @@ export function normalizeGeminiApiBase(baseUrl: string): string {
   return `${trimmed}/v1beta`;
 }
 
+/**
+ * 解析 Gemini / Vertex AI 拉取模型列表（models.list / publishers.models.list）的基址（by 知鱼）：
+ * - Vertex AI Model Garden 列表接口不带 /projects/<project>/locations/<location> 前缀且仅在 v1beta1 上可用；
+ * - 对话生成（streamGenerateContent）仍继续使用原 normalizeGeminiApiBase 路径，不受此函数影响。
+ */
+export function resolveGeminiListModelsBase(apiBase: string): string {
+  const clean = (apiBase || '').trim().replace(/\/+$/, '');
+  const projMatch =
+    /^(https?:\/\/[^/]+)\/v1(?:beta\d*|alpha\d*)?\/projects\/[^/]+\/locations\/[^/]+(\/publishers\/[^/]+)$/i.exec(clean);
+  if (projMatch) {
+    return `${projMatch[1]}/v1beta1${projMatch[2]}`;
+  }
+  if (isVertexAiHost(clean)) {
+    const expressMatch = /^(https?:\/\/[^/]+)\/v1(?:beta\d*|alpha\d*)?(\/publishers\/[^/]+)$/i.exec(clean);
+    if (expressMatch) {
+      return `${expressMatch[1]}/v1beta1${expressMatch[2]}`;
+    }
+  }
+  return clean;
+}
+
 export function stripGeminiModelPrefix(model: string): string {
   const s = String(model ?? '').trim();
   const m = /(?:^|\/)models\/(.+)$/.exec(s);
@@ -766,15 +787,18 @@ export class GeminiNativeAdapter implements Adapter {
 
   async listModels(cfg: ProviderConfig, signal?: AbortSignal): Promise<string[]> {
     const apiBase = normalizeGeminiApiBase(cfg.baseUrl);
+    const listBase = resolveGeminiListModelsBase(apiBase);
+    const maxPages = isVertexPublisherBase(listBase) ? 10 : 3;
     let resolved = await this.resolveHeaders(cfg, { signal });
     let secrets = resolved.secrets;
     let retried401 = false;
     const seen = new Set<string>();
     const out: string[] = [];
+    let fromPublisherModels = false;
     let pageToken: string | undefined;
 
-    for (let page = 0; page < 3; page++) {
-      const pageUrl = `${apiBase}/models?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+    for (let page = 0; page < maxPages; page++) {
+      const pageUrl = `${listBase}/models?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
       let res: Awaited<ReturnType<typeof outboundJson<GeminiModelsResponse>>>;
       try {
         res = await outboundJson<GeminiModelsResponse>(
@@ -811,6 +835,9 @@ export class GeminiNativeAdapter implements Adapter {
           detail: sanitizeErrorText(res.text.slice(0, 400), secrets),
         });
       }
+      if (!res.json?.models && Array.isArray(res.json?.publisherModels)) {
+        fromPublisherModels = true;
+      }
       const items = res.json?.models ?? res.json?.publisherModels ?? [];
       for (const item of items) {
         if (
@@ -827,6 +854,18 @@ export class GeminiNativeAdapter implements Adapter {
       }
       pageToken = typeof res.json?.nextPageToken === 'string' && res.json.nextPageToken ? res.json.nextPageToken : undefined;
       if (!pageToken) break;
+    }
+
+    if (fromPublisherModels && out.length > 1) {
+      const gemini: string[] = [];
+      const others: string[] = [];
+      for (const id of out) {
+        if (/^gemini(?:[-.]|$)/i.test(id)) gemini.push(id);
+        else others.push(id);
+      }
+      if (gemini.length > 0 && others.length > 0) {
+        return [...gemini, ...others];
+      }
     }
 
     return out;
