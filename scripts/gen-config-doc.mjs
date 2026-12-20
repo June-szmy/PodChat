@@ -56,6 +56,7 @@ const CLAMPED_RULES = [
 const ENV_META = {
   APPDATA: { def: '未设置时 configHome 回落 os.homedir()/AppData/Roaming（只对 Windows 生效）', clamp: '无' },
   DATA_DIR: { def: '未设置时 = appRoot()/data；相对路径按 appRoot() 解析', clamp: '无' },
+  GOOGLE_APPLICATION_CREDENTIALS: { def: '空（仅 Gemini adc_file 的 env 模式按此路径读取本机 ADC JSON）', clamp: '无' },
   HOST: { def: "127.0.0.1（局域网模式的绑定地址由 main.ts 现算）", clamp: '无' },
   NODE_ENV: { def: '未设置 = 非生产；只认 production 为生产', clamp: '无' },
   PODCHAT_DEBUG_TIMING: { def: '关；非空即开', clamp: '无' },
@@ -63,6 +64,7 @@ const ENV_META = {
   PODCHAT_EXT_CREATE_HARD_CAP: { def: '200（次/天）', clamp: '大于 0 且取整；否则回落 200' },
   PODCHAT_GREP_TIMEOUT_MS: { def: '800（毫秒）', clamp: '大于 0；否则回落 800' },
   PODCHAT_GREP_TOTAL_MS: { def: '20000（毫秒）', clamp: '大于 0；否则回落 20000' },
+  PODCHAT_ISOLATED_TEST: { def: '关；只认 1（测试隔离门禁，非 1 时忽略测试换票 URL 覆盖）', clamp: '无' },
   PODCHAT_KEY_IN_DATA: { def: '关；只认 1', clamp: '无' },
   PODCHAT_LAN_STRICT_LOOPBACK: { def: '关；只认 1', clamp: '无' },
   PODCHAT_MOCK_CHUNK_MS: { def: '0（毫秒）', clamp: '无' },
@@ -73,6 +75,7 @@ const ENV_META = {
   PODCHAT_PROXY: { def: '空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN）', clamp: '仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连' },
   PODCHAT_PROXY_DISABLE: { def: '关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路）', clamp: '无' },
   PODCHAT_TEST: { def: '关；只认 1', clamp: '无' },
+  PODCHAT_TEST_OAUTH_TOKEN_URL: { def: '空（仅 PODCHAT_ISOLATED_TEST=1 时生效，覆写 Google OAuth2 换票地址）', clamp: '无' },
   PODCHAT_UTILITY_CIRCUIT_MS: { def: '600000（毫秒）', clamp: '不小于 1000' },
   PORT: { def: '2333', clamp: '无' },
   XDG_CONFIG_HOME: { def: '未设置时 configHome 回落 os.homedir()/.config（非 Windows/macOS）', clamp: '无' },

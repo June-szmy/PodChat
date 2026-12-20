@@ -231,6 +231,8 @@ export const SUITES = [
   { name: 'v1.14.0 归档文件夹删整会话（级联与留存 / 409·404 / 慢流中止与 epoch / reflect·summarize TOCTOU / wait 早退 / 并发拒写 / WS 广播 / 前端退避与接线）', file: 'scripts/accept-archive-delete-chat.mjs', tsx: true },
   // ★ v1.14.1：卫生与结构插空批（by 知鱼：AgentsTab 拆解与守卫 / 冲突表情 UI / E1 顶栏跟随全局 / E2 外部标注 / 文档核销）
   { name: 'v1.14.1 卫生与结构插空批（AgentsTab 拆解与单测 / 守卫同步 / 冲突表情闭环与 UI / E1 跟随全局 / E2 外部标注 / RISK-ASSERTIONS 与文档核销）', file: 'scripts/accept-v1141-hygiene.mjs', tsx: true },
+  // ★ v1.15.0：Google Cloud ADC / OAuth2 认证模式（by 知鱼）
+  { name: 'google-adc-oauth2', file: 'scripts/accept-google-adc-oauth2.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
