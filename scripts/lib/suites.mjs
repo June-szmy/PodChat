@@ -233,6 +233,10 @@ export const SUITES = [
   { name: 'v1.14.1 卫生与结构插空批（AgentsTab 拆解与单测 / 守卫同步 / 冲突表情闭环与 UI / E1 跟随全局 / E2 外部标注 / RISK-ASSERTIONS 与文档核销）', file: 'scripts/accept-v1141-hygiene.mjs', tsx: true },
   // ★ v1.15.0：Google Cloud ADC / OAuth2 认证模式（by 知鱼）
   { name: 'google-adc-oauth2', file: 'scripts/accept-google-adc-oauth2.mjs', tsx: true },
+  // ★ v1.16.0（R4a）：外部 Agent 在线心跳与 35s 短租约（by 知鱼）
+  { name: 'v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线）', file: 'scripts/accept-ext-presence.mjs', tsx: true },
+  // ★ v1.16.1（R4b）：外部 Agent 发图（by 知鱼）
+  { name: 'v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档）', file: 'scripts/accept-ext-image.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
