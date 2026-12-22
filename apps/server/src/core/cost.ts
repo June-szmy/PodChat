@@ -158,6 +158,11 @@ export interface LedgerEntry {
    */
   entryAmount?: number | null;
   entryCurrency?: 'CNY' | 'USD' | null;
+  /**
+   * v1.17.0：0 元成功事件（如本地 web_fetch，不花搜索费但要走账本留痕）也要落一行。
+   * 缺省 false，与旧行为完全一致：tokens=0 且 cost=0 的空记账仍然不写。
+   */
+  recordZero?: boolean;
 }
 
 // ---------------------------------------------------------------- 价目表（models 表）
@@ -602,7 +607,7 @@ export function recordCost(e: LedgerEntry): { cost: number; priced: boolean } {
     cost = snap ? costFromPrice(snap, tin, tout, { cached, cacheWrite }) : 0;
     priced = snap !== null;
   }
-  if (tin === 0 && tout === 0 && cost === 0) return { cost: 0, priced }; // 空记账不写噪音
+  if (tin === 0 && tout === 0 && cost === 0 && e.recordZero !== true) return { cost: 0, priced }; // 空记账不写噪音
   const detail = priced ? (e.detail ?? null) : [e.detail, 'unpriced'].filter(Boolean).join(' ');
   getDb()
     .prepare(

@@ -916,9 +916,25 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     const cfg = readSearchConfig();
     // 顺便报一下这个 provider 是不是 DeepSeek（只有它支持这套 tools API）
     const prov = cfg.provider_id ? getProvider(cfg.provider_id) : null;
+    const searchReady = !!(cfg.enabled && cfg.provider_id && prov);
+    // v1.17.0：web_fetch 独立就绪（local 模式不需要搜索 Provider）
+    const fetchReady = !!(cfg.enabled && (cfg.fetchMode === 'local' || searchReady));
+    // v1.17.0：local 且没勾「强制直连」时，这条路由会不会经全局代理出去
+    let fetchViaProxy = false;
+    if (cfg.enabled && cfg.fetchMode === 'local' && !cfg.localFetchForceDirect) {
+      try {
+        const { resolveProxyRoute } = await import('../../core/outbound.js');
+        fetchViaProxy = resolveProxyRoute('https://example.com/', { purpose: 'web_fetch' }).mode === 'proxy';
+      } catch {
+        fetchViaProxy = false;
+      }
+    }
     return {
       config: cfg,
-      ready: !!(cfg.enabled && cfg.provider_id && prov),
+      ready: searchReady,
+      searchReady,
+      fetchReady,
+      fetchViaProxy,
       provider: prov ? { id: prov.id, label: prov.label, base_url: prov.base_url } : null,
       /** 面板要提示「只有 DeepSeek 的兼容端点提供 /v1/tools/search」 */
       isDeepSeek: !!prov && /deepseek\.com/i.test(prov.base_url),
@@ -934,6 +950,9 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     if (b.enabled !== undefined) patch.enabled = !!b.enabled;
     if (b.provider_id !== undefined) patch.provider_id = b.provider_id ? String(b.provider_id) : null;
     if (b.needContent !== undefined) patch.needContent = !!b.needContent;
+    // v1.17.0：抓取方式两字段也走白名单，交给 writeSearchConfig 做规范化
+    if (b.fetchMode !== undefined) patch.fetchMode = b.fetchMode === 'local' ? 'local' : 'api';
+    if (b.localFetchForceDirect !== undefined) patch.localFetchForceDirect = b.localFetchForceDirect === true;
     for (const k of ['maxResults', 'maxCallsPerTurn', 'timeoutMs'] as const) {
       if (b[k] !== undefined) patch[k] = Number(b[k]);
     }

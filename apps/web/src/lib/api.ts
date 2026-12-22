@@ -941,8 +941,20 @@ export const api = {
   // 搜索（DESIGN §23，v0.8）
   search: () =>
     req<{
-      config: { enabled: boolean; provider_id: string | null; maxResults: number; needContent: boolean; maxCallsPerTurn: number; timeoutMs: number };
+      config: {
+        enabled: boolean;
+        provider_id: string | null;
+        maxResults: number;
+        needContent: boolean;
+        maxCallsPerTurn: number;
+        timeoutMs: number;
+        fetchMode: 'api' | 'local';
+        localFetchForceDirect: boolean;
+      };
       ready: boolean;
+      searchReady: boolean;
+      fetchReady: boolean;
+      fetchViaProxy: boolean;
       provider: { id: string; label: string; base_url: string } | null;
       isDeepSeek: boolean;
     }>('/api/search'),

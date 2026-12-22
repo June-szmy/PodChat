@@ -46,6 +46,11 @@ export interface OutboundContext {
   timeoutMs?: number;
   /** 仅用于错误出口与日志脱敏的调用方已知敏感串（如 apiKey），绝不传入 resolver */
   redactSecrets?: string[];
+  /**
+   * v1.17.0 强公网护栏（web_fetch 本地直连）：设定后，发起前按 URL 字面量硬拒低环目标，
+   * 直连全跳 DNS 守卫把 floorRing 抬到至少 minRing；缺省 undefined 时与既有行为完全一致。
+   */
+  minRing?: 0 | 1 | 2;
 }
 
 export interface OutboundRouteInput {
@@ -79,6 +84,7 @@ export type OutboundErrorCode =
   | 'PROXY_AUTH_LOCKED'
   | 'PROXY_CONNECT_FAILED'
   | 'NETWORK_ERROR'
+  | 'TARGET_RING_BLOCKED'
   | 'REDIRECT_TO_LOCAL_BLOCKED'
   | 'REDIRECT_NOT_FOLLOWED'
   | 'TOO_MANY_REDIRECTS'
@@ -605,7 +611,8 @@ export interface SafeFailureSummary {
 
 /**
  * 沿 cause 与 AggregateError.errors 递归提取安全失败摘要（深度 ≤ 6 + WeakSet 环保护）。
- * 优先识别 PODCHAT_SSRF_BLOCKED -> REDIRECT_TO_LOCAL_BLOCKED(retryable: false)，
+ * 优先识别 PODCHAT_TARGET_RING_BLOCKED -> TARGET_RING_BLOCKED(retryable: false)、
+ * PODCHAT_SSRF_BLOCKED -> REDIRECT_TO_LOCAL_BLOCKED(retryable: false)，
  * 仅拼接白名单底层诊断码，绝不暴露原始错误消息/URL.input/凭据。
  */
 export function extractSafeFailureSummary(
@@ -623,6 +630,7 @@ export function extractSafeFailureSummary(
   }
 
   let ssrfBlocked = false;
+  let targetRingBlocked = false;
   let undiciTimeout = false;
   const diagCodes = new Set<string>();
   const visited = new WeakSet<object>();
@@ -647,6 +655,9 @@ export function extractSafeFailureSummary(
     };
 
     const rawCode = typeof rec.code === 'string' ? rec.code : '';
+    if (rawCode === 'PODCHAT_TARGET_RING_BLOCKED') {
+      targetRingBlocked = true;
+    }
     if (rawCode === 'PODCHAT_SSRF_BLOCKED') {
       ssrfBlocked = true;
     }
@@ -673,6 +684,9 @@ export function extractSafeFailureSummary(
     }
 
     if (typeof rec.message === 'string') {
+      if (rec.message.includes('PODCHAT_TARGET_RING_BLOCKED')) {
+        targetRingBlocked = true;
+      }
       if (rec.message.includes('PODCHAT_SSRF_BLOCKED')) {
         ssrfBlocked = true;
       }
@@ -698,6 +712,14 @@ export function extractSafeFailureSummary(
   };
 
   walk(err, 0);
+
+  if (targetRingBlocked) {
+    return {
+      code: 'TARGET_RING_BLOCKED',
+      message: '目标地址位于受限地址段，禁止访问',
+      retryable: false,
+    };
+  }
 
   if (ssrfBlocked) {
     return {
@@ -1364,9 +1386,16 @@ function makeSsrfBlockedError(): NodeJS.ErrnoException {
   return err;
 }
 
+function makeTargetRingBlockedError(): NodeJS.ErrnoException {
+  const err = new Error('PODCHAT_TARGET_RING_BLOCKED') as NodeJS.ErrnoException;
+  err.code = 'PODCHAT_TARGET_RING_BLOCKED';
+  return err;
+}
+
 function makeRingGuardedLookup(
   getFloorRing: () => AddressRing,
   advanceFloorRing: (ring: AddressRing) => void,
+  makeBlockedError: () => NodeJS.ErrnoException = makeSsrfBlockedError,
 ): OutboundLookupFn {
   return (hostname, options, callback) => {
     const baseLookup = testHooks?.guardedLookup ?? dns.lookup;
@@ -1385,14 +1414,14 @@ function makeRingGuardedLookup(
       const floor = getFloorRing();
       if (Array.isArray(address)) {
         if (address.length === 0) {
-          cb(makeSsrfBlockedError(), [], family);
+          cb(makeBlockedError(), [], family);
           return;
         }
         let maxRing: AddressRing = RING_SENSITIVE_LOCAL;
         for (const item of address) {
           const r = classifyAddressRing(item.address);
           if (r < floor) {
-            cb(makeSsrfBlockedError(), [], family);
+            cb(makeBlockedError(), [], family);
             return;
           }
           if (r > maxRing) maxRing = r;
@@ -1404,14 +1433,14 @@ function makeRingGuardedLookup(
       if (typeof address === 'string' && address.length > 0) {
         const r = classifyAddressRing(address);
         if (r < floor) {
-          cb(makeSsrfBlockedError(), '', family);
+          cb(makeBlockedError(), '', family);
           return;
         }
         advanceFloorRing(r);
         cb(null, address, family);
         return;
       }
-      cb(makeSsrfBlockedError(), '', family);
+      cb(makeBlockedError(), '', family);
     });
   };
 }
@@ -1552,6 +1581,12 @@ async function outboundFetchInternal(
   const snapResolver = customProxyResolver;
 
   const initialUrl = parseAndValidateTargetUrl(url);
+  // v1.17.0 minRing：代理前/直连前按 URL 字面量硬拦截（代理模式同样在进代理前拒）
+  if (ctx.minRing !== undefined && classifyAddressRing(initialUrl.hostname) < ctx.minRing) {
+    throw new OutboundError('TARGET_RING_BLOCKED', '目标地址位于受限地址段，禁止访问', {
+      retryable: false,
+    });
+  }
   const initialRoute = resolveProxyRouteWithSnapshot(initialUrl, ctx, snapEnv, snapResolver);
 
   const combined = combineAbortSignals(init?.signal ?? null, ctx.timeoutMs);
@@ -1563,8 +1598,8 @@ async function outboundFetchInternal(
   let currentHeaders = toHeaderEntries(init?.headers);
   let currentBody = init?.body;
 
-  // 三环单向棘轮：恒有确定初值 RING_PUBLIC，绝不 undefined
-  let floorRing: AddressRing = RING_PUBLIC;
+  // 三环单向棘轮：恒有确定初值，绝不 undefined（缺省 minRing 时与既有一样从 RING_PUBLIC 起）
+  let floorRing: AddressRing = ctx.minRing !== undefined ? ctx.minRing : RING_PUBLIC;
   let floorRingInitialized = false;
   let chainAgent: Agent | null = null;
   let redirects = 0;
@@ -1594,12 +1629,14 @@ async function outboundFetchInternal(
       let dispatcher: Dispatcher;
       if (currentRoute.mode === 'proxy') {
         dispatcher = getProxyAgent(currentRoute.proxyUrl);
-      } else if (redirects === 0) {
+      } else if (redirects === 0 && ctx.minRing === undefined) {
         // 第 0 跳直连显式传 getDirectAgent()，绝不传 undefined
+        // （缺省 minRing 时保持既有行为：Ollama / 本地模型直连零变化）
         dispatcher = getDirectAgent();
       } else {
-        // 重定向直连跳使用 per-chain 一次性 Agent，原子 lookup 强制三环棘轮
+        // minRing 直连全跳（含 hop-0）与重定向直连跳：per-chain 一次性 Agent，原子 lookup 强制三环棘轮
         if (!chainAgent) {
+          const minRingFloor = ctx.minRing;
           const fallbackMs = getDesiredFallbackTimeoutMs();
           const connectOpts: Record<string, unknown> = {
             lookup: makeRingGuardedLookup(
@@ -1607,6 +1644,7 @@ async function outboundFetchInternal(
               (r) => {
                 if (r > floorRing) floorRing = r;
               },
+              minRingFloor !== undefined ? makeTargetRingBlockedError : makeSsrfBlockedError,
             ),
           };
           if (testHooks?.directTlsCa) {
@@ -1689,9 +1727,9 @@ async function outboundFetchInternal(
       // 首次进入重定向时初始化单向棘轮 floorRing（永不 undefined，默认 RING_PUBLIC）
       if (!floorRingInitialized) {
         floorRingInitialized = true;
-        floorRing = RING_PUBLIC;
+        let initialFloor: AddressRing = RING_PUBLIC;
         if (isIpOrLoopbackHost(initialUrl.hostname)) {
-          floorRing = classifyAddressRing(initialUrl.hostname);
+          initialFloor = classifyAddressRing(initialUrl.hostname);
         } else if (initialRoute.mode === 'direct' && isPrivateStyleHostname(initialUrl.hostname)) {
           const advisoryIps = await advisoryLookupAll(initialUrl.hostname);
           if (advisoryIps.length > 0) {
@@ -1700,11 +1738,15 @@ async function outboundFetchInternal(
               const r = classifyAddressRing(ip);
               if (r > maxRing) maxRing = r;
             }
-            floorRing = maxRing;
-          } else {
-            floorRing = RING_PUBLIC;
+            initialFloor = maxRing;
           }
         }
+        // v1.17.0：设了 minRing 时 floorRing 只升不降，并至少抬到 ctx.minRing
+        // （hop-0 的 guardedLookup 可能已把棘轮抬到更高环）；缺省时保持既有覆盖语义不变。
+        floorRing =
+          ctx.minRing !== undefined
+            ? (Math.max(floorRing, initialFloor, ctx.minRing) as AddressRing)
+            : initialFloor;
         // 所有公网形态 FQDN 与代理模式非字面主机名固定保持 RING_PUBLIC，绝不查 DNS
       }
 

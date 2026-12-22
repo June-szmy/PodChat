@@ -19,7 +19,8 @@
 import { getProvider, getSetting, setSetting } from './repo.js';
 import { providerConfig } from '../providers/index.js';
 import { recordCost } from './cost.js';
-import { OutboundError, outboundText, sanitizeErrorText } from './outbound.js';
+import { OutboundError, outboundFetchWithCleanup, outboundText, RING_PUBLIC, sanitizeErrorText } from './outbound.js';
+import { extractHtml, MAX_EXTRACT_CHARS, normalizePlainText } from './html-extract.js';
 import type { ToolSchema } from '../providers/types.js';
 
 // ---------------------------------------------------------------- 配置
@@ -34,6 +35,10 @@ export interface SearchConfig {
   /** 每轮最多搜几次，防跑飞 */
   maxCallsPerTurn: number;
   timeoutMs: number;
+  /** v1.17.0：web_fetch 走搜索 Provider 的 /tools/fetch（api，默认）还是本地直连（local） */
+  fetchMode?: 'api' | 'local';
+  /** v1.17.0：local 模式下配了全局代理时，是否强制本机直连（保证全跳 DNS 三环校验） */
+  localFetchForceDirect?: boolean;
 }
 
 export const DEFAULT_SEARCH: SearchConfig = {
@@ -43,6 +48,8 @@ export const DEFAULT_SEARCH: SearchConfig = {
   needContent: false,
   maxCallsPerTurn: 3,
   timeoutMs: 20000,
+  fetchMode: 'api',
+  localFetchForceDirect: false,
 };
 
 const SETTING_KEY = 'search.config';
@@ -55,6 +62,9 @@ export function readSearchConfig(): SearchConfig {
     return {
       ...DEFAULT_SEARCH,
       ...p,
+      // ★ v1.17.0：旧配置缺字段 -> api/false；非法值同样规范化，不迁 DB
+      fetchMode: p.fetchMode === 'local' ? 'local' : 'api',
+      localFetchForceDirect: p.localFetchForceDirect === true,
       maxResults: Math.min(50, Math.max(1, Number(p.maxResults ?? DEFAULT_SEARCH.maxResults) || 5)),
       maxCallsPerTurn: Math.max(1, Number(p.maxCallsPerTurn ?? DEFAULT_SEARCH.maxCallsPerTurn) || 3),
       timeoutMs: Math.min(120000, Math.max(3000, Number(p.timeoutMs ?? DEFAULT_SEARCH.timeoutMs) || DEFAULT_SEARCH.timeoutMs)),
@@ -69,6 +79,9 @@ export function writeSearchConfig(patch: Partial<SearchConfig>): SearchConfig {
   const next: SearchConfig = {
     ...cur,
     ...patch,
+    fetchMode: (patch.fetchMode !== undefined ? patch.fetchMode : cur.fetchMode) === 'local' ? 'local' : 'api',
+    localFetchForceDirect:
+      (patch.localFetchForceDirect !== undefined ? patch.localFetchForceDirect : cur.localFetchForceDirect) === true,
     maxResults: Math.min(50, Math.max(1, Number(patch.maxResults ?? cur.maxResults) || cur.maxResults)),
     maxCallsPerTurn: Math.max(1, Number(patch.maxCallsPerTurn ?? cur.maxCallsPerTurn) || cur.maxCallsPerTurn),
     timeoutMs: Math.min(120000, Math.max(3000, Number(patch.timeoutMs ?? cur.timeoutMs) || cur.timeoutMs)),
@@ -110,7 +123,7 @@ export const WEB_TOOLS: ToolSchema[] = [
   {
     name: 'web_fetch',
     description:
-      '抓取一个网页的正文（返回 Markdown）。当用户给了你一个链接、或搜索结果里有一条你需要看全文时才用。不要一次抓很多个，一次一个。',
+      '抓取一个网页的正文（返回正文纯文本，最多 6000 字）。当用户给了你一个链接、或搜索结果里有一条你需要看全文时才用。不要一次抓很多个，一次一个。',
     parameters: {
       type: 'object',
       properties: {
@@ -271,11 +284,177 @@ export async function searchWeb(
   return { ok: false, error: r.error, ms: r.ms, cost: 0 };
 }
 
+// ---------------------------------------------------------------- 本地抓取（v1.17.0）
+
+/** 解压后正文硬上限：undici 的 res.body 已经是自动解压后的字节流（gzip 炸弹按解压后计） */
+export const MAX_FETCH_BYTES = 2 * 1024 * 1024;
+const CHARSET_SNIFF_BYTES = 65_536;
+/** MIME 白名单：只收文本类；图片 / PDF / 二进制立即 cancel body 拒收 */
+const ALLOWED_FETCH_MIMES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'text/plain',
+  'application/json',
+  'application/xml',
+  'text/xml',
+  'text/markdown',
+]);
+
+function charsetFromContentType(ct: string): string | null {
+  const m = /;\s*charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;]+))/i.exec(ct);
+  const label = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+  return label || null;
+}
+
+/** 在已读字节的前 64 KiB（latin1 视图）里嗅 <meta charset> / http-equiv=content-type */
+function sniffCharsetFromHead(head: string): string | null {
+  const metaRe = /<meta\b[^>]*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = metaRe.exec(head))) {
+    const tag = m[0];
+    const direct = /\bcharset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>/;]+))/i.exec(tag);
+    const directLabel = (direct?.[1] ?? direct?.[2] ?? direct?.[3] ?? '').trim();
+    if (directLabel) return directLabel;
+    const equivM = /\bhttp-equiv\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/i.exec(tag);
+    const equiv = (equivM?.[1] ?? equivM?.[2] ?? equivM?.[3] ?? '').trim().toLowerCase();
+    if (equiv === 'content-type') {
+      const contentM = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+      const value = contentM?.[1] ?? contentM?.[2] ?? contentM?.[3] ?? '';
+      const cs = /charset\s*=\s*([^\s;"']+)/i.exec(value);
+      if (cs?.[1]) return cs[1].trim();
+    }
+  }
+  return null;
+}
+
+/** 响应头 charset 优先 → 前 64 KiB <meta> 嗅探 → utf-8；非法 label 回退 utf-8 */
+function decodeFetchBytes(buf: Buffer, contentType: string): string {
+  let label = charsetFromContentType(contentType);
+  if (!label) label = sniffCharsetFromHead(buf.subarray(0, CHARSET_SNIFF_BYTES).toString('latin1'));
+  if (!label) label = 'utf-8';
+  try {
+    return new TextDecoder(label, { fatal: false }).decode(buf);
+  } catch {
+    return new TextDecoder('utf-8', { fatal: false }).decode(buf);
+  }
+}
+
+interface FetchPageResult {
+  ok: boolean;
+  title?: string;
+  content?: string;
+  error?: string;
+  ms: number;
+  cost: number;
+}
+
+/**
+ * 本地直连抓取（v1.17.0）：
+ * - 走 outboundFetchWithCleanup + minRing: RING_PUBLIC（全形私网/回环字面量前置硬拒、直连全跳 DNS 守卫）
+ * - 非 2xx / 非白名单 MIME → cancel body 拒收
+ * - res.body.getReader() 逐 chunk 累计**解压后**字节，> 2 MiB 截到恰好 2 MiB 并 reader.cancel()
+ * - 响应头 charset > 前 64 KiB <meta> 嗅探，TextDecoder(fatal:false)
+ * - 成功写 cost_ledger 一行 0 元（detail 标 mode: 'local'）
+ */
+async function fetchPageLocal(targetUrl: string, cfg: SearchConfig, signal?: AbortSignal): Promise<FetchPageResult> {
+  const t0 = Date.now();
+  let activeReader: { cancel(reason?: unknown): Promise<void> } | undefined;
+  try {
+    const { response: res, cleanup } = await outboundFetchWithCleanup(
+      targetUrl,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml,text/plain,application/json,application/xml;q=0.9,*/*;q=0.1',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+          'User-Agent': 'PodChat-WebFetch/1.0',
+        },
+        signal,
+      },
+      {
+        purpose: 'web_fetch',
+        minRing: RING_PUBLIC,
+        forceDirect: Boolean(cfg.localFetchForceDirect),
+        timeoutMs: cfg.timeoutMs,
+      },
+    );
+    try {
+      if (res.status < 200 || res.status >= 300) {
+        await res.body?.cancel().catch(() => undefined);
+        return { ok: false, error: `HTTP ${res.status}`, ms: Date.now() - t0, cost: 0 };
+      }
+      const contentType = res.headers.get('content-type') ?? '';
+      const mime = contentType.split(';')[0]!.trim().toLowerCase();
+      if (!ALLOWED_FETCH_MIMES.has(mime)) {
+        await res.body?.cancel().catch(() => undefined);
+        return { ok: false, error: `不支持的内容类型：${mime || '（缺少 Content-Type）'}`, ms: Date.now() - t0, cost: 0 };
+      }
+      if (!res.body) return { ok: false, error: '响应没有正文', ms: Date.now() - t0, cost: 0 };
+
+      const reader = res.body.getReader();
+      activeReader = reader;
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const room = MAX_FETCH_BYTES - totalBytes;
+        if (value.byteLength > room) {
+          if (room > 0) {
+            chunks.push(value.subarray(0, room));
+            totalBytes += room;
+          }
+          await reader.cancel().catch(() => undefined);
+          break;
+        }
+        chunks.push(value);
+        totalBytes += value.byteLength;
+      }
+      activeReader = undefined;
+
+      const buf = Buffer.concat(chunks, totalBytes);
+      const text = decodeFetchBytes(buf, contentType);
+      let title = '';
+      let content: string;
+      if (mime === 'text/html' || mime === 'application/xhtml+xml') {
+        const extracted = extractHtml(text, MAX_EXTRACT_CHARS);
+        title = extracted.title;
+        content = extracted.content;
+      } else {
+        content = normalizePlainText(text, MAX_EXTRACT_CHARS);
+      }
+      if (!content) return { ok: false, error: '拿不到网页正文', ms: Date.now() - t0, cost: 0 };
+
+      const cost = recordCost({
+        kind: 'search',
+        providerId: null,
+        modelId: null,
+        tokensIn: 0,
+        tokensOut: 0,
+        cost: 0,
+        detail: `fetch mode: 'local' ${targetUrl.slice(0, 60)}`,
+        recordZero: true,
+      }).cost;
+      return { ok: true, title, content, ms: Date.now() - t0, cost };
+    } finally {
+      cleanup();
+    }
+  } catch (e) {
+    if (activeReader) await activeReader.cancel().catch(() => undefined);
+    // 本地分支承诺「失败只返回 {ok:false,error}，绝不抛」（runWebTool 现有包装不动）
+    const err = e as Error;
+    const msg = e instanceof OutboundError ? e.message : sanitizeErrorText(err?.message ?? '');
+    return { ok: false, error: msg || '抓取失败', ms: Date.now() - t0, cost: 0 };
+  }
+}
+
 /** 抓一个网页的正文（Markdown） */
-export async function fetchPage(url: string, opts: { cfg?: SearchConfig; signal?: AbortSignal } = {}): Promise<{ ok: boolean; title?: string; content?: string; error?: string; ms: number; cost: number }> {
+export async function fetchPage(url: string, opts: { cfg?: SearchConfig; signal?: AbortSignal } = {}): Promise<FetchPageResult> {
   const cfg = opts.cfg ?? readSearchConfig();
   const u = String(url ?? '').trim();
   if (!/^https?:\/\//i.test(u)) return { ok: false, error: 'url 必须是 http/https 开头', ms: 0, cost: 0 };
+  if (cfg.fetchMode === 'local') return fetchPageLocal(u, cfg, opts.signal);
 
   const r = await callTool('/tools/fetch', { url: u }, cfg, opts.signal);
   if (!r.ok) return { ok: false, error: r.error, ms: r.ms, cost: 0 };
@@ -391,5 +570,11 @@ export function isWebTool(name: string): boolean {
 
 /** 当前该注入哪些工具（给 turn.ts 用） */
 export function webToolsIfReady(): ToolSchema[] {
-  return searchReady() ? WEB_TOOLS : [];
+  const cfg = readSearchConfig();
+  // enabled 仍是总闸：关了就是一个都不给（哪怕是 local fetch）
+  if (!cfg.enabled) return [];
+  const searchOk = searchReady(cfg);
+  // web_search 依赖搜索 Provider；web_fetch 在 local 模式下不依赖 Provider（enabled 即可），api 模式沿用 searchReady
+  const fetchOk = cfg.fetchMode === 'local' || searchOk;
+  return WEB_TOOLS.filter((t) => (t.name === 'web_search' ? searchOk : t.name === 'web_fetch' ? fetchOk : false));
 }

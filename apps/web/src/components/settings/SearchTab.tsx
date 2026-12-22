@@ -69,8 +69,8 @@ export function SearchTab() {
         <label className={styles.keyMask}>
           <input type="checkbox" checked={!!c?.enabled} onChange={(e) => void save({ enabled: e.target.checked })} /> 启用联网搜索
         </label>
-        <span className={styles.badge} style={{ color: data?.ready ? 'var(--accent)' : undefined }}>
-          {data?.ready ? '已就绪' : '未就绪'}
+        <span className={styles.badge} style={{ color: data?.searchReady ? 'var(--accent)' : undefined }}>
+          {data?.searchReady ? '已就绪' : '未就绪'}
         </span>
       </div>
 
@@ -150,6 +150,63 @@ export function SearchTab() {
       </p>
 
       <div className={styles.sectionTitle} style={{ marginTop: 20 }}>
+        网页抓取方式
+      </div>
+      <p className={styles.note}>
+        模型抓一个链接读正文时（<code>web_fetch</code>）走哪条路：
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+        <label className={styles.keyMask}>
+          <input
+            type="radio"
+            name="fetchMode"
+            checked={(c?.fetchMode ?? 'api') === 'api'}
+            onChange={() => void save({ fetchMode: 'api' })}
+          />{' '}
+          走搜索 Provider 的 <code>/tools/fetch</code>（按次计费）
+        </label>
+        <label className={styles.keyMask}>
+          <input
+            type="radio"
+            name="fetchMode"
+            checked={c?.fetchMode === 'local'}
+            onChange={() => void save({ fetchMode: 'local' })}
+          />{' '}
+          本地直连（0 元，记 cost_ledger）
+        </label>
+      </div>
+      {c?.fetchMode === 'local' && (
+        <div style={{ marginTop: 8 }}>
+          <div className={styles.row2}>
+            <span className={styles.badge} style={{ color: data?.fetchReady ? 'var(--accent)' : undefined }}>
+              抓取{data?.fetchReady ? '已就绪' : '未就绪'}
+            </span>
+            <span className={styles.note} style={{ marginTop: 0 }}>
+              {data?.fetchReady
+                ? '本地模式不需要搜索 Provider。'
+                : '本地模式不需要搜索 Provider：先勾选上面的「启用联网搜索」即可。'}
+            </span>
+          </div>
+          {data?.fetchViaProxy && (
+            <p className={styles.note} style={{ color: '#e0a33e' }}>
+              ⚠ 经代理抓取时，域名防内网依赖代理侧出站规则，本机仍硬拒显式私网 IP。
+            </p>
+          )}
+          <label className={styles.keyMask} style={{ display: 'block', marginTop: 8 }}>
+            <input
+              type="checkbox"
+              checked={!!c?.localFetchForceDirect}
+              onChange={(e) => void save({ localFetchForceDirect: e.target.checked })}
+            />{' '}
+            本地抓取强制直连
+          </label>
+          <p className={styles.note}>
+            勾上后每一跳都由本机做公网 DNS 校验（不吃全局代理）；不勾则可能经代理抓取，域名解析的防内网要靠代理侧的出站规则。
+          </p>
+        </div>
+      )}
+
+      <div className={styles.sectionTitle} style={{ marginTop: 20 }}>
         试搜一次
       </div>
       <div className={styles.row2}>
@@ -187,4 +244,3 @@ export function SearchTab() {
     </div>
   );
 }
-
