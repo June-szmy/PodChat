@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.16.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-20（沿用知理整理版）
+> by 知鱼 · 2026-12-22（沿用知理整理版）
+
+## v1.17.0 · 2026-12-22
+
+R6a `web_fetch` 本地直连（by 知鱼；DESIGN §A v2.1 定稿，六月 A1 提前、A6 按默认拍板；按「每小批一个新子代理，根会话只指挥 + 核验」跑 3 批）：schema v14 不变、零新增 npm 依赖。`core/outbound.ts` 新增 `OutboundContext.minRing?: 0 | 1 | 2` 与 `TARGET_RING_BLOCKED`（`PODCHAT_TARGET_RING_BLOCKED` 映射进 `extractSafeFailureSummary`）、hop-0 字面量硬拒、直连全跳 per-chain `makeRingGuardedLookup`（可选错误工厂）与 `floorRing ≥ minRing`；新增 `core/html-extract.ts` 单遍字符状态机（TEXT / TAG_OPEN / TAG_ATTR_QUOTE / COMMENT / RAW_SKIP，跳过 script / style / noscript / template / svg / iframe、nav / footer / aside 嵌套深度、title 与 article / main 主内容 ≥200 字且 ≥25%、块级换行、li / td / th / tr、实体、6000 字）；`core/websearch.ts` 的 `SearchConfig` 增 `fetchMode`（默认 api）与 `localFetchForceDirect`（默认 false），local 分支走 `outboundFetchWithCleanup` + `minRing: RING_PUBLIC` + forceDirect + timeoutMs，非 2xx 与 7 种文本 MIME 白名单，解压后 2 MiB 流式硬截断 + `reader.cancel()`，响应头 charset > 前 64 KiB meta > utf-8，HTML→`extractHtml`，成功记 0 元 `cost_ledger`（detail `fetch mode: 'local' ...`）；`webToolsIfReady()` 的 `enabled` 总闸 + 独立就绪，`web_fetch` 描述改「返回正文纯文本，最多 6000 字」；`core/cost.ts` 增 `recordZero?: boolean`（缺省不变，仅显式 true 时 0 元也落行）；`GET /api/search` 增 `searchReady` / `fetchReady` / `fetchViaProxy`（`ready` 保持旧口径），`PUT /api/search` 白名单收两字段；前端 `api.ts` 与 `SearchTab.tsx` 补「网页抓取方式」两档、抓取就绪、代理信任警告原文与「本地抓取强制直连」；`CONFIG.md` 重生成（全局设置键 24→26）。新增 `scripts/accept-web-fetch-local.mjs` 26 项并登记 `suites.mjs`，全量 **156 套 / 4919 项**全绿（0 漂）；设置页 UI 已 headless Chrome 手测（切 local、勾强制直连、切回 api 并恢复原配置），代理警告分支未实机触发；未提交 / 未推送 / 未打包（待六月点头）；`remote` 仍停在 `v1.16.1-remote.1`（`3d3f464`），v1.17.0 合并待六月点头。
 
 ## v1.16.1 · 2026-12-20
 

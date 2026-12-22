@@ -1,6 +1,7 @@
 # docs 目录索引
 
-> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-20**（by 知鱼 · v1.16.1：新增 `handoff/HANDOFF-20261220-v1.16.1.md` / `changelogs/CHANGELOG-v1.16.1.md` / `scripts/accept-ext-image.mjs`；R4b 外部 Agent 发图：`core/ext-media.ts` 单锁原子配额与落库优先防丢图 + `initExtMedia()` 崩溃恢复、`external.image_enabled` 独立开关与 `0=不限` 500 硬顶、`POST /api/ext/uploads/image` 5 MiB 流式截断与魔数硬拒 SVG、带图发送与附件脱敏白名单、共享 `runEntryVision` 入场视觉联动、前端 `ExternalTab.tsx` 面板，新增 `accept-ext-image` 18 项，全量 155 套 / 4893 项）
+> by 知理 · 生成于 2026-11-22 14:20 · 末次更新 **2026-12-22**（by 知鱼 · v1.17.0：新增 `handoff/HANDOFF-20261222-v1.17.0.md` / `changelogs/CHANGELOG-v1.17.0.md` / `apps/server/src/core/html-extract.ts` / `scripts/accept-web-fetch-local.mjs`；R6a `web_fetch` 本地直连：`OutboundContext.minRing` 强公网护栏、`TARGET_RING_BLOCKED`、hop-0 字面量硬拒与直连全跳 guardedLookup、单遍字符状态机、解压后 2 MiB 流式硬截断、64 KiB 字符集嗅探、7 种文本 MIME 白名单、`recordZero` 0 元账本、`fetchMode` / `localFetchForceDirect` 设置页与代理信任警告；新增 `accept-web-fetch-local` 26 项，全量 156 套 / 4919 项）
+> 上一轮（**v1.16.1**）：新增 `handoff/HANDOFF-20261220-v1.16.1.md` / `changelogs/CHANGELOG-v1.16.1.md` / `scripts/accept-ext-image.mjs`；R4b 外部 Agent 发图：`core/ext-media.ts` 单锁原子配额与落库优先防丢图 + `initExtMedia()` 崩溃恢复、`external.image_enabled` 独立开关与 `0=不限` 500 硬顶、`POST /api/ext/uploads/image` 5 MiB 流式截断与魔数硬拒 SVG、带图发送与附件脱敏白名单、共享 `runEntryVision` 入场视觉联动、前端 `ExternalTab.tsx` 面板，新增 `accept-ext-image` 18 项，全量 155 套 / 4893 项）
 > 上一轮（**v1.16.0**）：新增 `handoff/HANDOFF-20261220-v1.16.0.md` / `changelogs/CHANGELOG-v1.16.0.md`；R4a 外部通道在线心跳：`core/ext-presence.ts` 35s 短租约制 + 5s 巡检与 WS `ext_presence` 边沿广播、`POST /api/ext/heartbeat`、`/wait` 主动断开 `<=1s` 下线与 240s NAT 半开 36s 必翻离线、前端成员栏绿/灰圆点，新增 `accept-ext-presence` 13 项，全量 154 套 4875 项
 > 上一轮（**v1.15.1**）：新增 `handoff/HANDOFF-20261220-v1.15.1.md` / `changelogs/CHANGELOG-v1.15.1.md`；快车道实机排障补丁：修复 Vertex AI 端点拉取模型列表 404，`providers/gemini.ts` 新增 `resolveGeminiListModelsBase` 切 `v1beta1/publishers/<pub>`、翻页上限 3→10 页并置顶 `gemini-*`，真实 GCP Service Account 实测拉出 39 个模型
 > 上一轮（**v1.15.0**）：新增 `handoff/HANDOFF-20261220-v1.15.0.md` / `changelogs/CHANGELOG-v1.15.0.md`；Google Cloud ADC / OAuth2 认证模式：`providers/google-auth.ts` 零新依赖换票与上锁竞态防线、无环 `providers/config.ts`、`outbound.ts` `'oauth_token'` 代理兼容、`gemini.ts` `resolveHeaders` 四入口与 Vertex 404 不误报、前端 `ProvidersTab` + `gemini-auth-helpers.ts` 与 `CONFIG.md` 同步
@@ -62,7 +63,10 @@ docs/
 | **`PROCESS.md`** | ★ **开发流程一页**：九步门禁（需求→稿→评审→定稿→开工报告→动工→验收→验收报告→收尾）+ 文档分工；完整版在 skill `podchat-dev-lifecycle` |
 | **`CHANGELOG-SUMMARY.md`** | 版本史（**内部**）：每一版做了什么，含评审与断言视角，不进便携包 |
 | **`UPDATE-NOTES.md`** | 更新日志（**给用户看**）：每版多了什么功能、修了什么；打包时拷成包里的 `更新日志.md` |
-| **`handoff/HANDOFF-20261220-v1.16.1.md`** | ★★ **最新交接**（by 知鱼）：R4b 外部 Agent 发图 —— 新增 `core/ext-media.ts`（单锁原子写、唯一真源 `quota.json`/`index.json`、落库优先防丢图与失败回滚、`initExtMedia()` 崩溃恢复与定时清扫）、`external.image_enabled` 独立开关与 `0=不限` 500 硬顶、`POST /api/ext/uploads/image` 5 MiB 流式截断与魔数硬拒 SVG、带图发送与附件脱敏白名单、`orchestrator.ts` 共享 `runEntryVision`、前端 `ExternalTab.tsx` 面板；新增 `scripts/accept-ext-image.mjs` 18 项，全量 155 套 / 4893 项 |
+| **`handoff/HANDOFF-20261222-v1.17.0.md`** | ★★ **最新交接**（by 知鱼）：R6a `web_fetch` 本地直连 —— `OutboundContext.minRing` 强公网护栏与 `TARGET_RING_BLOCKED`、hop-0 字面量硬拒、直连全跳 guardedLookup、新增 `core/html-extract.ts` 单遍字符状态机（6000 字 / 主内容选择）、解压后 2 MiB 流式硬截断 + `reader.cancel()`、64 KiB 字符集嗅探、7 种文本 MIME 白名单、`recordZero` 0 元账本、`fetchMode` / `localFetchForceDirect` 设置页与代理信任警告；新增 `scripts/accept-web-fetch-local.mjs` 26 项，全量 156 套 / 4919 项；设置页 UI 已 headless Chrome 手测，未提交 / 未打包 |
+| **`handoff/HANDOFF-20261220-v1.16.1.md`** | 上一份交接（v1.16.1，by 知鱼）：R4b 外部 Agent 发图 —— 新增 `core/ext-media.ts`（单锁原子写、唯一真源 `quota.json`/`index.json`、落库优先防丢图与失败回滚、`initExtMedia()` 崩溃恢复与定时清扫）、`external.image_enabled` 独立开关与 `0=不限` 500 硬顶、`POST /api/ext/uploads/image` 5 MiB 流式截断与魔数硬拒 SVG、带图发送与附件脱敏白名单、`orchestrator.ts` 共享 `runEntryVision`、前端 `ExternalTab.tsx` 面板；新增 `scripts/accept-ext-image.mjs` 18 项，全量 155 套 / 4893 项 |
+| **`changelogs/CHANGELOG-v1.17.0.md`** | v1.17.0 逐项说明（by 知鱼：R6a `web_fetch` 本地直连实现与边界、关键回归表与手测记录、`accept-web-fetch-local.mjs` 26 项与升级回滚说明） |
+| **`design/20261220/DESIGN-20261220-web-fetch-and-memory-search-draft.md`** | v1.17.0 / v1.17.1 设计方案（**v2.1 定稿**，by 知鱼）：§A `web_fetch` 本地直连（已落地 v1.17.0）/ §B `memory_search` 切词（下一站 v1.17.1，待开工前报告 + 六月回「开工」） |
 | **`changelogs/CHANGELOG-v1.16.1.md`** | v1.16.1 逐项说明（by 知鱼：R4b 外部 Agent 发图实现与边界、关键回归表、`accept-ext-image.mjs` 18 项与升级回滚说明） |
 | **`handoff/HANDOFF-20261220-v1.16.0.md`** | 上一份交接（v1.16.0，by 知鱼）：R4a 外部通道在线心跳 —— 新增 `core/ext-presence.ts`（35s 短租约制、5s 巡检与 WS `ext_presence` 边沿广播）、`POST /api/ext/heartbeat`、`GET /api/ext/chats` 顶层 `me` 与外部成员在线态、`/wait` 主动断开 `<=1s` 下线与 240s NAT 半开 36s 必翻离线、前端成员栏绿/灰圆点；新增 `accept-ext-presence` 13 项，全量 154 套 4875 项 |
 | **`changelogs/CHANGELOG-v1.16.0.md`** | v1.16.0 逐项说明（by 知鱼：R4a 外部通道在线心跳、35s 短租约与断连语义、`accept-ext-presence` 13 项与升级提示） |
@@ -100,7 +104,7 @@ docs/
 | **`handoff/HANDOFF-20261212-v1.9.3.md`** | 上一份交接（v1.9.3）：R1.5 插空池五件（turn.ts 两处声明瑕疵 / `extension` 合并补 tags·importance / 双实例（选端口先连一下 + health 报身份 + 收尸只收自己）/ 配置真源表 / zcode 桥 diff）；含本轮十一条坑。**2026-12-13 补**：发版、`check-closeout.mjs` 收了尾断言、两份 skill 改版与采纳表 |
 | **`changelogs/CHANGELOG-v1.9.3.md`** | v1.9.3 逐项说明（5 件的病灶·改法·边界 / 能红的断言 / 5 条新边界 / 升级提示） |
 | **`plans/20261212/PLAN-20261212-R1.5.md`** | v1.9.3 施工单（W1~W5 病灶指到行号 + 改法 + 17 条断言方向 + 验收计划；含「双绑」与「进程内自探无效」两次实测修正） |
-| **`reference/CONFIG.md`** | ★ **配置项唯一真源表**（生成物）：28 个群规则键 / 24 个全局设置键 / 19 个环境变量，含默认值、夹取范围、真源行号；`accept-config-doc` 守着它不许与代码漂 |
+| **`reference/CONFIG.md`** | ★ **配置项唯一真源表**（生成物）：28 个群规则键 / 26 个全局设置键 / 19 个环境变量，含默认值、夹取范围、真源行号；`accept-config-doc` 守着它不许与代码漂 |
 | **`reference/c19/C19-zcode-mcp-notes.md`** | zcode MCP 桥的同步说明（`podchat-mcp.mjs` 从 v1.7 口径到 v1.9）：12 处改动的逐条理由、apply 姿势、以及 `EXTERNAL-API.md` 与代码的 6 处出入 |
 | **`reference/c19/podchat-mcp-v1.7-to-v1.9.diff`** | 那份同步 diff（222 增 / 16 删，`git apply -p1` 可直接套；未改对方工作区） |
 | **`handoff/HANDOFF-20261212-方案定稿.md`** | 上一份交接：剩余工作方案 **v3 定稿**（2 轮群评审 2/2「能」、阻塞项 0），R1.5 的出处；含那轮六条坑 |

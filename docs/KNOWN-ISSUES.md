@@ -397,15 +397,33 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 155 套 / 4893 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 156 套 / 4919 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+
+---
+
+## 二·二十四、v1.17.0 新增的边界（2026-12-22 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **不做 JS SPA / 验证码 / 登录墙** | 本地直连是纯 HTTP GET + 静态 HTML 正文提取：拿不到脚本渲染后的内容，不解验证码、不维持登录 cookie / 登录态 | 只做「抓链接读正文」，不引入无头浏览器；要渲染页或登录内容请改用其它手段或抓取 `api` 模式 |
+| 2 | **解压后硬上限 2 MiB、正文 6000 字** | 响应的解压后字节超过 2 MiB 时截到 2 MiB 并取消 reader；提取正文最多 6000 字；超限不报错而是截断 | 防 gzip / br 压缩炸弹与内存膨胀，与 `web_fetch` 工具描述「返回正文纯文本，最多 6000 字」一致；再长请让模型换页 / 精读 |
+| 3 | **仅 7 种文本 MIME，图片 / PDF 拒** | 只收 `text/html`、`application/xhtml+xml`、`text/plain`、`application/json`、`application/xml`、`text/xml`、`text/markdown`；`image/png` / `application/pdf` 等非白名单取消 body 并返回「不支持的内容类型」 | 本地链路不做二进制解析、OCR 或 PDF 抽文本，避免把任意二进制当正文 |
+| 4 | **代理模式下域名级防内网靠代理侧出站规则，本机硬拒显式私网字面量** | `local` 且未勾「本地抓取强制直连」时，域名解析发生在代理侧，本机无法校验它指向哪里；本机在进代理前仍拒全部显式私网 / 回环 IP 与本地后缀。此时设置页显示代理信任警告；要本机全跳 DNS 三环校验就勾「本地抓取强制直连」 | 本机对代理后的 DNS 看不到；用 `fetchViaProxy` 与警告把信任边界显式化，并提供 `forceDirect` 开关 |
+| 5 | **HTML 是简化状态机，不是完整 HTML5 parser** | 以 TEXT / TAG_OPEN / TAG_ATTR_QUOTE / COMMENT / RAW_SKIP 单遍扫描，能正确处理脚本 / 样式跳过、注释、属性引号与常见畸形标签；不实现完整 HTML5 树构建与插入模式，主内容选择是启发式（article / main 有效纯文本 ≥200 字且占全文 ≥25% 才取，否则 body），个别页面可能留少量导航或正文不全 | 用有限状态机替代易崩的嵌套正则，覆盖主流网页正文；需要完整 DOM 语义超出这版范围 |
+| 6 | **只嗅前 64 KiB 的 `<meta charset>`** | `<meta charset>` / `http-equiv` 放在前 64 KiB 之外时发现不了，按响应头 charset 或 utf-8 解码，可能乱码；响应头 charset 始终优先，非法 label 回落 utf-8 | 在有限缓冲内覆盖绝大多数网页的 meta 位置，避免先读完再解码的额外内存 |
+| 7 | **本地抓取成功才记 0 元 `cost_ledger`** | 成功才写一行 `kind='search'` / `cost=0` / `tokens=0`，detail 标 `fetch mode: 'local'`；失败、被拒、非 2xx、非白名单 MIME 不落账。`LedgerEntry.recordZero` 缺省 false，旧口径的 0 token + 0 元空记账仍不落行 | 留调用审计但不计费；只给显式的成功事件开 `recordZero`，不改变既有计费与 unpriced 口径 |
+| 8 | **`enabled` 仍是总闸** | 关掉「启用联网搜索」后，local 模式下 `web_fetch` 也不注入；local 只是不再依赖搜索 Provider（`searchReady=false` 时 `fetchReady=true` 并可只给 `web_fetch`） | 总闸语义统一，便于一键止血；工具独立就绪不等于绕过总开关 |
+| 9 | **local 是可选模式，默认仍是 api** | `fetchMode` 默认 `'api'`，继续走搜索 Provider 的 `/tools/fetch`；切到 local 后无需重启 | 默认零回归；不行就切回 api 回滚 |
+
+> 手测（2026-12-22，隔离 headless Chrome，不碰用户窗口）：设置 → 搜索 → 网页抓取方式 UI 已手测（两档单选可见、切 local 保存成功并显示「抓取已就绪 / 本地模式不需要搜索 Provider。」、勾「本地抓取强制直连」落盘、切回 api 后原配置完全恢复；截图 `tmp/ui-check-local.png`）。实测环境无全局代理，**代理信任警告的实机视觉未触发**（`accept-web-fetch-local` 的 W23 断言 `fetchViaProxy=true` 的 API 字段、W25 断言文案存在）。
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 155 套 / 4893 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「155 套 / 4893 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 156 套 / 4919 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「156 套 / 4919 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
