@@ -237,6 +237,8 @@ export const SUITES = [
   { name: 'v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线）', file: 'scripts/accept-ext-presence.mjs', tsx: true },
   // ★ v1.16.1（R4b）：外部 Agent 发图（by 知鱼）
   { name: 'v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档）', file: 'scripts/accept-ext-image.mjs', tsx: true },
+  // ★ v1.17.0：web_fetch 本地直连 · 强公网护栏 + 本地抓取 + 就绪口径/设置页（by 知鱼）
+  { name: 'v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页）', file: 'scripts/accept-web-fetch-local.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
