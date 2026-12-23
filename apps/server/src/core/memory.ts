@@ -609,57 +609,123 @@ const STOP_N = [
 const CJK = '\\p{Script=Han}';
 
 /**
+ * ★ v1.17.1（DESIGN §B）：英文极高频停用词。
+ *   只剥虚词；application / default / credentials / fetch 这类技术词一个都不进表。
+ *   单字符在长度闸（min=2）里统一丢掉。
+ */
+const STOP_EN = new Set(
+  (
+    'a an the and or but if of to in on at by for with from as is are was were be been being am ' +
+    'do does did doing done have has had having i me my you your he him his she her it its we our they them their ' +
+    'this that these those there here what which who whom when where why how not no so than then too very just ' +
+    'can could will would shall should may might must about into over after before between through during above below ' +
+    'under again further once all any both each few more most other some such only own same up down out off also ' +
+    'because while until against'
+  ).split(' '),
+);
+
+/**
+ * 驼峰拆词（v1.17.1）：outboundFetch → outbound / Fetch；ECONNRESET 这种全大写串保持整段。
+ * 只拆驼峰、不做任何滑窗——滑窗会把 outboundFetch 切成 utbo 这种噪声。
+ */
+const CAMEL_RE = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+/g;
+
+/**
  * 从一句人话里抽检索关键词。
  *
- * 做法：先把非中英文数字的字符当分隔，再贪心剥虚词，剩下的连续块就是「实词块」；
- * 对每个块生成 2~4 字滑窗（长块才出更长的窗口）。
+ * ★ v1.17.1（DESIGN §B）重写：
+ *   1. 复合技术串（版本号 / 带点技术串 / 带路径的带点串）先预提取，各自成桶排最前；
+ *      转义交给 retrieve 的 ftsLiteral（不在这里另造一套）；
+ *   2. ASCII 段：按标点 / 下划线分块后，每块保留完整原词（小写）+ 驼峰子词（≥ min 字符），
+ *      去单字符与极高频英文停用词；**禁止 4/3/2 滑窗**；
+ *   3. CJK 段：沿用去中文停用词 + 4/3/2 滑窗（每段独立成桶）；
+ *   4. 按段轮询配额（Round-Robin）：先每段第 1 个 key，再第 2 个……直到 limit（默认 16；
+ *      retrieve 传 limit: 12 时就是 12），首段不再吃干配额。
+ *
  * 目标不是分词（那要 native 依赖，DESIGN §8.4.1 明确禁），而是「够用的触发词」。
  */
 export function extractKeys(text: string, opts: { min?: number; max?: number; limit?: number } = {}): string[] {
   const min = opts.min ?? 2;
   const maxLen = opts.max ?? 4;
   const limit = opts.limit ?? 16;
-  const keys: string[] = [];
-  const seen = new Set<string>();
+  if (limit <= 0) return [];
 
-  const push = (k: string): void => {
-    if (k.length < min || k.length > maxLen + 2) return;
+  const buckets: string[][] = [];
+  const seen = new Set<string>();
+  /** 进桶前统一做长度 / 英文停用词 / 去重闸 */
+  const addTo = (bucket: string[], k: string): void => {
+    if (k.length < min) return;
+    if (STOP_EN.has(k)) return;
     if (seen.has(k)) return;
-    // 全虚词组成的窗口没意义（「的事」「了的」这种）
-    if (Array.from(k).every((ch) => STOP_1.has(ch))) return;
     seen.add(k);
-    keys.push(k);
+    bucket.push(k);
   };
 
-  // 1) 按非中文/字母数字切块
-  const blocks = text.split(new RegExp(`[^${CJK}A-Za-z0-9]+`, 'u')).filter(Boolean);
-
-  for (const block of blocks) {
-    // 2) 贪心剥多字虚词（长的先剥），再用 \u0000 当断点
-    let rest = block;
-    for (const w of STOP_N) if (rest.includes(w)) rest = rest.split(w).join('\u0000');
-    // 3) 再剥单字虚词
-    rest = Array.from(rest)
-      .map((ch) => (STOP_1.has(ch) ? '\u0000' : ch))
-      .join('');
-
-    for (const run of rest.split('\u0000')) {
-      const chars = Array.from(run);
-      if (chars.length < min) continue;
-      // 短块直接整块当 key
-      if (chars.length <= maxLen) {
-        push(run);
-        continue;
-      }
-      // 长块：2~4 字滑窗（优先长窗口，长的区分度更高）
-      for (let n = maxLen; n >= min; n--) {
-        for (let i = 0; i + n <= chars.length; i++) push(chars.slice(i, i + n).join(''));
-      }
-    }
-    if (keys.length >= limit) break;
+  // 1) 复合技术串预提取（按出现顺序）：版本号 v1.13.1、outbound.ts、core/outbound.ts
+  const techRe = /(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/g;
+  const techSpans: Array<[number, number]> = [];
+  for (const m of text.matchAll(techRe)) {
+    const start = m.index ?? 0;
+    techSpans.push([start, start + m[0].length]);
+    const bucket: string[] = [];
+    addTo(bucket, m[0].toLowerCase());
+    if (bucket.length) buckets.push(bucket); // 高优先级：排在所有普通段之前
   }
 
-  return keys.slice(0, limit);
+  // 技术串已经单独成 key：从正文里抹掉，免得 v1.13.1 再被 "." 切成 v1 / 13 这种低价值碎片
+  let rest = '';
+  let last = 0;
+  for (const [start, end] of techSpans) {
+    rest += text.slice(last, start) + ' ';
+    last = end;
+  }
+  rest += text.slice(last);
+
+  // 2) ASCII / CJK 分类切段；每段独立成桶（供第 4 步轮询）
+  for (const m of rest.matchAll(new RegExp(`[A-Za-z0-9]+|${CJK}+`, 'gu'))) {
+    const seg = m[0];
+    const bucket: string[] = [];
+
+    if (/^[A-Za-z0-9]/.test(seg)) {
+      // 2a) ASCII 段：完整原词（小写）+ 驼峰子词；禁止 4/3/2 滑窗
+      addTo(bucket, seg.toLowerCase());
+      for (const piece of seg.match(CAMEL_RE) ?? []) addTo(bucket, piece.toLowerCase());
+    } else {
+      // 2b) CJK 段：沿用去中文停用词 + 4/3/2 滑窗（与 v1.17.0 之前完全一致）
+      let body = seg;
+      for (const w of STOP_N) if (body.includes(w)) body = body.split(w).join('\u0000');
+      body = Array.from(body)
+        .map((ch) => (STOP_1.has(ch) ? '\u0000' : ch))
+        .join('');
+      for (const run of body.split('\u0000')) {
+        const chars = Array.from(run);
+        if (chars.length < min) continue;
+        if (chars.length <= maxLen) {
+          addTo(bucket, run);
+          continue;
+        }
+        // 长块：2~4 字滑窗（优先长窗口，长的区分度更高）
+        for (let n = maxLen; n >= min; n--) {
+          for (let i = 0; i + n <= chars.length; i++) addTo(bucket, chars.slice(i, i + n).join(''));
+        }
+      }
+    }
+    if (bucket.length) buckets.push(bucket);
+  }
+
+  // 3) 按段轮询（Round-Robin）：先轮流取每段第 1 个 key，再第 2 个……直到 limit
+  const keys: string[] = [];
+  for (let i = 0; keys.length < limit; i++) {
+    let progressed = false;
+    for (const bucket of buckets) {
+      if (i >= bucket.length) continue;
+      progressed = true;
+      keys.push(bucket[i]);
+      if (keys.length >= limit) break;
+    }
+    if (!progressed) break;
+  }
+  return keys;
 }
 
 // ---------------------------------------------------------------- 检索（双路 + RRF）
