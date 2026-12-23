@@ -47,6 +47,8 @@ export interface MessageDto {
   };
   usage: unknown;
   createdAt: number;
+  /** ★ v1.17.2（schema v15）：agent 完成时刻；user / 旧行 = null（createdAt 原义保留） */
+  completedAt: number | null;
   deleted: number;
   /**
    * ★ v0.10.1（schema v7）：抽签元数据，只挂在 user 消息上。
@@ -125,6 +127,7 @@ export function toMessageDto(m: Message | null, opts: DtoOptions = {}): MessageD
     body: body as MessageDto['body'],
     usage: recalled ? null : m.usage,
     createdAt: m.created_at,
+    completedAt: m.completed_at ?? null,
     deleted: m.deleted,
     pick: m.pick_json ? (safeParse(m.pick_json) as MessageDto['pick']) : null,
     pickReason: m.pick_reason ?? null,

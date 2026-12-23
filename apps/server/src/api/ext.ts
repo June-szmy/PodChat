@@ -232,7 +232,7 @@ function toExtMessageDto(m: Message, agents: Map<string, Agent>, viewerId?: stri
     ...(body.replyTo ? { replyTo: body.replyTo } : {}),
     ...(body.turn_outcome ? { turnOutcome: body.turn_outcome } : {}),
     ...(body.truncated ? { truncated: true } : {}),
-    createdAt: m.created_at,
+    createdAt: m.created_at, completedAt: m.completed_at ?? null,
   };
 }
 

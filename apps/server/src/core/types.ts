@@ -267,7 +267,7 @@ export interface MessageRow {
   round_token: string | null;
   body_json: string;
   usage_json: string | null;
-  created_at: number;
+  created_at: number; completed_at: number | null; // v15：agent 终态完成时刻；旧行 / 未完成 = NULL，展示回退 created_at
   deleted: number;
   /** ★ v0.10.1（schema v7）：抽签元数据，只挂在 user 消息上 */
   pick_json: string | null;

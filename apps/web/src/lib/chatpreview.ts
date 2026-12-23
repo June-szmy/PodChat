@@ -6,6 +6,7 @@
 //   判据必须和服务端 `repo.previewOfRow()` 同一口径：pass/noop/empty 不预览、
 //   空正文按附件兜底、queued/streaming 不预览。
 import type { LastMessagePreview, Message } from './types.ts';
+import { displayedAt } from './messageTime.ts';
 
 export const PREVIEW_MAX_CHARS = 120;
 
@@ -29,6 +30,6 @@ export function previewOfMessage(m: Message | null | undefined): LastMessagePrev
     sender_id: m.senderId,
     kind: m.kind,
     text: text.slice(0, PREVIEW_MAX_CHARS),
-    at: m.createdAt,
+    at: displayedAt(m),
   };
 }

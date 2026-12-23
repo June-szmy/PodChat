@@ -478,6 +478,7 @@ function previewOfRow(r: {
   kind: MessageKind;
   body_json: string;
   created_at: number;
+  completed_at: number | null;
 }): LastMessagePreview | null {
   let body: MessageBody;
   try {
@@ -502,7 +503,8 @@ function previewOfRow(r: {
     sender_id: r.sender_id,
     kind: r.kind,
     text: text.slice(0, 120),
-    at: r.created_at,
+    // ★ v1.17.2：只有 agent 的预览时间取完成时刻（NULL 回退 created_at）；user / 其它 kind 不串列
+    at: r.sender_kind === 'agent' ? (r.completed_at ?? r.created_at) : r.created_at,
   };
 }
 
@@ -513,7 +515,7 @@ export function lastMessagePreviews(chatIds?: string[]): Map<string, LastMessage
   const rows = getDb()
     .prepare(
       `SELECT * FROM (
-         SELECT m.chat_id, m.id, m.seq, m.sender_kind, m.sender_id, m.kind, m.body_json, m.created_at,
+         SELECT m.chat_id, m.id, m.seq, m.sender_kind, m.sender_id, m.kind, m.body_json, m.created_at, m.completed_at,
                 ROW_NUMBER() OVER (PARTITION BY m.chat_id ORDER BY m.seq DESC) AS rn
          FROM messages m
          WHERE m.deleted = 0
@@ -531,6 +533,7 @@ export function lastMessagePreviews(chatIds?: string[]): Map<string, LastMessage
     kind: MessageKind;
     body_json: string;
     created_at: number;
+    completed_at: number | null;
   }[];
   for (const r of rows) {
     if (out.has(r.chat_id)) continue;
@@ -1526,8 +1529,17 @@ export function findTriggerMessageForReply(
   return fallback ? toMessage(fallback) : null;
 }
 
-export function updateMessageStatus(id: string, status: MessageStatus): void {
-  getDb().prepare('UPDATE messages SET status = ? WHERE id = ?').run(status, id);
+/**
+ * ★ v1.17.2（schema v15）：进入终态时写 `completed_at`（只写一次，COALESCE 保留最早的值）。
+ *   `at` 缺省 = 当前时刻（生产）；隔离验收可注入固定时钟精确比较。
+ *   streaming / queued / interrupted 不是「完成」—— 不碰 completed_at。
+ */
+export function updateMessageStatus(id: string, status: MessageStatus, at: number = Date.now()): void {
+  if (status === 'done' || status === 'error' || status === 'aborted') {
+    getDb().prepare('UPDATE messages SET status = ?, completed_at = COALESCE(completed_at, ?) WHERE id = ?').run(status, at, id);
+  } else {
+    getDb().prepare('UPDATE messages SET status = ? WHERE id = ?').run(status, id);
+  }
 }
 
 /** 把消息改判成别的 kind（agent 回了 [pass] → kind='pass'，并从 FTS 摘掉） */

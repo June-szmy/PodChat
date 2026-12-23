@@ -14,7 +14,7 @@ export type DB = DatabaseSync;
 let db: DB | null = null;
 
 /** 本程序认识的 schema 版本。`meta.ts` 要靠它判「库比程序新」，所以导出。 */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 /**
  * 设计版本（跟 DESIGN.md 的标题对齐）。
@@ -434,6 +434,13 @@ export function migrate(instance: DB = getDb()): void {
    *     拿它去补一半、剩一半，比全 NULL 更难解释。
    */
   ensureColumn(instance, 'chats', 'created_by', 'TEXT');
+  /**
+   * ★ v15（v1.17.2）：agent 回复的**完成时刻**（排队占位时的 created_at 不改写）。
+   *   只在 updateMessageStatus 进入终态 done|error|aborted 时用 COALESCE 写一次；
+   *   旧行无法知道真实完成时刻 → NULL 不回填，读取方回退 created_at。
+   *   新库由 schema.sql 直接带上该列，这里是老库（含 v14）的幂等补列。
+   */
+  ensureColumn(instance, 'messages', 'completed_at', 'INTEGER');
 
   ensureColumn(instance, 'models', 'price_currency', 'TEXT');
   ensureColumn(instance, 'cost_ledger', 'entry_amount', 'REAL');

@@ -170,6 +170,8 @@ export interface Message {
   };
   usage: Usage | null;
   createdAt: number;
+  /** ★ v1.17.2（schema v15）：agent 完成时刻；无 / user 为 null 或缺失（展示回退 createdAt） */
+  completedAt?: number | null;
   deleted: number;
   /**
    * ★ v0.10.1（schema v7）：抽签元数据，只挂在 user 消息上。

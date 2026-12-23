@@ -91,6 +91,37 @@ function nowStamp(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} 周${w}`;
 }
 
+/**
+ * ★ v1.17.2（#1 历史消息时间戳）：消息级时间格式 —— 本地时区、秒级、零填充。
+ *   与 `nowStamp()` 同一时区口径；区别只在于它到秒、不带星期，也不读挂钟（纯函数）。
+ */
+function fmtPromptStamp(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** 静态段顶部的一行图例（不含任何每轮会变的时刻，所以不破坏 prompt cache 前缀） */
+const PROMPT_TIME_LEGEND = '原文窗每行开头的 [YYYY-MM-DD HH:MM:SS] 是消息时间；agent 的 [开始 → 完成] 后者是回答完成时间。';
+
+/**
+ * ★ v1.17.2（PLAN §2.1 / §5.1 #13~#17）：历史消息行的时间戳包装。
+ *   · 说话人前缀在时间戳**前面**（`【小嘎】[时间] …` / `【名字·外部】[时间] …`），外部来源的 startsWith 不变；
+ *   · 非 agent 消息 / 旧行（completed_at IS NULL）/ completed_at 与 created_at 相等：单 `[created_at]`；
+ *   · agent 终态答句且完成时刻不同：`[created_at → completed_at]` —— 左列按 seq 不下降，右列是真实完成时刻；
+ *   · 绝不用 `created_at + latency_ms` 伪造完成时刻（没有 completed_at 就是没有）。
+ *   只包最外层；`renderMessageText()` 的返回值（正文 / 附件 / 识图）不受影响。
+ */
+export function formatPromptMessage(m: Message, speakerPrefix: string, body: string): string {
+  const left = fmtPromptStamp(m.created_at);
+  const terminal = m.status === 'done' || m.status === 'error' || m.status === 'aborted';
+  const right =
+    m.sender_kind === 'agent' && terminal && m.completed_at != null && m.completed_at !== m.created_at
+      ? ` → ${fmtPromptStamp(m.completed_at)}`
+      : '';
+  return `${speakerPrefix}[${left}${right}] ${body}`;
+}
+
 /** 记忆注入时渲染成「N 天前 + 绝对日期」双格式（DESIGN §8.5 第 3 条） */
 export function relativeTime(ts: number, now = Date.now()): string {
   const days = Math.floor((now - ts) / 86400000);
@@ -387,7 +418,12 @@ function buildStatic(
   const rawTitle = (chat.title ?? '').trim();
   const titleShown = rawTitle ? (rawTitle.length > 24 ? `${rawTitle.slice(0, 24)}…` : rawTitle) : '';
 
-  const identity = [`你是「${agent.name}」，@handle 是 @${agent.handle}。`, '', '## 人设', agent.persona].join('\n');
+  /**
+   * ★ v1.17.2（#1）：时间戳图例放在静态段顶部（identity 段最前）；它是纯常量，
+   *   不含挂钟 / 历史时刻，所以 `segmentHashes.identity` 只在改版本时变一次，不产生每轮 cache 抖动。
+   *   （v1.17.3 的 `## 当前会话` 会再插到它上面 —— 图例紧跟其后。）
+   */
+  const identity = [PROMPT_TIME_LEGEND, '', `你是「${agent.name}」，@handle 是 @${agent.handle}。`, '', '## 人设', agent.persona].join('\n');
 
   /**
    * ★★ v0.13.5（DESIGN §11.4 第二条）：别人说的话**要标明是「谁说的」，而不是事实**。
@@ -1024,10 +1060,51 @@ export function assemble(args: {
     }).filter((m) => m.seq > anchor),
     4,
   );
+  /**
+   * ★ v1.17.2（#1）：说话人名字解析挪到预算计算之前 —— 原文窗要按**实际进 prompt 的格式化文本**
+   *   来估 token（说话人前缀 + 消息时间戳 + 正文），不能只量 `body.text`。
+   */
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const lookupSender = (id: string | null): Agent | null => {
+    if (!id) return null;
+    const hit = memberById.get(id);
+    if (hit) return hit;
+    const a = getAgent(id);
+    if (a) memberById.set(id, a);
+    return a;
+  };
+  /**
+   * 一条历史消息最终推送的 `{role, content}`（前缀 + 时间戳 + renderMessageText 正文）。
+   * 预算估算与真正 `messages.push` 共用这一份 —— 「估的」与「发的」同一口径。
+   */
+  const promptEntryFor = (m: Message): { role: 'user' | 'assistant'; content: string } => {
+    const body = renderMessageText(m, args.visionStatus?.get(m.id));
+    if (m.sender_kind === 'user') return { role: 'user', content: formatPromptMessage(m, '', body) };
+    if (m.sender_kind === 'agent' && m.sender_id === agent.id) return { role: 'assistant', content: formatPromptMessage(m, '', body) };
+    /**
+     * ★ v0.20（§5.6.1）：外部 agent 的话标 `【名字·外部】` —— 来源标注，不是 UNTRUSTED 围栏。
+     *   外部没有工具，但它的话会进 L1 / 摘要，标清楚「这是群外的进程说的」，
+     *   托管 agent 才不会把它当成「同级的另一个托管 agent 确认过的事」。
+     * ★ v1.17.2：时间戳在说话人前缀之后（`【名·外部】[时间]`），startsWith 的口径不变。
+     */
+    const sender = lookupSender(m.sender_id);
+    const display =
+      m.sender_id === agent.id
+        ? formatAgentDisplayName({ name: '我', kind: sender?.kind })
+        : sender
+          ? formatAgentDisplayName(sender)
+          : (m.sender_id ?? '某人');
+    const prefix = sender?.kind === 'external' ? display : `【${display}】`;
+    return { role: 'user', content: formatPromptMessage(m, prefix, body) };
+  };
+  const formatted = new Map<string, { role: 'user' | 'assistant'; content: string }>();
+  for (const m of recent) formatted.set(m.id, promptEntryFor(m));
+
   // 从最新往回装，装不下就丢最老的
   for (let i = recent.length - 1; i >= 0; i--) {
     const m = recent[i]!;
-    const t = estimateTokens(m.body.text);
+    // ★ v1.17.2：按实际拼进 prompt 的正文（含说话人前缀 + 时间戳）估算 usedVerbatim
+    const t = estimateTokens(formatted.get(m.id)!.content);
     if (usedVerbatim + t > verbatimBudget) break;
     usedVerbatim += t;
     picked.unshift(m);
@@ -1120,35 +1197,9 @@ export function assemble(args: {
    *   补一次 `getAgent()`：外部成员的**名字与 kind 都用真身**，只用于渲染前缀，不动 members 本身
    *   （members 还要决定谁能进发言池 / 谁能被 @，混进 external 会改行为）。
    */
-  const memberById = new Map(members.map((m) => [m.id, m]));
-  const lookupSender = (id: string | null): Agent | null => {
-    if (!id) return null;
-    const hit = memberById.get(id);
-    if (hit) return hit;
-    const a = getAgent(id);
-    if (a) memberById.set(id, a);
-    return a;
-  };
   for (const m of picked) {
-    const body = renderMessageText(m, args.visionStatus?.get(m.id));
-    if (m.sender_kind === 'user') messages.push({ role: 'user', content: body });
-    else if (m.sender_kind === 'agent' && m.sender_id === agent.id) messages.push({ role: 'assistant', content: body });
-    else {
-      /**
-       * ★ v0.20（§5.6.1）：外部 agent 的话标 `【名字·外部】` —— 来源标注，不是 UNTRUSTED 围栏。
-       *   外部没有工具，但它的话会进 L1 / 摘要，标清楚「这是群外的进程说的」，
-       *   托管 agent 才不会把它当成「同级的另一个托管 agent 确认过的事」。
-       */
-      const sender = lookupSender(m.sender_id);
-      const display =
-        m.sender_id === agent.id
-          ? formatAgentDisplayName({ name: '我', kind: sender?.kind })
-          : sender
-            ? formatAgentDisplayName(sender)
-            : (m.sender_id ?? '某人');
-      const prefix = sender?.kind === 'external' ? display : `【${display}】`;
-      messages.push({ role: 'user', content: `${prefix}${body}` });
-    }
+    const entry = formatted.get(m.id)!;
+    messages.push({ role: entry.role, content: entry.content });
   }
 
   /**

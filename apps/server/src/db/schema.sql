@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS messages (
   body_json TEXT NOT NULL,
   usage_json TEXT,
   created_at INTEGER,
+  completed_at INTEGER,            -- v15：agent 进入终态的时刻（NULL = 未完成 / 旧行，显示回退 created_at）
   deleted INTEGER DEFAULT 0,
   UNIQUE(chat_id, seq),
   UNIQUE(chat_id, round_token, sender_id, attempt_idx)
