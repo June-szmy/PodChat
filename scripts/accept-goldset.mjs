@@ -17,7 +17,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
@@ -66,11 +66,12 @@ async function waitFor(fn, timeout = 40000, interval = 250) {
 }
 
 /**
- * 黄金集：每条 = { q, expect?, absent?, why }
+ * 黄金集：每条 = { q, expect?, absent?, why, top1? }
  *   expect  = 结果里必须**有**一条正文包含这段
  *   absent  = 结果里必须**没有**任何一条正文包含这段（比「0 命中」更精确：
  *             「旧条不该回来」不等于「必须什么都没有」，前者才是要保的性质）
  *   expect === null 且没 absent  → 必须 0 命中（阴性对照）
+ *   top1    = 仅 v1.17.1 新增的英文/混合正例：必须**第一条**命中（原 20 条不设，判据保持原样）
  */
 const GOLD = [
   // ---- 2 字（trigram 失效区，必须走 LIKE 或 tag） ----
@@ -114,6 +115,21 @@ const GOLD = [
 
   // ---- 边界：说不清的追问，不该硬凑 ----
   { q: '我上次讲的事情你记住了没', expect: null, why: '没提任何实体，接向量前就该空' },
+
+  // ---- v1.17.1：英文 / 混合技术串（新增 6 条正例，收紧到 Top-1；原 20 条判据不动）----
+  { q: 'outboundFetch', expect: 'outboundFetch', top1: true, why: '驼峰原词 + 子词（v1.17.1）' },
+  { q: 'application_default_credentials', expect: 'application_default_credentials', top1: true, why: '下划线标识符子词（v1.17.1）' },
+  { q: 'v1.13.1', expect: 'v1.13.1', top1: true, why: '版本号技术串（v1.17.1）' },
+  { q: 'core/outbound.ts', expect: 'core/outbound.ts', top1: true, why: '带点路径技术串（v1.17.1）' },
+  { q: '排查日志 ECONNRESET', expect: 'ECONNRESET', top1: true, why: '中英混排日志（v1.17.1）' },
+  { q: 'fetchWithRetry', expect: 'fetchWithRetry', top1: true, why: '驼峰子词查询（v1.17.1）' },
+
+  // ---- v1.17.1：高混淆英文负例（共享部分字母、词义无关；必须 0 命中）----
+  // ★ 设计稿举的 credential_store_v2 不能当「0 命中」：v1.17.1 按设计必须把下划线标识符
+  //   application_default_credentials 拆出 credential 等子词，FTS 子串匹配会合法命中它。
+  //   改用同形不同词的 credible_store_v2（仍共享 cred 片段），才真能测「不误召回」。
+  { q: 'outageFlag', expect: null, why: '英文高混淆负例（v1.17.1）' },
+  { q: 'credible_store_v2', expect: null, why: '英文高混淆负例（v1.17.1；credible ≠ credential）' },
 ];
 
 async function main() {
@@ -154,8 +170,12 @@ async function main() {
   // ★ 日期更新：新条 supersede 旧条（旧条 11-16 不该再被命中）
   await add('老大 11-19 晚上说：以后写东西别用四字成语或对仗句收尾', ['说话风格']);
   await api('/api/agents/' + agentId + '/memories', { method: 'POST', body: JSON.stringify({ text: '老大 11-19 晚上说：以后写东西别用四字成语或对仗句收尾', tags: ['说话风格'] }) });
+  // ---- v1.17.1：英文 / 混合技术串语料（对应新增 6 条 Top-1 与 2 条高混淆负例）----
+  await add('v1.13.1 修复了 outboundFetch 的取消逻辑，改动在 core/outbound.ts 的 fetchWithRetry 分支');
+  await add('application_default_credentials 缺失时，重新登录 gcloud 即可恢复');
+  await add('排查日志：ECONNRESET 反复出现，重试三次才成功');
   const corpus = (await api(`/api/agents/${agentId}/memories`)).body.memories ?? [];
-  ok('语料已备好（6~7 条现役）', corpus.length >= 6, `${corpus.length} 条`);
+  ok('语料已备好（现役 ≥ 6 条）', corpus.length >= 6, `${corpus.length} 条`);
 
   // ---- 逐条跑 ----
   let pass = 0;
@@ -172,11 +192,14 @@ async function main() {
       if (good) pass++;
       ok(`[${g.why}] "${g.q}" 应 0 命中`, good, `实际 ${hits.length} 条${hits.length ? '：' + hits.map((h) => h.text.slice(0, 18)).join(' | ') : ''}`);
     } else {
-      const hit = hits.some((h) => String(h.text).includes(g.expect));
+      const topHit = hits[0];
+      const hit = g.top1
+        ? !!topHit && String(topHit.text).includes(g.expect)
+        : hits.some((h) => String(h.text).includes(g.expect));
       if (hit) pass++;
       const top = hits[0];
       ok(
-        `[${g.why}] "${g.q}" 应命中「${g.expect}」`,
+        `[${g.why}] "${g.q}" 应${g.top1 ? ' Top-1 命中' : '命中'}「${g.expect}」`,
         hit,
         hit ? `top=${String(top?.text).slice(0, 22)} via=${top?.via}` : `实际 ${hits.length} 条${hits.length ? '：' + hits.map((h) => h.text.slice(0, 16)).join(' | ') : ''}`,
       );
@@ -185,6 +208,51 @@ async function main() {
       console.log(`      hits=${hits.length} ${hits.map((h) => `${h.via}:${h.text.slice(0, 14)}`).join(' , ')}`);
     }
   }
+
+  // ---- v1.17.1：extractKeys 单元断言（本套件是纯 node；TS 源码用 tsx 子进程加载）----
+  console.log('\n--- extractKeys 单元断言（v1.17.1 切词）---');
+  const probeCode = [
+    "import { extractKeys } from './apps/server/src/core/memory.ts';",
+    'const out = [',
+    "  extractKeys('outboundFetch'),",
+    "  extractKeys('application_default_credentials'),",
+    "  extractKeys('v1.13.1'),",
+    "  extractKeys('configure outboundFetch', { limit: 4 }),",
+    '];',
+    'process.stdout.write(JSON.stringify(out));',
+  ].join('\n');
+  let ekOut = [];
+  let ekErr = '';
+  {
+    const probe = spawnSync(process.execPath, [path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), '-e', probeCode], { cwd: ROOT, encoding: 'utf8' });
+    if (probe.status === 0) {
+      try {
+        ekOut = JSON.parse(String(probe.stdout).trim());
+      } catch (e) {
+        ekErr = String(e?.message ?? e);
+      }
+    } else {
+      ekErr = String(probe.stderr || probe.stdout || `exit ${probe.status}`).trim().slice(0, 300);
+    }
+  }
+  const [ekCamel = [], ekSnake = [], ekVer = [], ekRR = []] = ekOut;
+  const ekDetail = (arr) => JSON.stringify(arr) + (ekErr ? ` | probe: ${ekErr}` : '');
+  ok(
+    'extractKeys("outboundFetch") 含 outboundfetch/outbound/fetch 且不含 utbo',
+    ekCamel.includes('outboundfetch') && ekCamel.includes('outbound') && ekCamel.includes('fetch') && !ekCamel.includes('utbo'),
+    ekDetail(ekCamel),
+  );
+  ok(
+    'extractKeys("application_default_credentials") 含 application/default/credentials',
+    ekSnake.includes('application') && ekSnake.includes('default') && ekSnake.includes('credentials'),
+    ekDetail(ekSnake),
+  );
+  ok('extractKeys("v1.13.1") 含 v1.13.1', ekVer.includes('v1.13.1'), ekDetail(ekVer));
+  ok(
+    '★ extractKeys 按段轮询（limit=4 时首段不再吃干配额，仍取到 outboundFetch 的 key）',
+    ekRR.length === 4 && ekRR.includes('outboundfetch') && ekRR.includes('outbound') && ekRR.includes('fetch'),
+    ekDetail(ekRR),
+  );
 
   // ---- 汇总 ----
   ok(`黄金集通过率 ${pass}/${GOLD.length}`, pass === GOLD.length, `阴性 ${GOLD.filter((g) => !g.expect).length} 条 / 阳性 ${GOLD.filter((g) => !!g.expect).length} 条`);

@@ -164,7 +164,7 @@ export const SUITES = [
   { name: '联网搜索（web_search：多调用回灌 / 降级 / 上限 / 不进记忆）', file: 'scripts/accept-websearch.mjs', tsx: true },
   { name: '恢复演练（备份 → 换干净目录恢复 → 重填 key → 还能聊）', file: 'scripts/accept-restore.mjs', tsx: true },
   { name: '成本单价快照（改价目不改历史 / 老账不回填）', file: 'scripts/accept-cost-snapshot.mjs', tsx: true },
-  { name: '检索黄金集（20 条 query 的回归基线，含 30% 阴性对照）', file: 'scripts/accept-goldset.mjs', tsx: false },
+  { name: '检索黄金集（28 条 query 的回归基线，含 29% 阴性对照）', file: 'scripts/accept-goldset.mjs', tsx: false },
   { name: '库血统（新建库 vs 老库：出生版本不许撒谎）', file: 'scripts/accept-lineage.mjs', tsx: false },
   { name: '导出与交付（html 导出 XSS / 三格式字段 / 备份可恢复）', file: 'scripts/accept-export.mjs', tsx: false },
   { name: '长跑 soak（上下文不爆 / 摘要链不退化 / DB 线性增长 / 无泄漏）', file: 'scripts/accept-soak.mjs', tsx: false },
