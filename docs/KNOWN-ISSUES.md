@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 157 套 / 4949 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 159 套 / 4975 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -438,18 +438,34 @@
 | 1 | **旧消息 / 未经终态写入的行 `completed_at` 为 NULL，显示与上下文回退 `created_at`** | 旧行不回填（无法知道真实完成时刻）；直接 `appendMessage({ status:'done' })` 的旧行 / system / 部分外管消息保持 NULL，只能显示单时间 `[YYYY-MM-DD HH:MM:SS]`；不用 `created_at + latency_ms` 伪造成完成时刻 | 只给 `updateMessageStatus` 的终态转移（`done` / `error` / `aborted`）写完成时刻；旧历史与既有直落库路径语义保持不变 |
 | 2 | **`reconcileStale` 把遗留 `streaming` / `queued` 改为 `interrupted` 时不写 `completed_at`** | 这些行的 `completed_at` 保持 NULL，显示 / 上下文回退 `created_at`；`streaming` / `queued` 也不写；`done` / `error` / `aborted` 才写，且 `COALESCE` 只记首次终态时刻 | 启动修补不是「回答完成」，不伪造完成时间；一个 `completed_at` 只记第一次真实终态 |
 | 3 | **原文窗预算含说话人前缀 + 时间戳** | `usedVerbatim` / `stats.verbatim.tokens` / `tiers.l1.tokens` 按格式化后全文（说话人前缀 + 时间戳 + `renderMessageText()` 输出）估 token，不再只看 `m.body.text`；同样窗口下长会话进入 L1 的条数可能比旧版略少 | 每条多出的时间戳与前缀不能绕过预算；`## 现在`、摘要 / 导出 / 冷却 / 成本账本仍按 `created_at` 不变 |
-| 4 | **常量图例进 `identity` 段顶部，identity hash 升级后变一次** | 图例在 `identity` 段最前（`你是「…」` 之上、整份 staticText 顶部），属静态段；`segmentHashes.name='identity'` 覆盖它，升级后同一 chat 的 identity hash 变一次（静态常量，之后每轮稳定），首轮 prompt cache 会重预热；`skeletonChars` 不变（仍只量 memory + rules）；v1.17.3 的 `## 当前会话` 插在图例之上 | 图例不含挂钟、不随轮次变化，不破坏 cache 稳定性的每轮前提；不占骨架段 1280 预算 |
+| 4 | **常量图例进 `identity` 段顶部，identity hash 升级后变一次** | 图例在 `identity` 段最前（`你是「…」` 之上、整份 staticText 顶部），属静态段；`segmentHashes.name='identity'` 覆盖它，升级后同一 chat 的 identity hash 变一次（静态常量，之后每轮稳定），首轮 prompt cache 会重预热；`skeletonChars` 不变（仍只量 memory + rules）；v1.17.3 的 `## 当前会话` 插在图例之上。**v1.17.3 修正**：现在 `## 当前会话` 块居整份 `staticText` 最前、图例紧随标题行之后（仍属 `identity` 段、在 `## 人设` 之前），「identity 段最前」不再成立；`segmentHashes.name='identity'` 覆盖顶部标题 + 图例，升级后 hash 再变一次 | 图例不含挂钟、不随轮次变化，不破坏 cache 稳定性的每轮前提；不占骨架段 1280 预算 |
 | 5 | **上下文时间戳在说话人前缀之后；agent 双时间只在终态且完成时刻与落库时刻不同时出现** | `【小嘎】[开始 → 完成] …` / `【外援·外部】[created] …`；用户 / 旧行 / 未完成 / 外部 agent 直落库行为单时间；用户与自己 assistant 无前缀，时间在行首。左列 `created_at` 按 seq 不下降，右列 `completed_at` 可晚于后续 tool / file 行的 `created_at`（不重排、不按完成时刻分组） | 保留「先看到谁说的」读法与 `startsWith('【外部来源·外部】')`；按 seq 排序避免时间倒挂，「按天分组」继续按 `createdAt` / seq |
-| 6 | **本版只做数据层 / 上下文 / 会话列表预览** | 气泡底部时间与悬停仍是旧形态；完整 `YYYY-MM-DD HH:MM:SS` 悬停、纯表情 / `stickerOnly` 补常驻时间与浮层、复制 Markdown 换 `displayedAt` 留 v1.17.3（#3）；本版 web 侧只有 `displayedAt()` 用于侧栏预览 | #4 + #1 是 v1.17.2 范围；#3 按六月 A1 拍板留 v1.17.3 |
+| 6 | **本版只做数据层 / 上下文 / 会话列表预览** | 气泡底部时间与悬停仍是旧形态；完整 `YYYY-MM-DD HH:MM:SS` 悬停、纯表情 / `stickerOnly` 补常驻时间与浮层、复制 Markdown 换 `displayedAt` 留 v1.17.3（#3）；本版 web 侧只有 `displayedAt()` 用于侧栏预览 | #4 + #1 是 v1.17.2 范围；#3 按六月 A1 拍板留 v1.17.3。**v1.17.3 修正**：上述期限已到，v1.17.3 #3 已在三条渲染路径落地（见 §二·二十七） |
 | 7 | **`## 现在` 仍是分钟级当前时间，`latency_ms` 定义不变** | 历史每条的时间只在原文窗；摘要、导出、冷却、成本账本仍用 `created_at`；`latency_ms` 从 `runTurn()` 入口起算，不含排队与门控等待，不能拿来补完成时刻 | 不改既有消费方口径；完成时刻只用真实终态写入值或回退 `created_at` |
+
+---
+
+## 二·二十七、v1.17.3 新增的边界（2026-12-23 · by 知理）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **lastSpeaker 按 chat 全历史跨 session 取** | 最近一条真正交付的 hosted agent 消息按 `seq DESC` 取（`isDeliveredMessage()`：`status='done'` 且 text 正文非空或 sticker / file / image；`sender_kind='agent'`、`agents.kind='hosted'`、`deleted=0`，忽略 user / external / pass / tool_result / system_note / queued / streaming / error / aborted / 撤回 / 空正文；尾部 gate-pass 不顶替）；查询不带 `session_id` 条件，旧 session 的末位交付者在当前 session 仍约束自动首槽 | PLAN §2.6 写「按 seq DESC 取第一条满足判据的 hosted 消息」，未加 session 条件；要改成「仅本 session 内避让」需另定口径并补断言 |
+| 2 | **auto-continue 子轮 pick 不写 `pick_json`（既有设计）** | `pick_json` 仍挂在初始触发的用户消息上，记录初始轮的 `lastSpeakerId` / 回退时的 `lastSpeakerFallback`；自动接力每个子轮的临时 pick 不入库，子轮的首槽避让结果只能从 speakers 序列观察（`accept-last-speaker` #14 读初始轮 `pick_json` + speakers） | 既有设计未扩范围；给每个子轮留痕需另设计挂载与去重 |
+| 3 | **每次 pick / preview 多一次只读 SQL** | `lastDeliveredSpeakerId(chatId)` 按 `idx_messages_chat_seq` 扫该 chat 的 done hosted 消息并逐条走 `isDeliveredMessage()`；`startRoundFromMessage` / `previewRound` / `runRound` 自动接力每子轮各取一次，无缓存、preview 不写库，数据量大时开销非零 | 每次按当时 DB 重取，preview→实发之间新增的交付消息能被 actual 读到（#13 钉住）；用这次只读查询换取口径正确 |
+| 4 | **`.time` 加 `tabIndex=0` 进入 Tab 序列** | 三个渲染路径（普通气泡 / `kind='sticker'` / `stickerOnly`）的常驻 `.time` 都能被 Tab 聚焦；`:focus-within` 因此显示完整时间浮层，`aria-label` 给读屏完整 `YYYY-MM-DD HH:MM:SS`；`.hoverTime` 带 `aria-hidden="true"` 避免重复朗读 | 纯表情分支无气泡可聚焦，时间文本可聚焦才能触发 `:focus-within`；代价是每条消息多一个 Tab 停靠点 |
+| 5 | **hover 浮层需桌面 hover；触屏只读常驻 `HH:MM:SS`** | `.hoverTime` 默认透明且 `pointer-events:none`，由 `.row:hover` / `.row:focus-within` 显示完整 `YYYY-MM-DD HH:MM:SS`；触屏没有 hover，只能读到常驻 `HH:MM:SS`（完整日期在 `title` / `aria-label`） | 浮层按 PLAN §2.3 不占布局、不挡点击；触屏常驻时间可读，完整时间经 `title` / `aria-label` 获得 |
+| 6 | **真实视觉：已手测；`above` 浮层有裁切 / 上压残余边界** | 2026-12-23 隔离 headless Chrome 只读手测通过：普通 agent 气泡 hover（昵称行右侧，0 墨迹重叠）、自己短气泡键盘 focus、自己带附件气泡 hover、`stickerOnly` / `kind='sticker'` hover、390×844 触屏仿真常驻时间。手测后已修：去 `.hoverTime` 的 `max-width:100%`（原压窄导致文字溢出压到头像）；用户气泡 / 无昵称行纯表情改用 `.hoverTimeAbove` 贴 `.main` 上方 3px（不再压正文 / 表情图）。**残余**：above 浮层在该气泡滚到滚动容器最顶部（`.main` 顶距容器顶 < 22.8px）时会被 `overflow-y:auto` 部分或全部裁掉（贴顶时看不到）；窄屏下可能压到上方日期线文字或工具卡摘要几像素。未测：真实 provider 轮次、真实触屏设备、真实 Tab 焦点顺序、live 跨午夜答句（live `completedAt` 全 NULL，0/1768） | `accept-message-ux` 只验 SSR HTML / CSS 声明（含 above 标记与防 `max-width:100%` 回归），不证明真实层叠；视觉以手测为准，残余写明 |
+| 7 | **模型是否真的不再说「看不到标题」未验** | 只验 `staticText` 顶部含 `## 当前会话` + 标题、标题只出现一次、位于 `## 人设` 之前与图例位置；未在真实 provider 轮次观察模型行为 | 模型行为不可由 prompt 断言替代；12-22 20:27 小嘎那轮的原话复现需另有真实轮次证据 |
+| 8 | **v1.17.3 改标题后 identity 静态 hash 再变一次** | `segmentHashes.name='identity'` 现覆盖 `## 当前会话` + 标题 + 图例（`## 说话约束` 旧标题从句已删）；升级后同一 chat 的 identity hash 再变一次、首轮 prompt cache 重新预热一次；`skeletonChars` 仍只量 memory + rules（删标题从句后略降，未超 1280） | 标题在静态段只出现一次且不随每轮变；hash 变化是结构性一次的代价 |
+| 9 | **空标题口径沿用旧括号写法** | 空标题群 `群聊「（无标题）」`；空标题私聊不括标题 `一对一私聊`；标题仍按 24 字截断（`slice(0,24)+'…'`） | 沿用旧代码口径与 PLAN §2.2；不放开标题长度、不改 `chat.title` 数据 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 157 套 / 4949 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「157 套 / 4949 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 159 套 / 4975 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「159 套 / 4975 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

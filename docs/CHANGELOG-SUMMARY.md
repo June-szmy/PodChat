@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.2**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.3**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-23（沿用知鱼整理版）
+
+## v1.17.3 · 2026-12-23
+
+会话标题置顶 + 气泡悬停完整日期时间 / 纯表情补常驻时间 / 复制 Markdown 用 `displayedAt` + 抽签首槽避让（by 知理；PLAN v3 定稿，六月 2026-12-23 拍板并回「其他没问题，开工」；2 个实现子代理 v1173a-impl / v1173b-impl + 根会话核验）：`context.ts` 的 `buildStatic()` 在 `identity` 段最前加 `## 当前会话`（群聊 / 空标题群「（无标题）」/ 私聊，24 字截断），图例紧随标题行之后，删 `## 说话约束` 旧标题从句、整份标题只出现一次，`identity` hash 覆盖标题 + 图例（再变一次），`skeletonChars` 仍量 memory + rules；`messageTime.ts` 增 `fmtClock` / `fmtFullTime`，`MessageBubble.tsx` 普通气泡 / `kind='sticker'` / `stickerOnly` 三路径共用 `HoverTime` / `MessageTimeText`（纯表情两分支补常驻 `.time` 与浮层，`.time` `tabIndex=0` + 完整 `title` / `aria-label`，`.hoverTime` 绝对定位 / `pointer-events:none` / hover 与 focus-within 显示），`toMarkdown` 改用 `displayedAt`（格式仍 `YYYY-MM-DD HH:MM`），按天分组仍按 `createdAt` / seq，旧 `fmtTime` / `fmtHoverTime` 导出删除；`repo.lastDeliveredSpeakerId(chatId)` 只读 helper（复用 `isDeliveredMessage`，按 chat 全历史跨 session），`startRoundFromMessage` / `previewRound` / `runRound` 自动接力每子轮按当时 DB 重取，`pickSpeakers` 仅避让自动池首槽（firstPool / restPool，池 / 权重 / 人数不变；显式 @ / lastSpeaker 不在 eligible 走旧逻辑；唯一候选回退 `lastSpeakerFallback=true`），`PickResult` / `PickMeta` / `pick_json` 增可选 `lastSpeakerId` / `lastSpeakerFallback`（auto-continue 子轮仍不写 `pick_json`；每 pick / preview 多一次只读 SQL）。新增 `accept-message-ux` 12 项（先红 2/12 → 绿 12/12）+ `accept-last-speaker` 14 项（先红 5/14 → 绿 14/14）；`accept-provenance` / `accept-v1131-fixes` / `accept-message-time` 改判据或窗口、项数不变；全量 **159 套 / 4975 项**；schema 仍 v15；待发布（未打包）。
 
 ## v1.17.2 · 2026-12-23
 

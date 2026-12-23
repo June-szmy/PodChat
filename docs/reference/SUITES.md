@@ -164,5 +164,7 @@
 | v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档） | 18 | `scripts/accept-ext-image.mjs` |
 | v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页） | 26 | `scripts/accept-web-fetch-local.mjs` |
 | v1.17.2 消息完成时刻与历史时间戳（v14→v15 迁移 / 终态注入时钟 COALESCE / gate·brake·error / retry·continue / DTO·ext·预览 / formatPromptMessage / 原文窗预算） | 18 | `scripts/accept-message-time.mjs` |
+| v1.17.3 批 1 消息 UX（fmtClock/fmtFullTime/displayedAt / 三渲染路径常驻时间与 hover 浮层 / CSS 可见性 / 按天分组回归 / 标题置顶·只一次·图例·hash·tail） | 12 | `scripts/accept-message-ux.mjs` |
+| v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成） | 14 | `scripts/accept-last-speaker.mjs` |
 
-**合计：157 套 / 4949 项**
+**合计：159 套 / 4975 项**
