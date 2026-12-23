@@ -158,7 +158,9 @@ async function main() {
   }
 
   if (!token) throw new Error('未在 ~/.git-credentials 中找到 github.com 凭据');
-  const dispatcher = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
+  // ★ 2026-12-23：经代理上传 80MB zip 时 HTTP/2 会卡成「connection unresponsive」（两次都失败）；
+  //   ProxyAgent 强制 allowH2:false 走 HTTP/1.1 后上传成功（v1.17.1 实测）。
+  const dispatcher = proxyUrl ? new ProxyAgent({ uri: proxyUrl, allowH2: false }) : undefined;
   const ghFetch = (url, init = {}) =>
     fetch(url, {
       ...init,

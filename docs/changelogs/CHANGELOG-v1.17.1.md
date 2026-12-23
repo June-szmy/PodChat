@@ -53,4 +53,4 @@
 ## 三、升级提示与发版边界
 
 - 无数据库 schema 变更（维持 schema **v14**），无需迁移；升级后 `memory_search` 直接生效。
-- 未打包 / 未发布 GitHub Release（要六月单独点头）；`D:\PodChat-remote` 仍停在 `v1.16.1-remote.1`（`3d3f464`），v1.17.0 / v1.17.1 合并待六月点头。
+- 已打包签名并发布 GitHub release `v1.17.1`（2026-12-23，只挂 zip；发布目录 `backups\release\v1.17.1\`，zip **80,027,236 B（76.3 MB）/ 3311 文件**，sha256 `8c08519eec22adbf79a898265e0de47b954415f2e5f083a68d54070e4f0c3a9d`，验签通过，便携包 33/33）；`D:\PodChat-remote` 仍停在 `v1.16.1-remote.1`（`3d3f464`），v1.17.0 / v1.17.1 合并待六月点头。
