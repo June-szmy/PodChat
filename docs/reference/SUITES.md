@@ -163,5 +163,6 @@
 | v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线） | 13 | `scripts/accept-ext-presence.mjs` |
 | v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档） | 18 | `scripts/accept-ext-image.mjs` |
 | v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页） | 26 | `scripts/accept-web-fetch-local.mjs` |
+| v1.17.2 消息完成时刻与历史时间戳（v14→v15 迁移 / 终态注入时钟 COALESCE / gate·brake·error / retry·continue / DTO·ext·预览 / formatPromptMessage / 原文窗预算） | 18 | `scripts/accept-message-time.mjs` |
 
-**合计：156 套 / 4931 项**
+**合计：157 套 / 4949 项**

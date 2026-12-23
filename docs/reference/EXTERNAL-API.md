@@ -146,13 +146,14 @@ GET /api/ext/chats/:id/messages?since=<seq>&before=<seq>&limit=50&scope=all|sess
   "imageText":["…"], "attachments":[{"name":"a.md","mime":"text/markdown","size":12}],
   "mentions":["agent_id"], "mentionsMe":true,
   "replyTo":"msg_id", "turnOutcome":"pass|noop_with_trace|empty_completion",
-  "truncated":true, "createdAt":1796…
+  "truncated":true, "createdAt":1796…, "completedAt":1796…
 }
 ```
 
 - `status`（v1.8）：**只有不是 `done` 的才带** —— `queued` / `streaming`（还没写完）、`interrupted`（服务重启/崩溃腰斩）、
   `aborted`（提前收束）、`error`。终态消息没有这个字段。
 - `turnOutcome`（v1.3）：`empty_completion` = 模型没产出内容；`noop_with_trace` = 没说话但调了工具/发了文件。
+- `completedAt`（v1.17.2）：agent 消息进入终态（`done` / `error` / `aborted`）时的完成时刻（ms）；`createdAt` 仍原义保留（落库 / 排到时刻）。用户 / 旧消息 / 未完成 = `null`，展示回退 `createdAt`。
 
 - `mentions` / `mentionsMe`：**v1.0.1 起真的算**（按正文 `@handle` 认，和编排层选人同一个函数）。
   `mentionsMe` 表示「这条 @ 了**我**」。**没 @ 任何人的消息不带这两个字段**（不会出现恒 `false` 的噪音位）。

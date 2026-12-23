@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 156 套 / 4931 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 157 套 / 4949 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -431,11 +431,25 @@
 
 ---
 
+## 二·二十六、v1.17.2 新增的边界（2026-12-23 · by 知理）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **旧消息 / 未经终态写入的行 `completed_at` 为 NULL，显示与上下文回退 `created_at`** | 旧行不回填（无法知道真实完成时刻）；直接 `appendMessage({ status:'done' })` 的旧行 / system / 部分外管消息保持 NULL，只能显示单时间 `[YYYY-MM-DD HH:MM:SS]`；不用 `created_at + latency_ms` 伪造成完成时刻 | 只给 `updateMessageStatus` 的终态转移（`done` / `error` / `aborted`）写完成时刻；旧历史与既有直落库路径语义保持不变 |
+| 2 | **`reconcileStale` 把遗留 `streaming` / `queued` 改为 `interrupted` 时不写 `completed_at`** | 这些行的 `completed_at` 保持 NULL，显示 / 上下文回退 `created_at`；`streaming` / `queued` 也不写；`done` / `error` / `aborted` 才写，且 `COALESCE` 只记首次终态时刻 | 启动修补不是「回答完成」，不伪造完成时间；一个 `completed_at` 只记第一次真实终态 |
+| 3 | **原文窗预算含说话人前缀 + 时间戳** | `usedVerbatim` / `stats.verbatim.tokens` / `tiers.l1.tokens` 按格式化后全文（说话人前缀 + 时间戳 + `renderMessageText()` 输出）估 token，不再只看 `m.body.text`；同样窗口下长会话进入 L1 的条数可能比旧版略少 | 每条多出的时间戳与前缀不能绕过预算；`## 现在`、摘要 / 导出 / 冷却 / 成本账本仍按 `created_at` 不变 |
+| 4 | **常量图例进 `identity` 段顶部，identity hash 升级后变一次** | 图例在 `identity` 段最前（`你是「…」` 之上、整份 staticText 顶部），属静态段；`segmentHashes.name='identity'` 覆盖它，升级后同一 chat 的 identity hash 变一次（静态常量，之后每轮稳定），首轮 prompt cache 会重预热；`skeletonChars` 不变（仍只量 memory + rules）；v1.17.3 的 `## 当前会话` 插在图例之上 | 图例不含挂钟、不随轮次变化，不破坏 cache 稳定性的每轮前提；不占骨架段 1280 预算 |
+| 5 | **上下文时间戳在说话人前缀之后；agent 双时间只在终态且完成时刻与落库时刻不同时出现** | `【小嘎】[开始 → 完成] …` / `【外援·外部】[created] …`；用户 / 旧行 / 未完成 / 外部 agent 直落库行为单时间；用户与自己 assistant 无前缀，时间在行首。左列 `created_at` 按 seq 不下降，右列 `completed_at` 可晚于后续 tool / file 行的 `created_at`（不重排、不按完成时刻分组） | 保留「先看到谁说的」读法与 `startsWith('【外部来源·外部】')`；按 seq 排序避免时间倒挂，「按天分组」继续按 `createdAt` / seq |
+| 6 | **本版只做数据层 / 上下文 / 会话列表预览** | 气泡底部时间与悬停仍是旧形态；完整 `YYYY-MM-DD HH:MM:SS` 悬停、纯表情 / `stickerOnly` 补常驻时间与浮层、复制 Markdown 换 `displayedAt` 留 v1.17.3（#3）；本版 web 侧只有 `displayedAt()` 用于侧栏预览 | #4 + #1 是 v1.17.2 范围；#3 按六月 A1 拍板留 v1.17.3 |
+| 7 | **`## 现在` 仍是分钟级当前时间，`latency_ms` 定义不变** | 历史每条的时间只在原文窗；摘要、导出、冷却、成本账本仍用 `created_at`；`latency_ms` 从 `runTurn()` 入口起算，不含排队与门控等待，不能拿来补完成时刻 | 不改既有消费方口径；完成时刻只用真实终态写入值或回退 `created_at` |
+
+---
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 156 套 / 4931 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「156 套 / 4931 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 157 套 / 4949 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「157 套 / 4949 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

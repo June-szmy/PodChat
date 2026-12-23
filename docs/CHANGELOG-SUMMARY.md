@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.2**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-23（沿用知理整理版）
+> by 知理 · 2026-12-23（沿用知鱼整理版）
+
+## v1.17.2 · 2026-12-23
+
+`messages.completed_at`（schema v15）+ 历史消息时间戳进上下文（by 知理；PLAN v3 定稿，六月 2026-12-23 拍板并回「其他没问题，开工」）：`messages` 新增可空 `completed_at INTEGER`，`SCHEMA_VERSION` 14→15、老库经 `ensureColumn` 幂等补列（旧行 NULL 不回填，显示 / 上下文 / 预览回退 `created_at`）；`updateMessageStatus` 只在终态 `done | error | aborted` 写 `COALESCE(completed_at, ?)`（`reconcileStale` 的 `interrupted` 保持 NULL）；DTO / `api/ext` 增 `completedAt`（始终带键、可空），侧栏预览 `at` 与 web `displayedAt` 在 `sender_kind='agent'` 时取 `completedAt ?? createdAt`；`context.ts` 的 `formatPromptMessage` 给历史消息加本地秒级时间戳（说话人前缀后；agent 终态答句 `[开始 → 完成]`，其余单 `[YYYY-MM-DD HH:MM:SS]`），静态段 `identity` 顶部加常量图例，`renderMessageText()` 不变，原文窗预算按格式化后全文（含前缀 + 时间戳）计。新增 `accept-message-time` 18 项（先红 0/18 → 绿 18/18）；全量 **157 套 / 4949 项**；待发布（未打包）。
 
 ## v1.17.1 · 2026-12-23
 
