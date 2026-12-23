@@ -146,6 +146,7 @@
    - `extractKeys` 单元测试：`outboundFetch` 含 `outboundfetch`/`outbound`/`fetch` 且不含 `utbo`；`application_default_credentials` 同时含 `application`/`default`/`credentials`；`v1.13.1` 含 `v1.13.1`；
    - 端到端写入含 `outboundFetch`、`application_default_credentials`、`v1.13.1`、`core/outbound.ts`、中英混排日志的记忆 → 查各关键词（含 `.`/`-` 经 `runFts` `ftsLiteral` 不报错）均 **Top-1** 精准命中；
    - 新增 2 条高混淆英文负例（如共享部分字母但词义无关的 `outageFlag`、`credential_store_v2`）命中为空，证明无误召回。
+     - **v1.17.1 实施注记（2026-12-23）**：`credential_store_v2` 与 `application_default_credentials` 的合法子词 `credential` 共享子串，FTS trigram 会命中——不能当 0 命中负例；实际改用 `credible_store_v2`（共享 `cred` 片段、词义无关），`outageFlag` 保留。
 
 ---
 
@@ -163,3 +164,4 @@
 - **v1（2026-12-20 04:26 · by 知鱼）**：初稿。
 - **v2（2026-12-20 05:14 · by 知鱼）**：按首轮三方评审全部阻塞项修订，**§0.1 / §0.2 / §1 / §2 / §A / §B / §5 / §6 同步**：① 拆为两小版并砍掉过早的 `SearchProviderDriver` 与去重；② 核实 `outbound.ts:371-384` `classifyAddressRing` 全形 IP 覆盖并显式化代理信任边界（UI 警告 + `localFetchForceDirect` 开关）；③ 字符集嗅探窗提至 64 KiB、2 MiB 硬熔断覆及 gzip/br 解压流、HTML 清洗升级为单遍有限状态机；④ 明确本地 `web_fetch` 写 `cost_ledger` 记 0 元；⑤ 核实 `memory.ts:727` `ftsLiteral` 并把新英文黄金集收紧至 Top-1 命中 + 高混淆负例。
 - **v2.1 定稿（2026-12-20 12:55 · by 知鱼）**：按六月 A1/A6 拍板定稿，目标版本号由原 `v1.18.0`/`v1.18.1` 提前为 **`v1.17.0`（`web_fetch` 本地直连）与 `v1.17.1`（`memory_search` 切词）**，正文中原 `v1.18.0`/`v1.18.1` 标号均对应 `v1.17.0`/`v1.17.1`；全部方案按默认定稿。
+- **v2.2 实施注记（2026-12-23 · v1.17.1 落地）**：§5.2 负例 `credential_store_v2` 按实测改为 `credible_store_v2`（`credential` 是 `application_default_credentials` 的合法子词，trigram 子串必命中）；实现上复合技术串预提取后从正文抹掉（`v1.13.1` 不再切出 `v1`/`13`），下划线仍按分块符（`application` / `default` / `credentials` 各自成桶）；`accept-goldset` 30 → 42 项（GOLD 20 → 28：+6 英文/混合正例 Top-1、+2 负例；+4 条 `extractKeys` 单测，含 Round-Robin `limit=4`）。

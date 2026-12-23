@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.0**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.1**，schema **v14**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-22（沿用知理整理版）
+> by 知鱼 · 2026-12-23（沿用知理整理版）
+
+## v1.17.1 · 2026-12-23
+
+`memory_search` 切词修复（by 知鱼；DESIGN §B v2.1 定稿 + v2.2 实施注记；六月 2026-12-23 回「开工」；1 个实现子代理 + 根会话核验）：重写 `apps/server/src/core/memory.ts` 的 `extractKeys`（`retrieve` 不动、schema v14 不变、零新增依赖）——复合技术串预提取（`v1.13.1` / `outbound.ts` / `core/outbound.ts` 各自成桶排最前并从正文抹掉）、ASCII 段完整原词（小写）+ 驼峰子词（≥2 字符）去单字符与 `STOP_EN` 高频英文停用词且禁 4/3/2 滑窗、CJK 段沿用 `STOP_N` / `STOP_1` + 4/3/2 滑窗并每段独立成桶、按段轮询（Round-Robin）配额（`limit` 默认 16、`retrieve` 传 12 即 12）。`scripts/accept-goldset.mjs` GOLD 20 → 28（+6 英文/混合正例 Top-1、+2 高混淆英文负例 `outageFlag` / `credible_store_v2`；设计稿示例 `credential_store_v2` 因与 `credentials` 合法子串共享改为 `credible_store_v2`，记 v2.2 实施注记）+4 条 `extractKeys` 单测（含 Round-Robin `limit=4`）；总项 30 → 42。先红 35/42（GOLD 26/28）→ 后绿 42/42；全量 **156 套 / 4931 项**全绿（0 漂）；`typecheck` 0 错、`build` 通过、`dist` 已重启并解锁。
 
 ## v1.17.0 · 2026-12-22
 

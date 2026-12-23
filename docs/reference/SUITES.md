@@ -109,7 +109,7 @@
 | 联网搜索（web_search：多调用回灌 / 降级 / 上限 / 不进记忆） | 32 | `scripts/accept-websearch.mjs` |
 | 恢复演练（备份 → 换干净目录恢复 → 重填 key → 还能聊） | 22 | `scripts/accept-restore.mjs` |
 | 成本单价快照（改价目不改历史 / 老账不回填） | 20 | `scripts/accept-cost-snapshot.mjs` |
-| 检索黄金集（20 条 query 的回归基线，含 30% 阴性对照） | 30 | `scripts/accept-goldset.mjs` |
+| 检索黄金集（28 条 query 的回归基线，含 29% 阴性对照） | 42 | `scripts/accept-goldset.mjs` |
 | 库血统（新建库 vs 老库：出生版本不许撒谎） | 19 | `scripts/accept-lineage.mjs` |
 | 导出与交付（html 导出 XSS / 三格式字段 / 备份可恢复） | 26 | `scripts/accept-export.mjs` |
 | 长跑 soak（上下文不爆 / 摘要链不退化 / DB 线性增长 / 无泄漏） | 11 | `scripts/accept-soak.mjs` |
@@ -164,4 +164,4 @@
 | v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档） | 18 | `scripts/accept-ext-image.mjs` |
 | v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页） | 26 | `scripts/accept-web-fetch-local.mjs` |
 
-**合计：156 套 / 4919 项**
+**合计：156 套 / 4931 项**

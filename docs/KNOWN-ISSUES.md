@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 156 套 / 4919 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 156 套 / 4931 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -419,18 +419,30 @@
 
 ---
 
+## 二·二十五、v1.17.1 新增的边界（2026-12-23 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **英文停用词表是固定小表** | 只剥 a / an / the / and / of / to … 等高频虚词与单字符；不在表里的短词仍会进检索 | 停用词表保持小且可预测；按需增补，不引第三方分词 |
+| 2 | **驼峰只按 `CAMEL_RE` 拆，全大写串保持整段** | `outboundFetch` → `outboundfetch` / `outbound` / `fetch`；`ECONNRESET` 不拆；`_` 仍按分块符（`application` / `default` / `credentials` 各自成桶） | 只为驼峰与下划线标识符补词，不做 4/3/2 滑窗，避免 `utbo` 这类噪声 |
+| 3 | **带点技术串预提取只认「带点」形态** | `v1.13.1`、`outbound.ts`、`core/outbound.ts` 整串成 key 并从正文抹掉；无点的长串仍走 ASCII 整词 + 驼峰 | 版本号与文件名的切词边界靠点；其它形态交给 ASCII 整词 |
+| 4 | **共享合法子串的英文查询仍会命中** | trigram 是子串匹配：`credential_store_v2` 会合法命中 `application_default_credentials`（`credential` 子串），不是误召回；要「零命中」的负例得用 `credible_store_v2` 这种真正无关的词 | 检索仍是 FTS5 trigram 子串匹配 + LIKE，不做语义判定；`accept-goldset` 负例已按实测改 `credible_store_v2` |
+| 5 | **关键词配额是「每段轮询」，不是全局按分排** | `limit` 默认 16、`retrieve` 传 12；段多时每段前几个 key 先各拿一个名额，后面的关键词可能被截 | 防止首段吃干配额；配额是公平分配而不是按分数排序 |
+
+---
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 156 套 / 4919 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「156 套 / 4919 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 156 套 / 4931 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「156 套 / 4931 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
 
 | 脚本 | 看什么 |
 |---|---|
-| `accept-goldset.mjs` | 20 条 query 的检索回归基线（30% 阴性对照）—— 改检索前后各跑一遍，回退立刻可见 |
+| `accept-goldset.mjs` | 28 条 query 的检索回归基线（v1.17.1 起；阴性占比 29%）—— 改检索前后各跑一遍，回退可见 |
 | `accept-soak.mjs` | 长跑：上下文不爆 / 摘要链不退化 / DB 线性增长 / 无内存泄漏（`--rounds=N` 可调） |
 | `accept-lineage.mjs` | 新建库 vs 老库，`db_lineage` 写的「出生版本」不许撒谎 |
 | `accept-lan.mjs` | 局域网：没令牌 401 / 连错 429 / Host 是域名 403 / mock 口 404 / WS 握手挡住（**不用真手机**） |
