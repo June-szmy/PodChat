@@ -586,6 +586,14 @@
   flex: none;
 }
 
+/* 附件菜单动作失败（v1.17.4 5b）：不静默，贴在附件区下面说清 */
+.attachError {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--danger);
+  word-break: break-word;
+}
+
 /* 点图看大图 */
 .lightbox {
   position: fixed;

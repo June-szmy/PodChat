@@ -5,6 +5,14 @@
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
+import {
+  FileActionMenu,
+  fileActionItems,
+  runFileAction,
+  useFileActionsLocal,
+  type FileActionContext,
+  type FileActionItem,
+} from './FileActionMenu.tsx';
 import { Markdown } from './Markdown.tsx';
 import { WhyPanel } from './WhyPanel.tsx';
 import { useStore } from '../lib/store.ts';
@@ -69,10 +77,86 @@ function humanSize(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function Attachments({ items, mine, descs }: { items: Attachment[]; mine: boolean; descs?: string[] }) {
+export type AttachmentOpenTarget =
+  | { kind: 'preview'; path: string; agent?: string }
+  | { kind: 'blob-preview'; messageId: string; index: number; name?: string };
+
+/**
+ * ★ v1.17.4（5a）：非图片附件卡的默认点击落点（纯函数，验收直接测）。
+ *
+ *   有合法虚拟 path（严格 `self/` `shared/` `extra/` 开头）→ 原文件预览：self/ 带发送者 agent，
+ *   shared/ extra/ 不传 agent。没有 path / 前缀不合法 → 发送时 blob 快照（绑定 messageId + 下标）。
+ *   path 失效时由 PreviewBody 按 A7 直提示「原文件已删除」，这里**不**退回 blob。
+ */
+export function attachmentOpenTarget(
+  path: string | undefined,
+  msg: { id: string; senderId: string | null },
+  index: number,
+  name?: string,
+): AttachmentOpenTarget {
+  const p = typeof path === 'string' ? path : '';
+  if (/^(self|shared|extra)\//.test(p)) {
+    return { kind: 'preview', path: p, ...(p.startsWith('self/') && msg.senderId ? { agent: msg.senderId } : {}) };
+  }
+  return { kind: 'blob-preview', messageId: msg.id, index, ...(name ? { name } : {}) };
+}
+
+function Attachments({ items, mine, descs, msg }: { items: Attachment[]; mine: boolean; descs?: string[]; msg: Message }) {
   const [lightbox, setLightbox] = useState<string | null>(null);
+  /** v1.17.4 5b：右键 / 长按 / 键盘三个入口共用这一份菜单（每气泡一份） */
+  const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement | null; items: FileActionItem[]; ctx: FileActionContext } | null>(null);
+  const [err, setErr] = useState('');
+  const isLocal = useFileActionsLocal();
+  const touchTimer = useRef<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const openPreview = useStore((s) => s.openPreview);
+  const openBlobPreview = useStore((s) => s.openBlobPreview);
+
+  useEffect(
+    () => () => {
+      if (touchTimer.current) window.clearTimeout(touchTimer.current);
+    },
+    [],
+  );
+
   if (!items?.length) return null;
   const slots = judgeAttachments(items as unknown as Parameters<typeof judgeAttachments>[0], descs ?? []);
+
+  /**
+   * 打开附件菜单（鼠标右键 / 触屏 500ms 长按 / 键盘共用）。
+   * 坐标之外，把「打开那一刻」的动作表与执行上下文一起快照 —— 与气泡消息菜单同口径（不在渲染时重算）。
+   * 有合法 path → path 菜单（无删除）；无 path / 非法前缀 → 只有「预览 / 下载」的 blob 菜单。
+   */
+  function openMenuAt(clientX: number, clientY: number, index: number, trigger: HTMLElement | null) {
+    if (touchTimer.current) {
+      window.clearTimeout(touchTimer.current);
+      touchTimer.current = null;
+    }
+    const a = items[index];
+    if (!a) return;
+    const t = attachmentOpenTarget(a.path, msg, index, a.name);
+    const ctx: FileActionContext =
+      t.kind === 'preview'
+        ? { surface: 'attachment', isLocal, path: t.path, agent: t.agent, name: a.name, onError: setErr }
+        : {
+            surface: 'attachment',
+            isLocal,
+            name: a.name,
+            blob: { messageId: t.messageId, index: t.index, name: t.name },
+            // 旧路由只认 size：下载走同源 /api/blobs/<hash>（<a download>），不拼 download=1
+            downloadUrl: `/api/blobs/${a.blob}`,
+            onError: setErr,
+          };
+    setErr('');
+    setMenu({
+      x: clientX,
+      y: clientY,
+      trigger,
+      items: fileActionItems({ surface: 'attachment', path: t.kind === 'preview' ? t.path : undefined, isLocal }),
+      ctx,
+    });
+  }
+
   return (
     <>
       <div className={`${styles.attachArea} ${mine ? styles.attachMine : ''}`}>
@@ -88,14 +172,86 @@ function Attachments({ items, mine, descs }: { items: Attachment[]; mine: boolea
             );
           }
           return (
-            <a key={a.blob} className={styles.attachFile} href={`/api/blobs/${a.blob}`} target="_blank" rel="noreferrer">
+            <button
+              key={a.blob}
+              type="button"
+              className={styles.attachFile}
+              onClick={() => {
+                const t = attachmentOpenTarget(a.path, msg, i, a.name);
+                if (t.kind === 'preview') openPreview(t.path, t.agent);
+                else openBlobPreview(t.messageId, t.index, t.name);
+              }}
+              onContextMenu={(e) => {
+                if (e.shiftKey) return; // Shift+右键透传浏览器原生菜单（同气泡口径）
+                e.preventDefault();
+                e.stopPropagation(); // 别冒泡到气泡的 onContextMenu（否则会叠出消息菜单）
+                openMenuAt(e.clientX, e.clientY, i, e.currentTarget);
+              }}
+              onTouchStart={(e) => {
+                const t = e.touches[0];
+                if (!t) return;
+                e.stopPropagation(); // 别让气泡的 500ms 长按给「消息菜单」计时
+                const el = e.currentTarget;
+                touchStart.current = { x: t.clientX, y: t.clientY };
+                if (touchTimer.current) window.clearTimeout(touchTimer.current);
+                touchTimer.current = window.setTimeout(() => {
+                  touchTimer.current = null;
+                  openMenuAt(t.clientX, t.clientY, i, el);
+                }, 500);
+              }}
+              onTouchMove={(e) => {
+                e.stopPropagation();
+                const t = e.touches[0];
+                const s = touchStart.current;
+                if (!t || !s || !touchTimer.current) return;
+                if (Math.hypot(t.clientX - s.x, t.clientY - s.y) > 8) {
+                  window.clearTimeout(touchTimer.current);
+                  touchTimer.current = null;
+                }
+              }}
+              onTouchEnd={(e) => {
+                e.stopPropagation();
+                if (touchTimer.current) {
+                  window.clearTimeout(touchTimer.current);
+                  touchTimer.current = null;
+                }
+                // Android Chrome 长按会原生补一次 contextmenu：菜单已开着就吞掉这次 touchend（同气泡口径）
+                if (menu) e.preventDefault();
+              }}
+              onKeyDown={(e) => {
+                const isMenuKey = (e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu';
+                if (!isMenuKey) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                openMenuAt(r.left, r.bottom, i, e.currentTarget);
+              }}
+            >
               <span className={styles.attachFileIcon}>📄</span>
               <span className={styles.attachFileName}>{a.name ?? a.blob.slice(0, 8)}</span>
               {a.size ? <span className={styles.attachFileSize}>{humanSize(a.size)}</span> : null}
-            </a>
+            </button>
           );
         })}
       </div>
+      {err && <div className={styles.attachError} role="alert">{err}</div>}
+      {/* 附件菜单：和气泡消息菜单共用 ContextMenu（portal / 定位夹 / 键盘 / 还焦点） */}
+      {menu && (
+        <FileActionMenu
+          x={menu.x}
+          y={menu.y}
+          items={menu.items}
+          ariaLabel="附件操作"
+          returnFocusTo={menu.trigger}
+          onClose={() => setMenu(null)}
+          onPick={(id) => {
+            const m = menu;
+            setMenu(null);
+            setErr('');
+            void runFileAction(id, m.ctx);
+          }}
+        />
+      )}
       {/* 点图看大图：不引库，一个 fixed 遮罩就够 */}
       {lightbox && (
         <div className={styles.lightbox} onClick={() => setLightbox(null)}>
@@ -744,7 +900,7 @@ export function MessageBubble({ msg, showName }: Props) {
           )}
 
           {/* 附件（图片 / 文件）：拖拽发图与粘贴图片都落在这里 */}
-          <Attachments items={(msg.body.attachments ?? []) as Attachment[]} mine={mine} descs={msg.body.imageText ?? []} />
+          <Attachments items={(msg.body.attachments ?? []) as Attachment[]} mine={mine} descs={msg.body.imageText ?? []} msg={msg} />
 
           {/* 识图描述（DESIGN §22）：描述是异步回来的，晚于气泡本身出现 */}
           <VisionNotes msg={msg} />

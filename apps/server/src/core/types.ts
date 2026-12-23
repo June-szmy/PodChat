@@ -53,7 +53,11 @@ export interface MessageBody {
   external?: { keyId: string; agentId: string; trigger: 'none' | 'round' };
   /** 外部写入的幂等键（§4.4.1）：同 agent + 同 chat 最近 200 条里命中就返回旧消息。 */
   clientMsgId?: string;
-  attachments?: { blob: string; name?: string; mime?: string; size?: number; extUploadId?: string }[];
+  /**
+   * ★ v1.17.4（5a）：`path` 只由 agent `send_file` / 长回复兜底落库（虚拟路径 `self/…` `shared/…` `extra/…`）；
+   *   用户上传 / 旧消息没有就是没有 —— 不回填、不按 name 猜。
+   */
+  attachments?: { blob: string; name?: string; mime?: string; size?: number; extUploadId?: string; path?: string }[];
   /**
    * 图片描述（DESIGN §22，v0.7）。由识图模型看一次写回来，和 `text` 并列。
    * ★ 它**不进 FTS 索引、不进 L2/L3 记忆**：这是模型转述，可信度低于用户原话。

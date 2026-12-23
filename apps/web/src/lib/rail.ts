@@ -51,8 +51,17 @@ export const CONTENT_DEFAULT = 520;
 export const CONTENT_MIN = 380;
 export const CONTENT_MAX = 820;
 
-/** 侧栏里正在看什么；null = 停在级 0（导航） */
-export type RailContent = { kind: 'memory'; agentId: string } | { kind: 'preview'; path: string; agent?: string } | null;
+/**
+ * 侧栏里正在看什么；null = 停在级 0（导航）。
+ *
+ * ★ v1.17.4（5a）：四型冻结 —— `preview` 只表示虚拟路径原文件（失效直提示「原文件已删除」，**没有 fallback**）；
+ *   `blob-preview` 是发送时 blob 快照，只看某条消息的某个附件下标（绑定产生它的消息）。
+ */
+export type RailContent =
+  | { kind: 'memory'; agentId: string }
+  | { kind: 'preview'; path: string; agent?: string }
+  | { kind: 'blob-preview'; messageId: string; index: number; name?: string }
+  | null;
 
 /**
  * 侧栏的页签。
@@ -182,5 +191,6 @@ export function railToggleText(open: boolean): string {
 export function railTitle(c: RailContent, agentName?: string): string {
   if (!c) return '';
   if (c.kind === 'memory') return `${agentName ?? 'Agent'} 的记忆`;
+  if (c.kind === 'blob-preview') return c.name || '文件';
   return c.path.split('/').pop() ?? '文件';
 }

@@ -426,7 +426,8 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               roundToken: null,
               body: {
                 text: f.name,
-                attachments: [{ blob, name: f.name, mime: f.mime, size: f.bytes }],
+                // ★ v1.17.4（5a）：send_file 的虚拟路径一并落库，附件卡点击优先看原路径当前文件
+                attachments: [{ blob, name: f.name, mime: f.mime, size: f.bytes, path: f.path }],
               } as never,
             });
             if (fileMsgId) {

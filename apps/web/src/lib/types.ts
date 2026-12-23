@@ -60,6 +60,11 @@ export interface Attachment {
   name?: string;
   mime?: string;
   size?: number;
+  /**
+   * ★ v1.17.4（5a）：只有 agent `send_file` / 长回复兜底落库的附件有虚拟路径；
+   *   用户上传 / 旧消息没有就是没有（不按名字猜、不回填）。
+   */
+  path?: string;
   /** 只有图片有；非图片走 file 卡片 */
   image?: boolean;
   /** 前端算出来的展示尺寸（可选，避免抖动） */

@@ -58,7 +58,7 @@ import {
   visibleMessages,
 } from '../../core/repo.js';
 import { isFileError, listDirOp, usageOf, SELF_QUOTA_BYTES, SELF_QUOTA_FILES } from '../../core/files.js';
-import { previewFile, resolveRawFile } from '../../core/preview.js';
+import { previewAttachmentBlob, previewFile, resolveRawFile } from '../../core/preview.js';
 import { readExtraRoots } from '../../core/extrapaths.js';
 import { sharedUsage } from '../../core/shared.js';
 import { pdfCacheStats, clearPdfCache } from '../../core/pdftext.js';
@@ -393,6 +393,59 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
     return r;
   });
 
+  /**
+   * ★ v1.17.4（5a）：附件 blob 预览（只读）。
+   *
+   *   · 只认 message + index + chat：先 getMessage、chat_id 一致、未撤回、下标合法且附件是带 blob 的对象，
+   *     再取该附件的 blob 找落盘文件；任一步不满足一律 404（不泄露 hash 是否存在，也不支持裸 hash 查询）。
+   *   · 复用 previewRateLimited（与 /api/files/preview 同一个 30 次/10 秒窗口；超限 429 + Retry-After: 10，消息照旧）。
+   *   · 判型只认落盘 blob 的实际扩展名（preview.ts previewAttachmentBlob）；不信任前端 name / mime。
+   *   · downloadUrl 指 /api/blobs/<hash>；path 只是来源标识 attachment:<messageId>/<index>，不可给 /api/files/* 用。
+   */
+  app.get<{ Querystring: { message?: string; index?: string; chat?: string } }>('/api/attachments/preview', async (req, reply) => {
+    if (previewRateLimited(String(req.ip ?? ''))) {
+      reply.code(429).header('Retry-After', '10');
+      return { error: '预览请求太频繁了，喘口气再点' };
+    }
+    const q = req.query;
+    const messageId = String(q.message ?? '').trim();
+    const chatId = String(q.chat ?? '').trim();
+    const idxRaw = String(q.index ?? '').trim();
+    const index = /^\d+$/.test(idxRaw) ? Number(idxRaw) : NaN;
+    const msg = messageId ? getMessage(messageId) : null;
+    const atts = msg && Array.isArray(msg.body?.attachments) ? (msg.body.attachments as unknown[]) : [];
+    const att = Number.isSafeInteger(index) && index >= 0 ? atts[index] : undefined;
+    const okAtt =
+      !!msg &&
+      chatId.length > 0 &&
+      msg.chat_id === chatId &&
+      msg.deleted === 0 &&
+      Number.isSafeInteger(index) &&
+      index >= 0 &&
+      !!att &&
+      typeof att === 'object' &&
+      typeof (att as { blob?: unknown }).blob === 'string' &&
+      String((att as { blob: string }).blob).length > 0;
+    if (!okAtt) {
+      reply.code(404);
+      return { error: '附件不存在' };
+    }
+    const r = await previewAttachmentBlob({
+      hash: (att as { blob: string }).blob,
+      path: `attachment:${msg!.id}/${index}`,
+      name: typeof (att as { name?: unknown }).name === 'string' ? (att as { name: string }).name : undefined,
+    });
+    if (!r) {
+      reply.code(404);
+      return { error: '附件不存在' };
+    }
+    if (isFileError(r)) {
+      reply.code(fileErrStatus(r.code));
+      return { error: r.error, code: r.code };
+    }
+    return r;
+  });
+
 
   app.get<{ Querystring: { path?: string; agent?: string; download?: string } }>('/api/files/raw', async (req, reply) => {
     const q = req.query;
@@ -473,9 +526,26 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
 
   // ------------------------------------------------------------ blobs（头像 / 附件）
   app.get<{ Params: { hash: string }; Querystring: { size?: string } }>('/api/blobs/:hash', async (req, reply) => {
-    const { resolveBlob } = await import('../../media/blobs.js');
-    const file = resolveBlob(req.params.hash, req.query.size === 'thumb' ? 'thumb' : 'full');
+    const { resolveBlob, resolveBlobAny } = await import('../../media/blobs.js');
+    const wantThumb = req.query.size === 'thumb';
+    const file = resolveBlob(req.params.hash, wantThumb ? 'thumb' : 'full');
     if (!file) {
+      /**
+       * ★ v1.17.4（5a）additive 兜底：只在 full 且 resolveBlob 未命中时启用。
+       *   send_file 写出的 .html/.svg/无后缀/未知扩展 blob 以前到这里是 404；现在只给**附件下载**：
+       *   application/octet-stream + nosniff + Content-Disposition: attachment，绝不 inline / 不猜 text/html。
+       *   size=thumb、已有后缀白名单命中的路径完全不进这里（既有类型行为 / header 零变化）。
+       */
+      if (!wantThumb) {
+        const any = resolveBlobAny(req.params.hash);
+        if (any) {
+          const dlName = path.basename(any.path).replace(/[^a-zA-Z0-9._-]/g, '_');
+          reply.header('Content-Type', 'application/octet-stream');
+          reply.header('X-Content-Type-Options', 'nosniff');
+          reply.header('Content-Disposition', `attachment; filename="${dlName}"`);
+          return fs.createReadStream(any.path);
+        }
+      }
       reply.code(404);
       return { error: 'blob 不存在' };
     }

@@ -80,6 +80,52 @@ export function resolveBlob(hash: string, size: 'thumb' | 'full'): BlobFile | nu
   return null;
 }
 
+/**
+ * ★ v1.17.4（5a）：附件 blob 的 additive 兜底解析（只用于 full）。
+ *
+ *   为什么要有：`send_file` 按原文件名后缀写 blob（`.html` / `.svg` / 无后缀 / 未知扩展都能写出来），
+ *   但上面 `resolveBlob` 的后缀白名单故意不含它们 → 旧 `/api/blobs/:hash` 与新附件预览都 404。
+ *   这里**不改 resolveBlob 的行为**，只在它返回 null 后，到同样的 blobs/avatars 分片 + 平铺目录里
+ *   按文件名精确匹配 `safe` 或 `safe + '.' + …`；mime 沿用 MIME 表，未知/无后缀 → octet-stream。
+ *   `.html` / `.svg` 不进 MIME 表，绝不会被回成 text/html / image/svg+xml。
+ *
+ *   路径安全：safe 仍是原 `replace(/[^a-zA-Z0-9._-]/g,'')`；原 hash 带路径分隔符或 `..` 直接拒；
+ *   只返回普通文件（目录跳过）。调用方负责把它当**附件下载**（octet-stream + attachment），不能 inline。
+ */
+export function resolveBlobAny(hash: string): BlobFile | null {
+  const hit = resolveBlob(hash, 'full');
+  if (hit) return hit;
+  const raw = String(hash ?? '');
+  if (/[\\/]/.test(raw) || raw.includes('..')) return null;
+  const safe = raw.replace(/[^a-zA-Z0-9._-]/g, '');
+  if (!safe || safe === '.' || safe === '..' || safe.includes('..')) return null;
+  const dirs = ensureDirs();
+  const shard = safe.slice(0, 2);
+  for (const dir of [dirs.blobs, dirs.avatars]) {
+    for (const base of [path.join(dir, shard), dir]) {
+      let names: string[];
+      try {
+        names = fs.readdirSync(base);
+      } catch {
+        continue;
+      }
+      const exact = names.filter((n) => n === safe);
+      const dotted = names.filter((n) => n.startsWith(safe + '.')).sort();
+      for (const name of [...exact, ...dotted]) {
+        const p = path.join(base, name);
+        try {
+          if (!fs.statSync(p).isFile()) continue;
+        } catch {
+          continue;
+        }
+        const ext = path.extname(p).toLowerCase();
+        return { path: p, mime: MIME[ext] ?? 'application/octet-stream' };
+      }
+    }
+  }
+  return null;
+}
+
 export function blobPath(kind: 'blobs' | 'avatars', name: string): string {
   const dirs = ensureDirs();
   return path.join(dirs[kind], name);

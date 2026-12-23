@@ -141,6 +141,8 @@ interface State {
   /** 兼容旧字段：= railContent.kind === 'preview' */
   preview: { path: string; agent?: string } | null;
   openPreview: (path: string, agent?: string) => void;
+  /** ★ v1.17.4（5a）：附件 blob 快照预览（绑定消息 + 下标）；与 openPreview 同一套 rail 状态 */
+  openBlobPreview: (messageId: string, index: number, name?: string) => void;
   closePreview: () => void;
   /** 右栏「文件」抽屉开关 */
   filesOpen: boolean;
@@ -866,7 +868,7 @@ export const useStore = create<State>((set, get) => {
   },
   // ★ v0.21.9：右侧栏（真源是 railContent / railTab，preview / filesOpen 是派生便利字段）
   setRailTab(t) {
-    set({ railTab: t, railOpen: true, railContent: null });
+    set({ railTab: t, railOpen: true, railContent: null, preview: null });
   },
   setRailOpen(v) {
     /**
@@ -882,7 +884,7 @@ export const useStore = create<State>((set, get) => {
     } catch {
       /* 存不进去就算了，不影响这次开关 */
     }
-    set(v ? { railOpen: true } : { railOpen: false, railContent: null });
+    set(v ? { railOpen: true } : { railOpen: false, railContent: null, preview: null });
   },
   openRail(c) {
     /**
@@ -893,11 +895,13 @@ export const useStore = create<State>((set, get) => {
     set((s) => ({
       railContent: c,
       railOpen: true,
-      railTab: c.kind === 'preview' ? 'files' : s.railTab,
+      railTab: c.kind === 'preview' || c.kind === 'blob-preview' ? 'files' : s.railTab,
+      // preview 兼容字段是 railContent 的派生态：只指 path 预览，不把 blob 冒充 path
+      preview: c.kind === 'preview' ? { path: c.path, agent: c.agent } : null,
     }));
   },
   backToNav() {
-    set({ railContent: null });
+    set({ railContent: null, preview: null });
   },
 
   // ★ v0.18：文件预览 / 抽屉 / 插入输入框
@@ -910,14 +914,23 @@ export const useStore = create<State>((set, get) => {
       preview: { path, agent },
     }));
   },
+  openBlobPreview(messageId, index, name) {
+    // ★ v1.17.4（5a）：附件 blob 快照 → 右栏级 1（同一个 railContent/railOpen/railTab 机制，不开新浮层）
+    set((s) => ({
+      railContent: { kind: 'blob-preview', messageId, index, ...(name ? { name } : {}) },
+      railOpen: true,
+      railTab: s.railTab === 'files' ? s.railTab : 'files',
+      preview: null, // preview 兼容字段只表示 path 预览或为空
+    }));
+  },
   closePreview() {
     set({ railContent: null, preview: null });
   },
   setFilesOpen(v) {
-    set(v ? { railTab: 'files', railOpen: true } : { railTab: 'members', railContent: null });
+    set(v ? { railTab: 'files', railOpen: true } : { railTab: 'members', railContent: null, preview: null });
   },
   focusFiles(v) {
-    set({ railTab: 'files', railOpen: true, railContent: null, filesFocus: v });
+    set({ railTab: 'files', railOpen: true, railContent: null, preview: null, filesFocus: v });
   },
   injectComposer(text) {
     set({ composerInject: { text, n: (get().composerInject?.n ?? 0) + 1 } });

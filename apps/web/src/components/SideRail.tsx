@@ -178,13 +178,13 @@ export function SideRail({ inSheet = false, visible = true }: { inSheet?: boolea
         )}
       </div>
 
-      {/* ---- 级 1：记忆 / 预览（互斥，railContent 是单一值） ---- */}
+      {/* ---- 级 1：记忆 / 文件预览（path 或 blob-preview 源；互斥，railContent 是单一值） ---- */}
       {railContent && (
         <div className={styles.content}>
           {railContent.kind === 'memory' ? (
             <MemoryBody agentId={railContent.agentId} />
           ) : (
-            <PreviewBody path={railContent.path} agent={railContent.agent} />
+            <PreviewBody source={railContent} />
           )}
         </div>
       )}

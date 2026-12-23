@@ -904,6 +904,17 @@ export const api = {
     if (chat) qs.set('chat', chat);
     return req<FilePreviewResult>(`/api/files/preview?${qs.toString()}`);
   },
+  /**
+   * ★ v1.17.4（5a）：附件 blob 预览（只读）。
+   *   只认 message + index + chat（服务端校验消息归属 / 未撤回 / 下标，再按落盘 blob 判型）；
+   *   返回与 `FilePreviewResult` 同形（path 是来源标识 `attachment:<messageId>/<index>`，
+   *   downloadUrl 指 `/api/blobs/<hash>`）。不在这里拼裸 hash 查询。
+   */
+  attachmentPreview: (message: string, index: number, chat?: string) => {
+    const qs = new URLSearchParams({ message, index: String(index) });
+    if (chat) qs.set('chat', chat);
+    return req<FilePreviewResult>(`/api/attachments/preview?${qs.toString()}`);
+  },
   /** 原文件地址（图片 src / 下载链接直接用；`<img>` 带不上自定义头，靠 cookie） */
   fileRawUrl: (path: string, agent?: string, download = false) => {
     const qs = new URLSearchParams({ path });

@@ -925,7 +925,8 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
           kind: 'file',
           status: 'done',
           roundToken: null,
-          body: { text: `${rel.split('/').pop()}`, attachments: [{ blob, name: rel.split('/').pop()!, mime: 'text/markdown', size: w.bytes }] } as never,
+          // ★ v1.17.4（5a）：长回复兜底的 file 卡同样带写盘返回的虚拟路径
+          body: { text: `${rel.split('/').pop()}`, attachments: [{ blob, name: rel.split('/').pop()!, mime: 'text/markdown', size: w.bytes, path: w.path }] } as never,
         });
         if (fileMsgId) emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fileMsgId)! });
       } catch {

@@ -11,6 +11,7 @@ import { api, type FileTreeEntry } from '../lib/api.ts';
 import { useStore } from '../lib/store.ts';
 import type { Agent, Chat } from '../lib/types.ts';
 import { DEFAULT_SORT, SORT_KEYS, sortEntries, type SortDir, type SortKey } from '../lib/filesort.ts';
+import { FileActionMenu, fileActionItems, runFileAction, useFileActionsLocal } from './FileActionMenu.tsx';
 import styles from './FilesPanel.module.css';
 
 function fmtBytes(n: number): string {
@@ -39,7 +40,6 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
   const [truncated, setTruncated] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState('');
   /**
    * ★ v0.24.0：排序偏好存本地 —— 纯视图偏好，不占服务端字段（换台设备重新选一次无所谓）。
    *   四键 + 升降序，目录永远在前（见 lib/filesort.ts）。
@@ -64,16 +64,10 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
       /* ignore */
     }
   };
-  /** 右键菜单 / 手机上的「⋯」共用一份 */
-  const [menu, setMenu] = useState<{ x: number; y: number; path: string; entry: FileTreeEntry } | null>(null);
-  /** ★ 评审小嘎：没有这个标记，「打开/定位」没法灰掉，只能点了才 403 */
-  const [isLocal, setIsLocal] = useState(false);
-  useEffect(() => {
-    api
-      .healthLocal()
-      .then((h) => setIsLocal(!!h.local))
-      .catch(() => setIsLocal(false));
-  }, []);
+  /** 右键菜单 / 手机上的「⋯」共用一份；trigger 用于菜单关闭后还焦点 */
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string; entry: FileTreeEntry; trigger: HTMLElement | null } | null>(null);
+  /** ★ 评审小嘎：没有这个标记，「打开/定位」没法灰掉，只能点了才 403（v1.17.4 5b：与附件卡共用同一个 hook） */
+  const isLocal = useFileActionsLocal();
 
   // 切会话：agent 跟着换，目录回到根
   useEffect(() => {
@@ -123,16 +117,6 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
 
   const crumbs = dir ? dir.split('/').filter(Boolean) : [];
 
-  async function copyPath(p: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(p);
-      setCopied(p);
-      setTimeout(() => setCopied(''), 1200);
-    } catch {
-      /* 剪贴板不可用就算了 */
-    }
-  }
-
   /** 排序后的列表：目录永远在前（纯函数在 lib/filesort.ts，验收直接 import） */
   const sorted = useMemo(() => sortEntries(entries, sort.key, sort.dir), [entries, sort]);
   /** 只有 self/ 才需要 agent 参数（shared/extra 由服务端自己解析） */
@@ -144,25 +128,6 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
       await fn();
     } catch (e) {
       setErr((e as Error).message);
-    }
-  }
-  /**
-   * 删除：进回收站 + 二次确认。
-   * ★ 评审小克：正在预览的文件被删掉时，预览面板要跟着关 —— 不然那边一直转圈报错。
-   */
-  async function removeEntry(path: string, entry: FileTreeEntry): Promise<void> {
-    if (!window.confirm(`删除「${entry.name}」？会移进回收站。`)) return;
-    setBusy(true);
-    setErr('');
-    try {
-      await api.fileDelete(path, agentParam());
-      const rc = useStore.getState().railContent;
-      if (rc?.kind === 'preview' && rc.path === path) useStore.getState().closePreview();
-      load();
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
     }
   }
   /**
@@ -284,7 +249,7 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
               className={styles.row}
               onContextMenu={(ev) => {
                 ev.preventDefault();
-                setMenu({ x: ev.clientX, y: ev.clientY, path, entry: e });
+                setMenu({ x: ev.clientX, y: ev.clientY, path, entry: e, trigger: ev.currentTarget });
               }}
             >
               <button
@@ -311,7 +276,7 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
                   title="更多（右键菜单同款）"
                   onClick={(ev) => {
                     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-                    setMenu({ x: r.left, y: r.bottom, path, entry: e });
+                    setMenu({ x: r.left, y: r.bottom, path, entry: e, trigger: ev.currentTarget });
                   }}
                 >
                   ⋯
@@ -334,56 +299,39 @@ export function FilesPanel({ chat, agents }: { chat: Chat; agents: Agent[] }) {
         })}
       </div>
 
-      {/* 右键菜单 / 手机上的「⋯」共用这一份；本机专用项在这里就灰掉 */}
+      {/* 右键菜单 / 手机上的「⋯」共用这一份（v1.17.4 5b：与附件卡同一份 FileActionMenu） */}
       {menu && (
-        <>
-          <div
-            className={styles.menuOverlay}
-            onClick={() => setMenu(null)}
-            onContextMenu={(ev) => {
-              ev.preventDefault();
-              setMenu(null);
-            }}
-          />
-          <div
-            className={styles.menu}
-            role="menu"
-            style={{ left: Math.min(menu.x, Math.max(8, window.innerWidth - 168)), top: Math.min(menu.y, Math.max(8, window.innerHeight - 220)) }}
-          >
-            {menu.entry.kind === 'file' && (
-              <button className={styles.menuItem} onClick={() => { setMenu(null); if (root === 'self') openPreview(menu.path, agentId); else openPreview(menu.path); }}>
-                预览
-              </button>
-            )}
-            <button
-              className={styles.menuItem}
-              disabled={!isLocal}
-              title={isLocal ? '' : '只在跑 PodChat 那台电脑上有效'}
-              onClick={() => { setMenu(null); void act(() => api.fileOpen(menu.path, agentParam())); }}
-            >
-              打开（系统默认软件）
-            </button>
-            <button
-              className={styles.menuItem}
-              disabled={!isLocal}
-              title={isLocal ? '' : '只在跑 PodChat 那台电脑上有效'}
-              onClick={() => { setMenu(null); void act(() => api.fileReveal(menu.path, agentParam())); }}
-            >
-              打开文件位置
-            </button>
-            <button className={styles.menuItem} onClick={() => { setMenu(null); void copyPath(menu.path); }}>
-              复制路径
-            </button>
-            <button className={styles.menuItem} onClick={() => { setMenu(null); injectComposer(menu.path); }}>
-              塞进输入框
-            </button>
-            {root !== 'extra' && (
-              <button className={styles.menuItem} onClick={() => { const m = menu; setMenu(null); void removeEntry(m.path, m.entry); }}>
-                删除（进回收站）
-              </button>
-            )}
-          </div>
-        </>
+        <FileActionMenu
+          x={menu.x}
+          y={menu.y}
+          ariaLabel="文件操作"
+          returnFocusTo={menu.trigger}
+          items={fileActionItems({
+            surface: 'files',
+            path: menu.path,
+            entryKind: menu.entry.kind,
+            allowDelete: root !== 'extra',
+            isLocal,
+          })}
+          onClose={() => setMenu(null)}
+          onPick={(id) => {
+            const m = menu;
+            setMenu(null);
+            setErr('');
+            if (id === 'delete') setBusy(true);
+            void runFileAction(id, {
+              surface: 'files',
+              isLocal,
+              path: m.path,
+              name: m.entry.name,
+              agent: agentParam(),
+              onError: setErr,
+              onDeleted: load,
+            }).finally(() => {
+              if (id === 'delete') setBusy(false);
+            });
+          }}
+        />
       )}
       {truncated && <div className={styles.hint}>只列了前 500 项 —— 进具体目录再看，或者用搜索。</div>}
       <div className={styles.foot}>共 {total} 项{root === 'self' ? ' · 只读浏览' : ''}</div>
