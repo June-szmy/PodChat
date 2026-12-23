@@ -68,7 +68,7 @@ for (let i = 0; i < 150; i++) {
 }
 
 try {
-  ok('服务起来（新库 schema 14）', ready?.schema?.version === 14, JSON.stringify(ready?.schema?.version));
+  ok('服务起来（新库 schema 15）', ready?.schema?.version === 15, JSON.stringify(ready?.schema?.version));
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
 
   // ---------------------------------------------------------------- ① 总开关 / 认证

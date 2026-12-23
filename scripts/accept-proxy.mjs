@@ -860,16 +860,16 @@ async function main() {
       const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
       const health = await api('/api/health');
       ok(
-        `#29 版本三处 ${APP_VERSION} / schema 14 / 本进程 health 对得上`,
+        `#29 版本三处 ${APP_VERSION} / schema 15 / 本进程 health 对得上`,
         typeof APP_VERSION === 'string' &&
           /^\d+\.\d+\.\d+/.test(APP_VERSION) &&
           pkg.version === APP_VERSION &&
           lock.version === APP_VERSION &&
           lock.packages?.['']?.version === APP_VERSION &&
-          SCHEMA_VERSION === 14 &&
+          SCHEMA_VERSION === 15 &&
           health.status === 200 &&
           health.body?.version === APP_VERSION &&
-          health.body?.schema?.version === 14,
+          health.body?.schema?.version === 15,
         JSON.stringify({ APP_VERSION, pkg: pkg.version, health: health.body?.version, schema: health.body?.schema?.version }),
       );
     }

@@ -129,7 +129,7 @@ const lastRead = async (chatId) => ((await ext('/api/ext/chats')).body?.chats ??
 
 try {
   const ready = await startServer();
-  ok('服务起来（schema 14）', ready?.schema?.version === 14, String(ready?.schema?.version));
+  ok('服务起来（schema 15）', ready?.schema?.version === 15, String(ready?.schema?.version));
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
   await api('/api/external/channel', { method: 'PUT', ...json({ enabled: true }) });
   openDb();

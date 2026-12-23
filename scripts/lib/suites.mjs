@@ -239,6 +239,8 @@ export const SUITES = [
   { name: 'v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档）', file: 'scripts/accept-ext-image.mjs', tsx: true },
   // ★ v1.17.0：web_fetch 本地直连 · 强公网护栏 + 本地抓取 + 就绪口径/设置页（by 知鱼）
   { name: 'v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页）', file: 'scripts/accept-web-fetch-local.mjs', tsx: true },
+  // ★ v1.17.2（#4 + #1）：messages.completed_at（schema v15）+ 历史消息时间戳进上下文
+  { name: 'v1.17.2 消息完成时刻与历史时间戳（v14→v15 迁移 / 终态注入时钟 COALESCE / gate·brake·error / retry·continue / DTO·ext·预览 / formatPromptMessage / 原文窗预算）', file: 'scripts/accept-message-time.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

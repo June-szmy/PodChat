@@ -120,7 +120,7 @@ const extChatOf = async (key, chatId) => {
 let ready = null;
 try {
   ready = await startServer();
-  ok('服务起来（schema 14）', ready?.schema?.version === 14, JSON.stringify(ready?.schema?.version));
+  ok('服务起来（schema 15）', ready?.schema?.version === 15, JSON.stringify(ready?.schema?.version));
   await api('/api/unlock', { method: 'POST', ...json({ passphrase: 'podchat-smoke' }) });
   await api('/api/__mock__/clear', { method: 'POST', body: '{}' });
   // ★ 外部通道总开关默认关：不开的话所有 /api/ext/* 都是 403 EXT_CHANNEL_OFF
@@ -392,12 +392,12 @@ try {
     db.close();
     return Number(n.n);
   })();
-  ok('v13 库升级后 schema = 14', again2?.schema?.version === 14, JSON.stringify(again2?.schema?.version));
+  ok('v13 库升级后 schema = 15', again2?.schema?.version === 15, JSON.stringify(again2?.schema?.version));
   ok('★ 升级后数据一条不少（消息数不变）', msgAfter === msgBefore, `${msgBefore} → ${msgAfter}`);
   ok('★ 老群 created_by 全 NULL（不回填）', (await chatById(chat7))?.created_by === null);
   await stopServer();
   const third = await startServer();
-  ok('★ migrate 再跑一遍不报错（幂等），schema 仍是 14', third?.schema?.version === 14, JSON.stringify(third?.schema?.version));
+  ok('★ migrate 再跑一遍不报错（幂等），schema 仍是 15', third?.schema?.version === 15, JSON.stringify(third?.schema?.version));
 } catch (e) {
   ok('脚本自身没炸', false, String(e?.stack ?? e).slice(0, 400));
 } finally {
