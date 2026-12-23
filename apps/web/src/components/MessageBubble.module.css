@@ -16,6 +16,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* v1.17.3 #3：hover 浮层定位基准（绝对定位，不占布局） */
+  position: relative;
 }
 
 .nameLine {
@@ -285,6 +287,54 @@
   color: var(--text-dim);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/**
+ * ★ v1.17.3（#3）：气泡悬停 / 键盘 focus 的完整日期时间浮层。
+ *
+ *   - 绝对定位在 `.main` 上缘右侧，不占布局高度、不产生跳动；
+ *   - 默认透明 + pointer-events:none，不挡点击气泡 / 表情 / 附件；
+ *   - 鼠标移入行或键盘焦点进入（focus-within）才显示；
+ *   - 自己发的行（row.mine）仍在主列右缘，方向翻转也靠右。
+ *   - 触屏不依赖 hover：右下角常驻 `.time` 始终可读（title / aria-label 带完整时间）。
+ */
+.hoverTime {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-main);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--text-sub);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 0.12s ease;
+}
+
+.row:hover .hoverTime,
+.row:focus-within .hoverTime {
+  opacity: 1;
+}
+
+.row.mine .hoverTime {
+  right: 0;
+  left: auto;
+}
+
+/* ★ v1.17.3 手测修正：用户气泡 / 没有昵称行的纯表情 — 贴在上缘之外 3px，
+   避免把完整时间压在气泡首行正文或表情图右上角；不参与布局，仍靠 row:hover / focus-within 显示。 */
+.hoverTimeAbove {
+  top: auto;
+  bottom: calc(100% + 3px);
+  right: 0;
 }
 
 .ticks {

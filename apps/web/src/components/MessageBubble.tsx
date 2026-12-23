@@ -18,7 +18,33 @@ import { judgeAttachments, imageHint } from '../lib/attachments.ts';
 import { currentVisionMode, modeProducesDescriptions, peekVisionMode, type VisionMode } from '../lib/visionState.ts';
 import { estimateContinueTokens, formatTokenEstimate } from '../lib/continuecost.ts';
 import { askSelectionPrompt, messageActions, toMarkdown } from '../lib/messageActions.ts';
+import { displayedAt, fmtClock, fmtFullTime } from '../lib/messageTime.ts';
 import styles from './MessageBubble.module.css';
+
+/**
+ * ★ v1.17.3（#3）：气泡时间浮层与常驻时间（普通气泡 / kind='sticker' / stickerOnly 三条路径共用）。
+ *
+ *   - HoverTime：只输出绝对定位的 `.hoverTime` 文本（完整 YYYY-MM-DD HH:MM:SS）。
+ *     默认透明、不占布局、pointer-events:none；由 `.row:hover` / `.row:focus-within` 显示。
+ *     aria-hidden：屏幕阅读器读下面 `.time` 的 aria-label 即可，避免重复朗读。
+ *     ★ v1.17.3 手测修正：`above=true` 时贴在 `.main` 上缘之外 3px（用户气泡 / 没有昵称行的纯表情），
+ *       不再压住气泡首行正文或表情图右上角；有昵称行的气泡仍放在昵称行右侧空白处（top:0）。
+ *   - MessageTimeText：右下角常驻 `.time`，文本 HH:MM:SS；title / aria-label 为完整时间。
+ *     tabIndex=0 让纯表情（没有气泡可聚焦）也能用键盘 focus 触发 focus-within 浮层。
+ */
+export function HoverTime({ at, above = false }: { at: number; above?: boolean }) {
+  return <span className={above ? `${styles.hoverTime} ${styles.hoverTimeAbove}` : styles.hoverTime} aria-hidden="true">{fmtFullTime(at)}</span>;
+}
+
+export function MessageTimeText({ msg }: { msg: Message }) {
+  const at = displayedAt(msg);
+  const full = fmtFullTime(at);
+  return (
+    <span className={styles.time} title={full} aria-label={full} tabIndex={0}>
+      {fmtClock(at)}
+    </span>
+  );
+}
 
 /** ★ v0.21：识图档位的人话标签 */
 function visionModeLabel(m: 'off' | 'vlm' | 'self' | 'both'): string {
@@ -151,18 +177,6 @@ function VisionNotes({ msg }: { msg: Message }) {
       )}
     </div>
   );
-}
-
-export function fmtTime(ts: number): string {
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-
-export function fmtHoverTime(ts: number): string {
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 function usageLine(u: Message['usage'], tier?: Message['body']['tier']): string {
@@ -362,6 +376,7 @@ export function MessageBubble({ msg, showName }: Props) {
       <div className={`${styles.row} ${mine ? styles.mine : ''}`}>
         {!mine && <Avatar agent={agent} size={28} />}
         <div className={styles.main}>
+          <HoverTime at={displayedAt(msg)} above={mine || !showName} />
           {!mine && showName && (
             <div className={styles.nameLine}>
               <span className={styles.name}>{agent?.name ?? msg.senderId}</span>
@@ -375,6 +390,9 @@ export function MessageBubble({ msg, showName }: Props) {
               {text}
             </span>
           )}
+          <div className={styles.footer}>
+            <MessageTimeText msg={msg} />
+          </div>
         </div>
         {mine && <Avatar size={28} isUser name={me.name} blob={me.avatar ?? null} />}
       </div>
@@ -393,6 +411,7 @@ export function MessageBubble({ msg, showName }: Props) {
       <div className={`${styles.row} ${mine ? styles.mine : ''}`}>
         {!mine && <Avatar agent={agent} size={28} />}
         <div className={styles.main}>
+          <HoverTime at={displayedAt(msg)} above={mine || !showName} />
           {!mine && showName && (
             <div className={styles.nameLine}>
               <span className={styles.name}>{agent?.name ?? msg.senderId}</span>
@@ -403,6 +422,9 @@ export function MessageBubble({ msg, showName }: Props) {
             {stickerOnly.map((s) => (
               <img key={s.id} className={styles.sticker} src={`/api/blobs/${s.thumb || s.blob}`} alt={s.label} title={s.label} loading="lazy" />
             ))}
+          </div>
+          <div className={styles.footer}>
+            <MessageTimeText msg={msg} />
           </div>
         </div>
         {mine && <Avatar size={28} isUser name={me.name} blob={me.avatar ?? null} />}
@@ -529,6 +551,7 @@ export function MessageBubble({ msg, showName }: Props) {
     >
       {!mine && <Avatar agent={agent} size={28} />}
       <div className={styles.main}>
+        <HoverTime at={displayedAt(msg)} above={mine || !showName} />
         {!mine && showName && (
           <div className={styles.nameLine}>
             <span className={styles.name}>{agent?.name ?? msg.senderId}</span>
@@ -840,7 +863,7 @@ export function MessageBubble({ msg, showName }: Props) {
                 停止生成
               </button>
             )}
-            <span className={styles.time} title={fmtHoverTime(msg.createdAt)}>{fmtTime(msg.createdAt)}</span>
+            <MessageTimeText msg={msg} />
             {mine && <span className={styles.ticks}>✓✓</span>}
           </div>
         </div>

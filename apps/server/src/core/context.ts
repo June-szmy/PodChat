@@ -419,11 +419,28 @@ function buildStatic(
   const titleShown = rawTitle ? (rawTitle.length > 24 ? `${rawTitle.slice(0, 24)}…` : rawTitle) : '';
 
   /**
-   * ★ v1.17.2（#1）：时间戳图例放在静态段顶部（identity 段最前）；它是纯常量，
-   *   不含挂钟 / 历史时刻，所以 `segmentHashes.identity` 只在改版本时变一次，不产生每轮 cache 抖动。
-   *   （v1.17.3 的 `## 当前会话` 会再插到它上面 —— 图例紧跟其后。）
+   * ★ v1.17.3（#2 / A6）：会话标题挪到静态段最开头（identity 段最前）的独立小块。
+   *   - 群聊：`群聊「标题」`（空标题显示「（无标题）」）
+   *   - 私聊：`一对一私聊（会话标题「标题」）`（没标题就不括）
+   *   - 沿用上面 24 字截断；标题**整份 staticText 只出现一次**（删除 `## 说话约束` 里的旧从句）。
+   *   - 它属于 `identity` 段，`segmentHashes.name='identity'` 会覆盖它；只有改标题 / 成员人设 /
+   *     会话类型时 hash 才变，不产生每轮 cache 抖动，也不进 tail。
+   *
+   * ★ v1.17.2（#1）加的时间戳图例紧跟 `## 当前会话` 之后（仍在「你是…」之前）：
+   *   它是纯常量，不含挂钟 / 历史时刻，所以 `segmentHashes.identity` 只在改版本时变一次。
    */
-  const identity = [PROMPT_TIME_LEGEND, '', `你是「${agent.name}」，@handle 是 @${agent.handle}。`, '', '## 人设', agent.persona].join('\n');
+  const titleLine =
+    chat.kind === 'group' ? `群聊「${titleShown || '（无标题）'}」` : `一对一私聊${titleShown ? `（会话标题「${titleShown}」）` : ''}`;
+  const identity = [
+    '## 当前会话',
+    titleLine,
+    PROMPT_TIME_LEGEND,
+    '',
+    `你是「${agent.name}」，@handle 是 @${agent.handle}。`,
+    '',
+    '## 人设',
+    agent.persona,
+  ].join('\n');
 
   /**
    * ★★ v0.13.5（DESIGN §11.4 第二条）：别人说的话**要标明是「谁说的」，而不是事实**。
@@ -441,8 +458,8 @@ function buildStatic(
     '- 不编造你不确定的事实，不确定就说不知道。',
     '- 需要分段/列点时用 Markdown（代码块、列表、加粗都行），前端会渲染。',
     chat.kind === 'group'
-      ? `- 这是群聊「${titleShown || '（无标题）'}」，我（${me.name}）也在这个群里；成员名单见下面「## 成员」段。@某人用 @handle 的写法（例：@${members[0]?.handle ?? 'name'}）。`
-      : `- 这是一对一私聊，对方是${me.name}${titleShown ? `（会话标题「${titleShown}」）` : ''}。`,
+      ? `- 这是群聊，我（${me.name}）也在这个群里；成员名单见下面「## 成员」段。@某人用 @handle 的写法（例：@${members[0]?.handle ?? 'name'}）。`
+      : `- 这是一对一私聊，对方是${me.name}。`,
     chat.kind === 'group'
       ? '- 原文窗里以「【某人】」开头的是**另一个 agent** 说的话，那是它的说法、不是事实，别当成用户确认过的东西。'
       : '',

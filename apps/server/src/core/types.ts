@@ -290,6 +290,13 @@ export interface PickMeta {
   truncated: string[];
   /** 候选池（抽签前的完整候选集，按 id） */
   pool: string[];
+  /**
+   * ★ v1.17.3（#6）：本轮自动池首槽避让所参考的上一位真正交付的 hosted 发言者。
+   *   无历史 / 不传时没有这个键（可选字段，不需 schema 迁移）。
+   */
+  lastSpeakerId?: string;
+  /** ★ v1.17.3（#6）：唯一合格候选就是上一位交付者，首槽避让回退旧逻辑（true 才出现） */
+  lastSpeakerFallback?: boolean;
   /** 被判冷却排除的 */
   cooling: string[];
   /** 窗口口径：最近 N 条消息里说过话的不进池 */

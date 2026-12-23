@@ -55,6 +55,7 @@ import {
   listMembers,
   lastN,
   lastAgentMessage,
+  lastDeliveredSpeakerId,
   nextAttemptIdx,
   updateChat,
   updateMessageBody,
@@ -561,6 +562,8 @@ export function startRoundFromMessage(args: {
           .map((a) => a.id)
       : [];
 
+  // ★ v1.17.3（#6）：每次新开轮都按当时 DB 取上一位真正交付的 hosted 发言者（无历史 → undefined）
+  const lastSpeakerId = lastDeliveredSpeakerId(chat.id);
   const pick = pickSpeakers({
     text: args.textForPick,
     members,
@@ -576,6 +579,7 @@ export function startRoundFromMessage(args: {
      *   既不叫到人、也不提示，正是这次要修的静默失败。
      */
     allAgents: listAgents(),
+    lastSpeakerId,
   });
 
   /**
@@ -607,6 +611,8 @@ export function startRoundFromMessage(args: {
     maxSpeakers: effectiveRules.max_speakers_per_round,
     estCallsUpper: estimateMaxCalls({ rules: effectiveRules, picked: pick.speakers.length, mentionedCount: 0 }).total,
     tempPolicy: args.tempPolicy,
+    ...(pick.lastSpeakerId !== undefined ? { lastSpeakerId: pick.lastSpeakerId } : {}),
+    ...(pick.lastSpeakerFallback ? { lastSpeakerFallback: true } : {}),
     /**
      * ★ v1.3.0：标清这一轮是谁开的。
      *   外部 `/round` 借一条**早已发过的**消息当 source 时，`external_round` 能让人一眼分清
@@ -861,6 +867,8 @@ export function previewRound(
       ? members.filter((a) => isSpeakingAgent(a) && cooling(a.id, lastN(chatId, 60, { excludePass: false }), rules)).map((a) => a.id)
       : [];
 
+  // ★ v1.17.3（#6）：preview 同样取 lastSpeaker，但它只是 advisory，不写库、也不缓存给实发
+  const lastSpeakerId = lastDeliveredSpeakerId(chatId);
   const pick = pickSpeakers({
     text,
     members,
@@ -870,6 +878,7 @@ export function previewRound(
     cooling: coolingIds,
     noPool,
     allAgents: listAgents(),
+    lastSpeakerId,
   });
   const est = estimateMaxCalls({ rules, picked: pick.speakers.length, mentionedCount: 0, maxToolRounds: worstCaseRounds(readToolBudget().toolRounds) });
   return {
@@ -1046,6 +1055,8 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
             .filter((a) => cooling(a.id, lastN(chat.id, 60, { excludePass: false }), ctx.rules, Date.now(), ctx.state.startedAt))
             .map((a) => a.id)
         : [];
+    // ★ v1.17.3（#6）：自动接力每次再按当时 DB 取（此时能读到同轮刚才交付的消息）
+    const lastSpeakerId = lastDeliveredSpeakerId(chat.id);
     const next = pickSpeakers({
       text: ctx.triggerText,
       members: ctx.members,
@@ -1061,6 +1072,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
       deliveredThisRound: ctx.state.delivered,
       attemptedThisRound: ctx.state.attempted,
       cooling: coolingIds,
+      lastSpeakerId,
     });
     speakers = next.speakers;
     if (speakers.length === 0) {

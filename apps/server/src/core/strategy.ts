@@ -270,6 +270,16 @@ export interface PickResult {
   poolIds?: string[];
   /** 窗口里被排除的（最近说过话的） */
   spokeRecently?: string[];
+  /**
+   * ★ v1.17.3（#6）：上一位真正交付的 hosted agent 发言者。
+   *   调用方从 DB 取；不传 = 旧行为（不出现这个键）。
+   */
+  lastSpeakerId?: string;
+  /**
+   * ★ v1.17.3（#6）：eligible 里只有上一位交付者一个候选，首槽避让回退旧逻辑时为 true。
+   *   只在回退时出现。
+   */
+  lastSpeakerFallback?: boolean;
 }
 
 /**
@@ -305,6 +315,11 @@ export function pickSpeakers(args: {
   noPool?: boolean;
   /** 全库 agent：用来区分「@ 的人不存在」和「@ 的人不在本群」（v0.10.1） */
   allAgents?: Agent[];
+  /**
+   * ★ v1.17.3（#6）：上一位真正交付的 hosted agent 发言者（调用方每次按当时 DB 重取）。
+   *   只影响自动池的第一个槽位；不传 = 旧行为。
+   */
+  lastSpeakerId?: string;
 }): PickResult {
   const { text, members, window: win, rules, roundSeed } = args;
   const spoken = new Set(args.spokenThisRound ?? []);
@@ -335,6 +350,7 @@ export function pickSpeakers(args: {
     poolMode: rules.pool_mode,
     invalidMentions: parsed.invalid,
     mentionAll: parsed.all,
+    ...(args.lastSpeakerId !== undefined ? { lastSpeakerId: args.lastSpeakerId } : {}),
   };
 
   /**
@@ -498,7 +514,38 @@ export function pickSpeakers(args: {
    *     `weightedSampleWithoutReplacement` 拿到池子会自己按 `u^(1/w)` 重排，
    *     外面怎么排都没用。必须分桶：先只在「说得最少」那档里抽，不够再往下一档补。
    */
-  const picked = bucketSampleByCount(weighted, want, (a) => deliveredOf(a.id), rng);
+  /**
+   * ★ v1.17.3（#6）抽签首槽避让：**只约束自动选人的第一个槽位**，不改池。
+   *   - 仅当 head 为空（没有显式 @）、want > 0、lastSpeakerId 在 eligible 里才生效；
+   *   - 首槽从「去掉 lastSpeaker」的 firstPool 里按原分桶/权重抽；
+   *   - 再把抽中者从 restPool 移除（**保留 lastSpeaker**）后补齐 want-1 人 → 允许上一位再入后位；
+   *   - firstPool 为空（唯一合格候选就是上一位）→ 回退原逻辑并标 lastSpeakerFallback；
+   *   - lastSpeaker 不在 eligible（权重 0 / cooling / cap / 窗口挡住）→ 完全走旧逻辑，不开后门。
+   *   pool / eligible / 权重 / want 都不减员。
+   */
+  const lastSpeakerId = args.lastSpeakerId;
+  const avoidLast =
+    head.length === 0 &&
+    want > 0 &&
+    lastSpeakerId !== undefined &&
+    eligible.some((a) => a.id === lastSpeakerId);
+  let picked: typeof weighted;
+  let lastSpeakerFallback = false;
+  if (avoidLast) {
+    const firstPool = weighted.filter((a) => a.id !== lastSpeakerId);
+    if (firstPool.length > 0) {
+      const first = bucketSampleByCount(firstPool, 1, (a) => deliveredOf(a.id), rng);
+      const firstId = first[0]!.id;
+      const restPool = weighted.filter((a) => a.id !== firstId);
+      const rest = bucketSampleByCount(restPool, want - 1, (a) => deliveredOf(a.id), rng);
+      picked = [...first, ...rest];
+    } else {
+      lastSpeakerFallback = true;
+      picked = bucketSampleByCount(weighted, want, (a) => deliveredOf(a.id), rng);
+    }
+  } else {
+    picked = bucketSampleByCount(weighted, want, (a) => deliveredOf(a.id), rng);
+  }
 
   const speakers = [...head, ...picked.map((p) => p.id)].slice(0, rules.max_speakers_per_round);
   /**
@@ -534,6 +581,7 @@ export function pickSpeakers(args: {
     truncatedMentions: truncated.length > 0 ? truncated : undefined,
     poolIds: pool.map((a) => a.id),
     spokeRecently: [...spokeRecently],
+    ...(lastSpeakerFallback ? { lastSpeakerFallback: true } : {}),
   };
 }
 

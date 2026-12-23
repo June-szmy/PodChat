@@ -18,6 +18,7 @@
 //   用户扫菜单时前几项是安全的，最后一项才是不可逆的。
 
 import type { Message } from './types.ts';
+import { displayedAt } from './messageTime.ts';
 
 export interface MenuAction {
   /** 稳定 id（验收断言顺序与存在性用它，不靠文案） */
@@ -154,7 +155,9 @@ export function askSelectionPrompt(selectionText: string, senderName: string): s
  *   ★ 为什么不带 `#` 标题：粘到别人的文档里会打乱他们的标题层级。
  */
 export function toMarkdown(msg: Message, senderName: string): string {
-  const d = new Date(msg.createdAt);
+  // ★ v1.17.3（#3）：agent 答句取回答完成时刻（completedAt ?? createdAt），其它消息取 createdAt。
+  //   格式保持不变：YYYY-MM-DD HH:MM（本地时区）。
+  const d = new Date(displayedAt(msg));
   const p = (n: number) => String(n).padStart(2, '0');
   const when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   return `**${senderName}** · ${when}\n\n${msg.body?.text ?? ''}`;

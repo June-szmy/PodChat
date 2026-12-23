@@ -3,6 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { getDb } from '../db/index.js';
+import { isDeliveredMessage } from './brakes.js';
 import { ftsLiteral } from './fts.js';
 import { ulid } from './ulid.js';
 import type {
@@ -1730,6 +1731,40 @@ export function lastAgentMessage(chatId: string, agentId: string): Message | nul
     )
     .get(chatId, agentId) as unknown as MessageRow | undefined;
   return row ? toMessage(row) : null;
+}
+
+/**
+ * ★ v1.17.3（#6）：最近一条「真正发出去」的 hosted agent 可见消息的发送者。
+ *
+ *   lastSpeaker 的定义不是「最后一条 agent 行」也不是「最后被抽中的人」：
+ *   - 必须 sender_kind='agent'、agents.kind='hosted'、deleted=0；
+ *   - 必须 isDeliveredMessage() 为真（status='done'，且 text 正文非空 / sticker/file/image）——
+ *     user / external / pass / tool_result / system_note / queued / streaming /
+ *     error / aborted / 撤回 / 空正文都自然忽略；
+ *   - 按 seq DESC 取第一条满足者；无历史（或空会话）→ undefined，不排除任何人。
+ *
+ *   ★ 判据复用 isDeliveredMessage()，不在 SQL 里另写一份 JSON 判据；
+ *     SQL 只做粗筛（hosted join / deleted / status / kind），真正的「算不算交付」交给同一个函数。
+ */
+export function lastDeliveredSpeakerId(chatId: string): string | undefined {
+  const rows = getDb()
+    .prepare(
+      `SELECT m.* FROM messages m
+         JOIN agents a ON a.id = m.sender_id
+        WHERE m.chat_id = ?
+          AND m.sender_kind = 'agent'
+          AND m.deleted = 0
+          AND a.kind = 'hosted'
+          AND m.status = 'done'
+          AND m.kind IN ('text','sticker','file','image')
+        ORDER BY m.seq DESC`,
+    )
+    .all(chatId) as unknown as MessageRow[];
+  for (const row of rows) {
+    const m = toMessage(row);
+    if (isDeliveredMessage(m)) return m.sender_id ?? undefined;
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------- 未读 / 置顶
