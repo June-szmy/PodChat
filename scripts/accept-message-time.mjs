@@ -792,14 +792,26 @@ await step(17, 'renderMessageText 直接调用无时间戳；左侧 created_at �
     stamps[8].left < stamps[7].right;
   const st = String(ctxAsm.staticText ?? '');
   const legendOK = st.includes(LEGEND) && st.includes('开始 → 完成') && st.indexOf(LEGEND) >= 0 && st.indexOf(LEGEND) < st.indexOf('## 人设');
-  // segmentHashes.name='identity' 必须覆盖顶部图例；同一 chat 再装一次静态段 / hash 不变（没有把挂钟塞进静态段）
+  // segmentHashes.name='identity' 必须覆盖顶部 `## 当前会话` 块里的标题与图例（v1.17.3 起图例紧跟标题）；
+  // 同一 chat 再装一次静态段 / hash 不变（没有把挂钟塞进静态段）
   let identityHashOK = false;
   try {
     const segs = ctxmod.staticSegments(repo.getAgent(agentA.id), repo.getChat(ctxChat.id), [repo.getAgent(agentA.id), repo.getAgent(agentB.id)]);
     const idSeg = segs.find((s) => s.name === 'identity');
     const ctxIdentity = ctxAsm.segmentHashes.find((h) => h.name === 'identity');
     const expectedHash = idSeg ? crypto.createHash('sha256').update(idSeg.text, 'utf8').digest('hex').slice(0, 16) : '';
-    identityHashOK = !!idSeg && idSeg.text.startsWith(LEGEND) && idSeg.text.includes(LEGEND) && !!ctxIdentity && ctxIdentity.hash === expectedHash;
+    const headAt = idSeg ? idSeg.text.indexOf('## 当前会话') : -1;
+    const legendAt = idSeg ? idSeg.text.indexOf(LEGEND) : -1;
+    const personaAt = idSeg ? idSeg.text.indexOf('## 人设') : -1;
+    identityHashOK =
+      !!idSeg &&
+      idSeg.text.startsWith('## 当前会话') &&
+      headAt >= 0 &&
+      legendAt > headAt &&
+      legendAt < personaAt &&
+      Array.from(idSeg.text.matchAll(/^## 当前会话$/gm)).length === 1 &&
+      !!ctxIdentity &&
+      ctxIdentity.hash === expectedHash;
   } catch {
     identityHashOK = false;
   }

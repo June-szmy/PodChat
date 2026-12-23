@@ -721,7 +721,9 @@ try {
     const stickerIdx = bubbleSrc.indexOf("if (msg.kind === 'sticker')");
     const stickerOnlyIdx = bubbleSrc.indexOf('if (stickerOnly && stickerOnly.length > 0)');
     const stickerBranch = bubbleSrc.slice(stickerIdx, stickerOnlyIdx);
-    const stickerOnlyBranch = bubbleSrc.slice(stickerOnlyIdx, stickerOnlyIdx + 900);
+    // ★ v1.17.3：stickerOnly 分支新增了 HoverTime / 常驻时间（#3），源码窗口从 900 放宽到 1600，
+    //   让下面同一句「右侧用户 Avatar」仍能在分支内找到（不是放宽断言，判据逐字未变）。
+    const stickerOnlyBranch = bubbleSrc.slice(stickerOnlyIdx, stickerOnlyIdx + 1600);
     const avatarSnip = '{mine && <Avatar size={28} isUser name={me.name} blob={me.avatar ?? null} />}';
     const onReconnectBlock = storeSrc.slice(storeSrc.indexOf('onReconnect:'), storeSrc.indexOf('onReconnect:') + 400);
     const refreshStoreBlock = storeSrc.slice(storeSrc.indexOf('async refreshStore()'), storeSrc.indexOf('async refreshStore()') + 450);
@@ -877,30 +879,34 @@ try {
   {
     const bubbleSrc = readFile('apps/web/src/components/MessageBubble.tsx');
     const cssSrc = readFile('apps/web/src/components/MessageBubble.module.css');
+    const { fmtClock, fmtFullTime } = await import('../apps/web/src/lib/messageTime.ts');
     const { toMarkdown } = await import('../apps/web/src/lib/messageActions.ts');
 
-    const fmtTimeMatch = bubbleSrc.match(/export function fmtTime\(ts: number\): string \{([\s\S]*?)\n\}/);
-    const fmtHoverMatch = bubbleSrc.match(/export function fmtHoverTime\(ts: number\): string \{([\s\S]*?)\n\}/);
-    const runFmtTime = fmtTimeMatch ? new Function('ts', fmtTimeMatch[1].replace(/\(n:\s*number\)/g, '(n)')) : () => '';
-    const runFmtHover = fmtHoverMatch ? new Function('ts', fmtHoverMatch[1].replace(/\(n:\s*number\)/g, '(n)')) : () => '';
-
     const sampleTs = new Date(2026, 0, 5, 3, 4, 9).getTime();
-    const tMain = runFmtTime(sampleTs);
-    const tHover = runFmtHover(sampleTs);
-    const mdOut = toMarkdown({ createdAt: sampleTs, body: { text: 'hello' } }, '测试员');
+    const earlierTs = new Date(2026, 0, 4, 23, 58, 0).getTime();
+    const tMain = fmtClock(sampleTs);
+    const tFull = fmtFullTime(sampleTs);
+    const mdOut = toMarkdown({ senderKind: 'user', createdAt: sampleTs, body: { text: 'hello' } }, '测试员');
+    const mdAgent = toMarkdown(
+      { senderKind: 'agent', createdAt: earlierTs, completedAt: sampleTs, body: { text: 'hello' } },
+      '测试员',
+    );
     const timeCssBlock = cssSrc.slice(cssSrc.indexOf('.time {'), cssSrc.indexOf('.time {') + 160);
 
     ok(
-      '14. P4-fmtTime 输出 HH:MM:SS（03:04:09），fmtHoverTime 输出 MM-DD HH:MM:SS（01-05 03:04:09 不含年份）挂在 title，.time 含 white-space: nowrap，且 messageActions.ts 保持 YYYY-MM-DD HH:MM',
+      '14. P4-v1.17.3 新口径：fmtClock 输出 HH:MM:SS（03:04:09），fmtFullTime 输出 YYYY-MM-DD HH:MM:SS（2026-01-05 03:04:09，含年份）供 title/悬停；旧的 fmtHoverTime 无年份格式已移除；.time 含 white-space: nowrap；复制 Markdown 仍 YYYY-MM-DD HH:MM 且 agent 用 displayedAt(completedAt)',
       tMain === '03:04:09' &&
-        tHover === '01-05 03:04:09' &&
-        !tHover.includes('2026') &&
-        bubbleSrc.includes('title={fmtHoverTime(msg.createdAt)}>{fmtTime(msg.createdAt)}') &&
+        tFull === '2026-01-05 03:04:09' &&
+        tFull.includes('2026') &&
+        bubbleSrc.includes('fmtFullTime') &&
+        !bubbleSrc.includes('fmtHoverTime') &&
         timeCssBlock.includes('white-space: nowrap') &&
         timeCssBlock.includes('font-variant-numeric: tabular-nums') &&
         mdOut.includes('2026-01-05 03:04') &&
-        !mdOut.includes('03:04:09'),
-      JSON.stringify({ tMain, tHover, mdOut }),
+        !mdOut.includes('03:04:09') &&
+        mdAgent.includes('2026-01-05 03:04') &&
+        !mdAgent.includes('2026-01-04 23:58'),
+      JSON.stringify({ tMain, tFull, mdOut, mdAgent: mdAgent.split('\n')[0] }),
     );
   }
 } finally {

@@ -241,6 +241,9 @@ export const SUITES = [
   { name: 'v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页）', file: 'scripts/accept-web-fetch-local.mjs', tsx: true },
   // ★ v1.17.2（#4 + #1）：messages.completed_at（schema v15）+ 历史消息时间戳进上下文
   { name: 'v1.17.2 消息完成时刻与历史时间戳（v14→v15 迁移 / 终态注入时钟 COALESCE / gate·brake·error / retry·continue / DTO·ext·预览 / formatPromptMessage / 原文窗预算）', file: 'scripts/accept-message-time.mjs', tsx: true },
+  // ★ v1.17.3 批 1（#2 + #3）：标题置顶 + 气泡悬停 / 纯表情时间 UX
+  { name: 'v1.17.3 批 1 消息 UX（fmtClock/fmtFullTime/displayedAt / 三渲染路径常驻时间与 hover 浮层 / CSS 可见性 / 按天分组回归 / 标题置顶·只一次·图例·hash·tail）', file: 'scripts/accept-message-ux.mjs', tsx: true },
+  { name: 'v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成）', file: 'scripts/accept-last-speaker.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
