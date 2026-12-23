@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.3**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.4**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知理 · 2026-12-23（沿用知鱼整理版）
+
+## v1.17.4 · 2026-12-23
+
+文件消息卡：聊天窗口非图片附件卡从新标签打开 blob 改为点击进右栏预览（有 path 的 agent 文件看原路径当前内容、顶部标「原文件（可能已更新）」，原路径失效只显示「原文件已删除」、不降级看发送时快照；无 path 的用户上传 / 旧消息走 blob 快照预览）；新增只读 `GET /api/attachments/preview`（消息 / 下标 / 群绑定，共享 preview 限流，校验失败统一 404，只按落盘扩展名判型，无后缀 / `.html` / `.svg` 只给下载），`resolveBlobAny` 与旧 `/api/blobs/:hash` 仅 full 的 additive 安全下载兜底，`trimIncompleteUtf8Tail` 修 64KiB 截断碎字；5b 新增共用 `FileActionMenu`，聊天文件卡右键 / 500ms 长按 / 键盘菜单给预览 / 打开（系统默认软件）/ 打开文件位置 / 复制路径 / 塞进输入框、无删除，blob-only 仅预览 / 下载，`!isLocal` 时打开与打开文件位置禁用并提示「只在跑 PodChat 那台电脑上有效」，FilesPanel 原有删除（进回收站）保留；修复手测 B-1（同 path 预览已打开时再点同一张卡不重读盘），修后手测 8/8 场景 + 23/23 步骤；新增 `accept-file-preview` 18 项（5a 16 / 5b 2），全量 **160 套 / 4993 项**；schema 仍 v15；待发布（未打包）。
 
 ## v1.17.3 · 2026-12-23
 

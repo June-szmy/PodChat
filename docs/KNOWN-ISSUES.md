@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 159 套 / 4975 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 160 套 / 4993 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -461,11 +461,27 @@
 
 ---
 
+## 二·二十八、v1.17.4 新增的边界（2026-12-23 · by 知理）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **无 path 的旧消息 / 用户上传只走 blob 快照，不回填、不猜路径** | 用户 Composer / `/api/upload` 上传与旧消息保持无 `path`；点开走 `openBlobPreview(messageId, index, name?)` → `GET /api/attachments/preview` 只看发送时落盘的 blob（不是原路径）；即使 `name` 长得像 `self/…` 也只当显示名；带 `path` 的只有新产生的 agent `send_file` / 长回复兜底 file 卡，点开看原路径当前内容并在顶部标「原文件（可能已更新）」；旧附件不按名字猜路径、不回填 `path` | PLAN v3 冻结口径：`path` 是 agent 发送时落下的真实虚拟路径；猜路径可能指向别人的文件或另一个内容 |
+| 2 | **`/api/attachments/preview` 统一 404 + 共享 preview 限流 + `path` 只是来源标识 + 不信任前端 name / mime** | 先 `previewRateLimited(req.ip)`（与 `/api/files/preview` 同窗口 30 次 / 10 秒，超限 429 + `Retry-After: 10`），再验 `message` / 非空 `chat` 且匹配 / `deleted===0` / `index` 严格十进制非负整数 / `attachments[index]` 为对象且有非空 `blob`；任一不满足或 blob 文件缺失统一 404 `{error:'附件不存在'}`（不泄露 hash、不支持裸 hash 查询）；成功响应的 `path` 是 `attachment:<messageId>/<index>` 来源标识（不能拿去 `/api/files/*`），`downloadUrl` 指 `/api/blobs/<hash>`；只按落盘实际扩展名判型（PDF 抽文本、图片 ≤10MB → image、`TEXT_EXTS` 前 64KiB、`.html` / `.svg` / 无后缀 / 未知扩展名 → fail-closed `binary` 只给下载）；缺 blob 文件也 404；`chat` 必填 | hash 存在性与消息成员校验不对外区分；前端 `name` / `mime` 可伪造；失败请求也计入共享限流（既有口径） |
+| 3 | **`resolveBlobAny` 的 additive 兜底只在 `/api/blobs/:hash` 的 full 模式且原 `resolveBlob` 为 null 时生效** | 旧 `/api/blobs/:hash` 对原本可解析类型**逐字节 / 逐 header 不变**（含 immutable）；只有 `size !== 'thumb'` 且 `resolveBlob` 返回 null 才用 `resolveBlobAny` 找落盘：200 `application/octet-stream` + `X-Content-Type-Options: nosniff` + `Content-Disposition: attachment; filename="<safe>"`，**不 inline、不设 immutable、无 `Cache-Control`**；`size=thumb` 不进兜底仍 404；都找不到仍原样 404；`.html` / `.svg` 不在 MIME 表、只下载；新端点找落盘是 `resolveBlob ?? resolveBlobAny`，`resolveBlob` 本身行为未改 | `send_file` 能写出白名单外的 blob，旧路径 404 死链会让 PLAN #10 的 binary + 下载做不到；兜底只开放安全下载，绝不开放 inline / HTML 执行面 |
+| 4 | **`trimIncompleteUtf8Tail` 只在 64KiB 截断时剪 UTF-8 多字节序列的残缺尾字节；GBK 截断沿用旧行为** | `readHeadText` 仅 `truncated` 时丢掉末尾落在 UTF-8 多字节序列中间的字节，避免 `U+FFFD` 碎字（旧实现会把半个汉字解成替换符，实测末尾 `aa�`）；完整文件与未截断行为不变；GBK 截断沿用旧行为未改；共享 `previewFile` 的文本边界同样受益（`accept-preview` 29/29 仍绿） | 中文边界不碎字；只做 UTF-8 的最小边界修正，不改编码探测与 GBK 路径 |
+| 5 | **只有 path 失效白名单转「原文件已删除」，其它错误照常原样显示** | A7 仅 `not_found` / `is_dir` / `path_outside` / `invalid_path`（HTTP 400 / 404 且 `body.code` 命中）→ 右栏只显示「原文件已删除」且不渲染下载脚；429 / 401 / 403 / 成员校验 / `encoding_unknown` / `binary` / `pdf_*` 等显示原错误；blob 源永不 gone；`gone` 后不降级调 `/api/attachments/preview`、不展示发送时快照 | 六月 v3 定 A7：原路径失效直提示，不降级快照；限流 / 鉴权是另一类错误，不伪装成文件没了 |
+| 6 | **`isLocal` 是模块级缓存，整页只探一次 `/api/health`，失败按 `false`** | `useFileActionsLocal()` 首次渲染 `false`（SSR 同），mount 后按 `api.healthLocal()`；缓存 Promise 整个页面生命周期只探一次，首次失败本页不再重试到刷新（正常 `/api/health` 不会失败）；不新增 store 字段；`!isLocal` 时聊天卡与 FilesPanel 的「打开（系统默认软件）」「打开文件位置」disabled + title「只在跑 PodChat 那台电脑上有效」，执行器也直接 no-op；复制路径 / 塞进输入框 / 删除（FilesPanel）仍可用；blob-only 菜单不受影响 | 每条带附件消息各打一次 health 太吵；`health.local` 公开端点正常很少失败，接受「失败本页按 false 到刷新」的简化 |
+| 7 | **无 path 附件（blob-only）的右键只有两点：预览 / 下载** | 无禁用伪造项、无 hint、无删除；下载走同源 `<a download>` → `/api/blobs/<hash>`，不带 `download=1`，落盘内容与 blob 一致（隔离手测：`user-note.txt` 89 B 落盘一致） | 没有 path 就没有打开 / 定位 / 复制路径 / 塞进输入框的对象，也不该伪造禁用项；删除只属于 FilesPanel |
+| 8 | **手测残余未验（不写成绿）** | 未手测：图片 / PDF / binary 的 path 预览；图片附件 blob 预览（走灯箱，不是文件卡）；shared / extra 的 path 聊天卡；「复制路径」「打开」「打开文件位置」的实际点击（只验菜单状态与禁用）；触摸长按、键盘 Shift+F10 / ContextMenu（仅源码结构 + 纯函数，未真机 / 真实按键）；真实局域网（用 CDP 加 `X-Forwarded-For` 模拟 `!isLocal`）；「预览同时开着再从 FilesPanel 删除」同时态（桌面单栏 UI 不可达，unit 级真 store 验了）；回收站 UI（产品无此页，按隔离 `.trash` 验）。另未单独验：OS ACL「不可读」场景；`accept-file-preview` 的 429 / 401 / 403 classify 走 stub；旧 `/api/blobs` additive 兜底无 `Cache-Control` 头（按最小头实现） | 手测（隔离 2351 实例 + 独立 headless Chrome，未写 live）修后 8/8 核心场景、23/23 步骤 PASS；这些残余只由自动断言 / 纯函数 / 源码结构或既有口径覆盖，无真实浏览器 / 真机验证 |
+| 9 | **遗留清理点（无功能影响）** | `FilesPanel.module.css` 的旧 `.menuOverlay` / `.menu` / `.menuItem` 现无引用但未删；`attachmentOpenTarget` 与 `FileActionMenu.isAttachmentActionPath` 的 `/^(self\|shared\|extra)\//` 同规则两处（5a 函数未改）；`useFileActionsLocal` 的缓存见上条 | 最小改动、不删未验证样式；两处规则同值由 `accept-file-preview` #17 / #18 验证，后续可收成一个 helper |
+
+---
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 159 套 / 4975 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「159 套 / 4975 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 160 套 / 4993 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「160 套 / 4993 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
