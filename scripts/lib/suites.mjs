@@ -244,6 +244,8 @@ export const SUITES = [
   // ★ v1.17.3 批 1（#2 + #3）：标题置顶 + 气泡悬停 / 纯表情时间 UX
   { name: 'v1.17.3 批 1 消息 UX（fmtClock/fmtFullTime/displayedAt / 三渲染路径常驻时间与 hover 浮层 / CSS 可见性 / 按天分组回归 / 标题置顶·只一次·图例·hash·tail）', file: 'scripts/accept-message-ux.mjs', tsx: true },
   { name: 'v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成）', file: 'scripts/accept-last-speaker.mjs', tsx: true },
+  // ★ v1.17.4 #5 整套：5a（path 落库 / 只读预览 / 右栏四态 / 点击进右栏 / A7）+ 5b（共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only / FilesPanel 删除回归）
+  { name: 'v1.17.4 文件卡整套（5a：path 落库 / 附件只读预览与 fail-closed / 右栏四态与点击进右栏 / A7 失效直提示；5b：共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only 只有预览+下载 / FilesPanel 删除回归）', file: 'scripts/accept-file-preview.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

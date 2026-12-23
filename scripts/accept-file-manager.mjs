@@ -69,13 +69,15 @@ ok('默认排序是名称升序', DEFAULT_SORT.key === 'name' && DEFAULT_SORT.di
 
 console.log('\n--- ② 面板接线 ---');
 const panel = read('apps/web/src/components/FilesPanel.tsx');
+// ★ v1.17.4 5b：菜单动作（isLocal 禁用 / 删除 confirm + 关匹配预览）搬进共用 FileActionMenu，断言指向新位置（判据不变）
+const fileActionMenu = read('apps/web/src/components/FileActionMenu.tsx');
 ok('★★ 列表用 sortEntries 排（不是原样渲染）', /sortEntries\(entries, sort\.key, sort\.dir\)/.test(panel), '');
 ok('★ 排序偏好存 localStorage', panel.includes("'podchat.files.sort'"), '');
 ok('★★ 有「..」上一级（固定首行、dir 非空才出现）', /dir !== '' && \([\s\S]{0,600}\.\./.test(panel), '');
 ok('★ 面包屑可点（crumbs.map + setDir）', /crumbs\.map[\s\S]{0,300}setDir\(crumbs\.slice/.test(panel), '');
 ok('★ 右键菜单 + 手机「⋯」共用一份 state', /onContextMenu=\{\(ev\) =>/.test(panel) && panel.includes('setMenu({'), '');
-ok('★★ 打开/定位按 isLocal 灰掉（不是点了才 403）', /disabled=\{!isLocal\}/.test(panel), '');
-ok('★ 删除有二次确认，删完关掉同名预览', /window\.confirm/.test(panel) && /rc\?\.kind === 'preview' && rc\.path === path/.test(panel), '');
+ok('★★ 打开/定位按 isLocal 灰掉（不是点了才 403）', /disabled:\s*!spec\.isLocal/.test(fileActionMenu), '');
+ok('★ 删除有二次确认，删完关掉同名预览', /window\.confirm/.test(fileActionMenu) && /rc\?\.kind === 'preview' && rc\.path === path/.test(fileActionMenu), '');
 ok('★ Backspace 只在列表有焦点时生效', /box\.contains\(document\.activeElement\)/.test(panel), '');
 
 // ---------------------------------------------------------------- ③ md 预览
