@@ -92,4 +92,4 @@
 - **文本预览边界**：64KiB 截断时仅对 UTF-8 末尾不完整多字节序列剪尾，避免 `U+FFFD`；完整文件与 GBK 截断行为不变。
 - **前端**：文件卡从 `<a>` 变 `<button>`，点击进右栏、不再新标签；图片附件灯箱未改。有 path 附件点开看原路径当前文件并标「原文件（可能已更新）」，原路径失效只显示「原文件已删除」、不降级快照；blob 快照预览无该标识。文件卡新增右键 / 长按 / 键盘菜单（有 path 五项无删除；blob-only 两项预览 / 下载）；`!isLocal` 时打开 / 打开位置禁用并给 title；FilesPanel 原有删除（进回收站）保留。
 - **遗留清理点**：`FilesPanel.module.css` 的旧 `.menuOverlay` / `.menu` / `.menuItem` 现无引用但未删；`attachmentOpenTarget` 与 `FileActionMenu.isAttachmentActionPath` 同规则两处（5a 函数未改）；`isLocal` 模块级缓存见 `docs/KNOWN-ISSUES.md` 二·二十八。
-- **发布**：**待发布 —— 未打包、未发版**（六月点头后再打包签名并发布 GitHub release，只挂 zip）。v1.17.2 / v1.17.3 也未打包；`D:\PodChat-remote` 仍停在 `v1.16.1-remote.1`（`3d3f464`），v1.17.0~v1.17.4 合并待六月点头。
+- **发布**：**已打包签名并发布** —— GitHub release `v1.17.4`（只挂 zip；发布目录 `backups\release\v1.17.4\`，zip **80,043,028 B（76.3 MB）/ 3311 文件**，sha256 `e239d0cf5b9551372209255659a373932fb329377b34b08c22dad885c2bed020`，签名 + 哈希校验通过，便携包验收 33/33）。v1.17.2 / v1.17.3 未单独打包、已含在本包；`D:\PodChat-remote` 仍停在 `v1.16.1-remote.1`（`3d3f464`），v1.17.0~v1.17.4 合并待六月点头。
