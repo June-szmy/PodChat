@@ -31,7 +31,8 @@ const ok = (name, cond, detail = '') => {
 };
 
 const { adapterFor } = await import('../apps/server/src/providers/index.ts');
-const { AnthropicNativeAdapter, parseAnthropicMaxTokensLimit } = await import('../apps/server/src/providers/anthropic.ts');
+const { AnthropicNativeAdapter, buildAnthropicBody, parseAnthropicMaxTokensLimit } = await import('../apps/server/src/providers/anthropic.ts');
+const { makeSystemMessage } = await import('../apps/server/src/providers/types.ts');
 const { OpenAiCompatAdapter } = await import('../apps/server/src/providers/openai.ts');
 const { runStreamHop } = await import('../apps/server/src/core/turn/stream-hop.ts');
 const { runToolLoop } = await import('../apps/server/src/core/turn/tool-loop.ts');
@@ -192,6 +193,85 @@ try {
       '3.2 extra.promptCache=false 时 system 与 tools 均不带 cache_control',
       !req2.body.system?.[0]?.cache_control && !req2.body.tools?.some((t) => 'cache_control' in t),
       JSON.stringify({ system: req2.body.system, tools: req2.body.tools }),
+    );
+
+    // 3.3–3.5 v1.17.6：systemParts 静/动态分块 cache_control 精确控制与空块过滤
+    const splitSysMsg = makeSystemMessage('静态规则前缀', '动态会话摘要');
+    const builtSplit = buildAnthropicBody(
+      {
+        model: 'claude-sonnet-4-6',
+        messages: [splitSysMsg, { role: 'user', content: 'split cache' }],
+        tools: TOOLS,
+      },
+      baseCfg(),
+    ).body;
+    const countBreakpoints = (b) => {
+      let n = 0;
+      for (const s of b.system ?? []) if (s?.cache_control) n += 1;
+      for (const t of b.tools ?? []) if (t?.cache_control) n += 1;
+      for (const m of b.messages ?? []) {
+        if (Array.isArray(m?.content)) {
+          for (const blk of m.content) if (blk?.cache_control) n += 1;
+        }
+      }
+      return n;
+    };
+    const bpCount = countBreakpoints(builtSplit);
+    ok(
+      '3.3 systemParts 拆 2 块时仅 system[0] 带 cache_control: ephemeral，system[1] 不带，总断点数 <= 4',
+      Array.isArray(builtSplit.system) &&
+        builtSplit.system.length === 2 &&
+        builtSplit.system[0]?.text === '静态规则前缀' &&
+        builtSplit.system[0]?.cache_control?.type === 'ephemeral' &&
+        builtSplit.system[1]?.text === '动态会话摘要' &&
+        !('cache_control' in builtSplit.system[1]) &&
+        bpCount <= 4,
+      JSON.stringify({ system: builtSplit.system, bpCount }),
+    );
+
+    const builtSplitOff = buildAnthropicBody(
+      {
+        model: 'claude-sonnet-4-6',
+        messages: [splitSysMsg, { role: 'user', content: 'split cache off' }],
+        tools: TOOLS,
+      },
+      baseCfg({ promptCache: false }),
+    ).body;
+    ok(
+      '3.4 systemParts 在 promptCache=false 时 system[0]/[1] 与 tools 均不带 cache_control',
+      Array.isArray(builtSplitOff.system) &&
+        builtSplitOff.system.length === 2 &&
+        !('cache_control' in builtSplitOff.system[0]) &&
+        !('cache_control' in builtSplitOff.system[1]) &&
+        countBreakpoints(builtSplitOff) === 0,
+      JSON.stringify({ system: builtSplitOff.system }),
+    );
+
+    const builtBlankDyn = buildAnthropicBody(
+      {
+        model: 'claude-sonnet-4-6',
+        messages: [
+          {
+            role: 'system',
+            content: '静态规则前缀',
+            systemParts: [
+              { text: '静态规则前缀', cache: true },
+              { text: '   \n\t  ', cache: false },
+            ],
+          },
+          { role: 'user', content: 'blank dynamic' },
+        ],
+        tools: TOOLS,
+      },
+      baseCfg(),
+    ).body;
+    ok(
+      '3.5 systemParts 中的空白动态块被自动过滤，不向 Anthropic 发空 text block',
+      Array.isArray(builtBlankDyn.system) &&
+        builtBlankDyn.system.length === 1 &&
+        builtBlankDyn.system[0]?.text === '静态规则前缀' &&
+        builtBlankDyn.system[0]?.cache_control?.type === 'ephemeral',
+      JSON.stringify({ system: builtBlankDyn.system }),
     );
   }
 

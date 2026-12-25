@@ -10,7 +10,20 @@ import * as repo from '../apps/server/src/core/repo.ts';
 import * as ctx from '../apps/server/src/core/context.ts';
 import * as memory from '../apps/server/src/core/memory.ts';
 import * as tools from '../apps/server/src/core/tools.ts';
+import { FILE_TOOLS } from '../apps/server/src/core/filetools.ts';
+import { WEB_TOOLS } from '../apps/server/src/core/websearch.ts';
 import * as publish from '../apps/server/src/core/publish.ts';
+import { writeVisionConfig } from '../apps/server/src/core/vision.ts';
+import {
+  makeSystemMessage,
+  appendSystemDynamic,
+  updateSystemDynamic,
+  renderSystemText,
+} from '../apps/server/src/providers/types.ts';
+import { buildAnthropicBody } from '../apps/server/src/providers/anthropic.ts';
+import { toApiMessages } from '../apps/server/src/providers/openai.ts';
+import { buildGeminiBody } from '../apps/server/src/providers/gemini.ts';
+import { toOllamaMessages } from '../apps/server/src/providers/ollama.ts';
 import { resolveExportTarget } from '../apps/web/src/lib/timeline.ts';
 import {
   shouldInterceptBubbleContextMenu,
@@ -286,6 +299,203 @@ console.log('\n--- #8 v1.17.4 三处小清理 ---');
     '★ #8 probeIsLocal 首次 reject 返回 false 后不锁死，第二次 resolve 返回 true 且成功后保持缓存',
     r1 === false && r2 === true && r3 === true && calls === 2,
     `r1=${r1}, r2=${r2}, r3=${r3}, calls=${calls}`,
+  );
+}
+
+// ---------------------------------------------------------------- #4：21 个工具描述与静态表情清单瘦身
+console.log('\n--- #4 21 个工具描述与静态表情清单瘦身 ---');
+{
+  const allTools = [...tools.MEMORY_TOOLS, ...FILE_TOOLS, ...WEB_TOOLS];
+  let descChars = 0;
+  let paramChars = 0;
+  for (const t of allTools) {
+    descChars += (t.description ?? '').length;
+    const props = t.parameters?.properties ?? {};
+    for (const p of Object.values(props)) {
+      if (p && typeof p === 'object' && typeof p.description === 'string') {
+        paramChars += p.description.length;
+      }
+    }
+  }
+  const totalChars = descChars + paramChars;
+  ok(
+    '★ #4 21 个工具完整保留且总字数（desc + params）< 2600',
+    allTools.length === 21 && totalChars < 2600,
+    `count=${allTools.length}, desc=${descChars}, params=${paramChars}, total=${totalChars}`,
+  );
+
+  const viewImg = FILE_TOOLS.find((t) => t.name === 'view_image');
+  const viDesc = viewImg?.description ?? '';
+  ok(
+    '★ #4 view_image.description < 220 字且保留关键提示',
+    viDesc.length > 0 && viDesc.length < 220 && viDesc.includes('占位不等于图不存在') && viDesc.includes('不带 message_id 调'),
+    `len=${viDesc.length}`,
+  );
+
+  // 造 35 张表情，验证静态段 tail + omitted 字节 < 360 B、紧凑括号且保留动态总数与 list_stickers
+  const db = getDb();
+  const stkAgent = repo.insertAgent({ name: '表情瘦身探针', handle: 'ux_stk_probe', persona: '人设。' });
+  const stkChat = repo.insertChat({ kind: 'dm', title: '表情瘦身测试', members: [stkAgent.id] });
+  const now = Date.now();
+  const insStk = db.prepare(
+    'INSERT INTO stickers (id, blob, thumb, label, aliases_json, scope, owner_id, uses, last_used_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+  );
+  for (let i = 0; i < 35; i += 1) {
+    const aliases = i === 0 ? ['暗中观察', '偷看'] : [];
+    insStk.run(`uxstk-${String(i).padStart(3, '0')}`, `blob-ux-${i}`, null, `瘦身表情${i}`, JSON.stringify(aliases), 'global', null, 0, null, now + i);
+  }
+  const stkRes = ctx.assemble({
+    agent: repo.getAgent(stkAgent.id),
+    chat: repo.getChat(stkChat.id),
+    members: [repo.getAgent(stkAgent.id)],
+    caps: { contextWindow: 32000, maxOutput: 4096, vision: false, tools: true, reasoning: false },
+    currentText: '测试表情清单',
+  });
+  const stkIdx = stkRes.staticText.indexOf('## 可用的表情');
+  const stkBlock = stkIdx >= 0 ? stkRes.staticText.slice(stkIdx) : '';
+  const stkLines = stkBlock.split('\n').filter(Boolean);
+  const tailLine = stkLines[1] ?? '';
+  const omittedLine = stkLines.find((l) => l.startsWith('- ……')) ?? '';
+  const tailOmittedBytes = Buffer.byteLength(tailLine + omittedLine, 'utf8');
+  ok(
+    '★ #4 静态表情段 tail + omitted 字节 < 360 B 且保留动态总数、显示成普通文字与 list_stickers',
+    tailOmittedBytes > 0 &&
+      tailOmittedBytes < 360 &&
+      stkBlock.includes('35') &&
+      stkBlock.includes('list_stickers') &&
+      stkBlock.includes('显示成普通文字'),
+    `bytes=${tailOmittedBytes} (tail=${Buffer.byteLength(tailLine, 'utf8')}, omitted=${Buffer.byteLength(omittedLine, 'utf8')})`,
+  );
+  ok(
+    '★ #4 静态表情别名行用紧凑括号（无「也可以叫：」）',
+    stkBlock.includes('- 瘦身表情0（暗中观察、偷看）') && !stkBlock.includes('也可以叫：'),
+    stkLines.slice(2, 5).join(' | '),
+  );
+}
+
+// ---------------------------------------------------------------- #5：System Prompt 静/动态 systemParts 单真源分块与空段省略
+console.log('\n--- #5 System Prompt 静/动态 systemParts 分块与空段省略 ---');
+{
+  const db = getDb();
+  const aSys = repo.insertAgent({ name: '分块探针', handle: 'ux_sys_probe', persona: '系统分块测试人设。' });
+  const aSys2 = repo.insertAgent({ name: '分块同伴', handle: 'ux_sys_probe2', persona: '同伴。' });
+  const dmEmpty = repo.insertChat({ kind: 'dm', title: '空私聊', members: [aSys.id] });
+  const grpEmpty = repo.insertChat({ kind: 'group', title: '空群聊', members: [aSys.id, aSys2.id] });
+  const caps = { contextWindow: 32000, maxOutput: 4096, vision: false, tools: true, reasoning: false };
+
+  const dmEmptyRes = ctx.assemble({
+    agent: repo.getAgent(aSys.id),
+    chat: repo.getChat(dmEmpty.id),
+    members: [repo.getAgent(aSys.id)],
+    caps,
+    currentText: '你好',
+  });
+  const sys0 = dmEmptyRes.messages[0];
+  const sys0Text = renderSystemText(sys0);
+  ok(
+    '★ #5 空私聊 assemble() 省略「## 群共享黑板」「（暂无摘要」且 systemParts.length === 1',
+    sys0?.role === 'system' &&
+      Array.isArray(sys0.systemParts) &&
+      sys0.systemParts.length === 1 &&
+      sys0.systemParts[0]?.cache === true &&
+      !sys0Text.includes('## 群共享黑板') &&
+      !sys0Text.includes('（暂无摘要') &&
+      !sys0Text.includes('## 会话摘要（L2）'),
+    `parts=${sys0?.systemParts?.length}`,
+  );
+
+  const grpEmptyRes = ctx.assemble({
+    agent: repo.getAgent(aSys.id),
+    chat: repo.getChat(grpEmpty.id),
+    members: [repo.getAgent(aSys.id), repo.getAgent(aSys2.id)],
+    caps,
+    currentText: '群里好',
+  });
+  const sysGrp0 = grpEmptyRes.messages[0];
+  const sysGrpText = renderSystemText(sysGrp0);
+  ok(
+    '★ #5 空群聊（无摘要且空黑板）同样省略空占位段，systemParts.length === 1',
+    sysGrp0?.systemParts?.length === 1 && !sysGrpText.includes('## 群共享黑板') && !sysGrpText.includes('（暂无摘要'),
+    `parts=${sysGrp0?.systemParts?.length}`,
+  );
+
+  // 写入会话摘要（含 [图片] 触发【关于图】）验证 2 块且静态块 [0] 与空私聊逐字节一致
+  const dmSess = repo.activeSession(dmEmpty.id);
+  db.prepare('UPDATE sessions SET summary = ? WHERE id = ?').run('12-26 讨论了系统提示缓存分块，还发过 [图片 demo.png]。', dmSess.id);
+  writeVisionConfig({ mode: 'self' });
+  const dmWithSumRes = ctx.assemble({
+    agent: repo.getAgent(aSys.id),
+    chat: repo.getChat(dmEmpty.id),
+    members: [repo.getAgent(aSys.id)],
+    caps,
+    currentText: '继续聊',
+  });
+  const sys2 = dmWithSumRes.messages[0];
+  ok(
+    '★ #5 有摘要与【关于图】时 systemParts.length === 2，[0].cache=true、[1].cache=false，且 [0].text 与空私聊逐字节一致',
+    sys2?.systemParts?.length === 2 &&
+      sys2.systemParts[0]?.cache === true &&
+      sys2.systemParts[1]?.cache === false &&
+      sys2.systemParts[0]?.text === sys0.systemParts[0]?.text &&
+      sys2.systemParts[1]?.text.includes('## 会话摘要（L2）') &&
+      sys2.systemParts[1]?.text.includes('【关于图】') &&
+      !sys2.systemParts[1]?.text.includes('## 群共享黑板'),
+    `parts=${sys2?.systemParts?.length}`,
+  );
+
+  // 空私聊仅 [0] 时调 appendSystemDynamic → 按需新建 [1]（cache:false）且 [0] 逐字节不变
+  const origStatic = sys0.systemParts[0].text;
+  appendSystemDynamic(sys0, '## 工具（文本协议）\n文本协议测试');
+  ok(
+    '★ #5 空私聊仅 [0] 时调 appendSystemDynamic 按需新建 [1]（cache:false）且 [0] 逐字节不变',
+    sys0.systemParts.length === 2 &&
+      sys0.systemParts[0].text === origStatic &&
+      sys0.systemParts[0].cache === true &&
+      sys0.systemParts[1].cache === false &&
+      sys0.systemParts[1].text.includes('## 工具（文本协议）') &&
+      sys0.content === renderSystemText(sys0),
+    `parts=${sys0.systemParts.length}`,
+  );
+
+  // updateSystemDynamic 改写后清空 → 删除 [1]（length === 1），[0] 不受影响
+  updateSystemDynamic(sys0, (cur) => cur.replace('文本协议测试', '已更新'));
+  const updatedOk = sys0.systemParts.length === 2 && sys0.systemParts[1].text.includes('已更新') && sys0.systemParts[0].text === origStatic;
+  updateSystemDynamic(sys0, () => '   \n ');
+  ok(
+    '★ #5 updateSystemDynamic 改写 [1] 不碰 [0]，清空后删除 [1]（length === 1）',
+    updatedOk && sys0.systemParts.length === 1 && sys0.systemParts[0].text === origStatic && sys0.content === origStatic,
+    `parts=${sys0.systemParts.length}`,
+  );
+
+  // 经过 appendSystemDynamic / updateSystemDynamic 后，四家 Provider 出站 system 文本与 renderSystemText 逐字节等价
+  const eqMsg = makeSystemMessage('静态主体 A', '动态摘要 B');
+  appendSystemDynamic(eqMsg, '文本协议 C');
+  updateSystemDynamic(eqMsg, (cur) => cur.replace('动态摘要 B', '动态摘要 B2'));
+  const expectedSys = renderSystemText(eqMsg);
+  const anthBody = buildAnthropicBody(
+    { model: 'claude-sonnet-4-6', messages: [eqMsg, { role: 'user', content: 'hi' }] },
+    { id: 'anth', kind: 'anthropic', baseUrl: 'http://127.0.0.1', apiKey: null, extra: {} },
+  ).body;
+  const anthSys = (anthBody.system ?? []).map((b) => b.text).join('\n\n');
+  const oaiSys = toApiMessages([eqMsg, { role: 'user', content: 'hi' }])[0]?.content;
+  const gemBody = buildGeminiBody({ model: 'gemini-2.5-pro', messages: [eqMsg, { role: 'user', content: 'hi' }] });
+  const gemSys = gemBody.systemInstruction?.parts?.[0]?.text;
+  const ollSys = toOllamaMessages([eqMsg, { role: 'user', content: 'hi' }])[0]?.content;
+  ok(
+    '★ #5 经 appendSystemDynamic / updateSystemDynamic 改写后 Anthropic / OpenAI / Gemini / Ollama 与 renderSystemText 逐字节等价',
+    anthSys === expectedSys && oaiSys === expectedSys && gemSys === expectedSys && ollSys === expectedSys,
+    `anth=${anthSys === expectedSys}, oai=${oaiSys === expectedSys}, gem=${gemSys === expectedSys}, oll=${ollSys === expectedSys}`,
+  );
+
+  // 验证 turn.ts 两处改写点均走 helper，无直接 sys.content = 双写
+  const turnSrc = read('apps/server/src/core/turn.ts');
+  const turnCode = turnSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  ok(
+    '★ #5 turn.ts 两处改写点均走 updateSystemDynamic / appendSystemDynamic，无直接 sys.content = 双写',
+    turnCode.includes('updateSystemDynamic(ctx.messages[0]!') &&
+      turnCode.includes('appendSystemDynamic(ctx.messages[0]!') &&
+      !/\bsys\.content\s*=/.test(turnCode),
+    '',
   );
 }
 

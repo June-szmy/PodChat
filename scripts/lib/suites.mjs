@@ -246,8 +246,8 @@ export const SUITES = [
   { name: 'v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成）', file: 'scripts/accept-last-speaker.mjs', tsx: true },
   // ★ v1.17.4 #5 整套：5a（path 落库 / 只读预览 / 右栏四态 / 点击进右栏 / A7）+ 5b（共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only / FilesPanel 删除回归）
   { name: 'v1.17.4 文件卡整套（5a：path 落库 / 附件只读预览与 fail-closed / 右栏四态与点击进右栏 / A7 失效直提示；5b：共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only 只有预览+下载 / FilesPanel 删除回归）', file: 'scripts/accept-file-preview.mjs', tsx: true },
-  // ★ v1.17.5（#1/#2/#3/#6/#7/#8）：提示词柔化去重 / 顶栏导出当前段 / 触屏长按归还原生选字与选区快照 / HTML 导出对齐 / memory_search sourceLabel / v1.17.4 三处清债（by 知鱼）
-  { name: 'v1.17.5 便利性与提示词优化（#1 柔化与防注入合并 / #2 顶栏导出目标段 / #3 触屏选字分流与 clearedAt 选区快照 / #7 memory_search sourceLabel / #8 死样式·正则去重·probeIsLocal 重试）', file: 'scripts/accept-ux-prompt.mjs', tsx: true },
+  // ★ v1.17.5 + v1.17.6（#1–#8）：提示词柔化去重 / 顶栏导出 / 触屏选字分流与选区快照 / memory_search sourceLabel / 清债 / 工具与表情瘦身 / systemParts 单真源静动态分块（by 知鱼）
+  { name: 'v1.17.5/v1.17.6 便利性与提示词优化（#1 柔化去重 / #2 顶栏导出 / #3 触屏选字与选区快照 / #4 工具与表情瘦身 / #5 systemParts 单真源分块与空摘要省略 / #7 sourceLabel / #8 清债）', file: 'scripts/accept-ux-prompt.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
