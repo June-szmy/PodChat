@@ -160,13 +160,18 @@ function toHtml(session: ReturnType<typeof getSession>, chatTitle: string, msgs:
     .map((m) => {
       const mine = m.sender_kind === 'user';
       const name = escapeHtml(senderName(m));
-      const text = escapeHtml(m.body.text).replace(/\n/g, '<br>');
+      const text = escapeHtml(exportBody(m)).replace(/\n/g, '<br>');
       const u = m.usage;
-      const meta = u ? `${escapeHtml(u.model ?? '')} · ${((u.latency_ms ?? 0) / 1000).toFixed(1)}s · in ${u.tokens_in ?? 0} / out ${u.tokens_out ?? 0}` : '';
+      const meta = u
+        ? `${escapeHtml(u.model ?? '')} · ${((u.latency_ms ?? 0) / 1000).toFixed(1)}s · in ${u.tokens_in ?? 0} / out ${u.tokens_out ?? 0}${u.cost ? ` / ¥${u.cost.toFixed(4)}` : ''}`
+        : '';
+      const reasonHtml = m.body.reasoning
+        ? `\n    <details class="reason"><summary>思考过程</summary><div class="reason-body">${escapeHtml(m.body.reasoning).replace(/\n/g, '<br>')}</div></details>`
+        : '';
       return `<div class="row ${mine ? 'mine' : ''}">
   <div class="bubble">
     <div class="name">${name}<span class="meta">${meta}</span></div>
-    <div class="text">${text || '（空）'}</div>
+    <div class="text">${text || '（空）'}</div>${reasonHtml}
     <div class="time">${localTime(m.created_at)}</div>
   </div>
 </div>`;
@@ -188,6 +193,9 @@ h1{font-size:18px;margin:0 0 16px}
 .text{font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
 .time{font-size:11px;color:#AAA;margin-top:4px;text-align:right}
 .summary{max-width:760px;margin:0 0 16px;padding:10px 12px;border-left:3px solid #4D6BFE;background:#fff;font-size:13px;line-height:1.6;color:#555;white-space:pre-wrap}
+.reason{margin-top:6px;font-size:12px;color:#666}
+.reason summary{cursor:pointer;user-select:none}
+.reason-body{margin-top:4px;padding:6px 8px;background:#F7F8FA;border-radius:6px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
 </style></head>
 <body><div class="wrap"><h1>${escapeHtml(chatTitle || '会话')} · ${escapeHtml(s.title)}</h1>
 ${summaryHtml}

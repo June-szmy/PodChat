@@ -8,6 +8,7 @@ import { ContextMenu } from './ContextMenu.tsx';
 import {
   FileActionMenu,
   fileActionItems,
+  isAttachmentActionPath,
   runFileAction,
   useFileActionsLocal,
   type FileActionContext,
@@ -27,6 +28,12 @@ import { currentVisionMode, modeProducesDescriptions, peekVisionMode, type Visio
 import { estimateContinueTokens, formatTokenEstimate } from '../lib/continuecost.ts';
 import { askSelectionPrompt, messageActions, toMarkdown } from '../lib/messageActions.ts';
 import { displayedAt, fmtClock, fmtFullTime } from '../lib/messageTime.ts';
+import {
+  nextBubbleSelectionSnapshot,
+  resolveBubbleSelection,
+  shouldInterceptBubbleContextMenu,
+  type BubbleSelectionSnapshot,
+} from '../lib/bubbleTouch.ts';
 import styles from './MessageBubble.module.css';
 
 /**
@@ -94,9 +101,8 @@ export function attachmentOpenTarget(
   index: number,
   name?: string,
 ): AttachmentOpenTarget {
-  const p = typeof path === 'string' ? path : '';
-  if (/^(self|shared|extra)\//.test(p)) {
-    return { kind: 'preview', path: p, ...(p.startsWith('self/') && msg.senderId ? { agent: msg.senderId } : {}) };
+  if (isAttachmentActionPath(path)) {
+    return { kind: 'preview', path, ...(path.startsWith('self/') && msg.senderId ? { agent: msg.senderId } : {}) };
   }
   return { kind: 'blob-preview', messageId: msg.id, index, ...(name ? { name } : {}) };
 }
@@ -217,6 +223,13 @@ function Attachments({ items, mine, descs, msg }: { items: Attachment[]; mine: b
                 }
                 // Android Chrome 长按会原生补一次 contextmenu：菜单已开着就吞掉这次 touchend（同气泡口径）
                 if (menu) e.preventDefault();
+              }}
+              onTouchCancel={(e) => {
+                e.stopPropagation();
+                if (touchTimer.current) {
+                  window.clearTimeout(touchTimer.current);
+                  touchTimer.current = null;
+                }
               }}
               onKeyDown={(e) => {
                 const isMenuKey = (e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu';
@@ -390,17 +403,29 @@ export function MessageBubble({ msg, showName }: Props) {
    */
   const [menu, setMenu] = useState<{ x: number; y: number; acts: ReturnType<typeof messageActions>; selection: string } | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
-  /** 长按（触摸端）：500ms 后开菜单，移动 > 8px 取消 */
-  const touchTimer = useRef<number | null>(null);
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  /** 最近一次触碰气泡的时刻（仅在 pointerType 缺失时作为触摸 contextmenu 兜底） */
+  const lastTouchAtRef = useRef<number | null>(null);
+  /** 同气泡选区快照（选区保持期永不过期，收起瞬间起算 1500ms 宽限期，防 Android 点 ⋯ 失选） */
+  const selectionSnapRef = useRef<BubbleSelectionSnapshot | null>(null);
 
-  useEffect(
-    () => () => {
-      if (touchTimer.current) window.clearTimeout(touchTimer.current);
-      touchTimer.current = null;
-    },
-    [],
-  );
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const el = bubbleRef.current;
+      if (!el) return;
+      const sel = window.getSelection();
+      const raw = sel && sel.rangeCount > 0 && !sel.isCollapsed ? sel.toString() : '';
+      const inBubble = !!raw.trim() && !!sel && el.contains(sel.getRangeAt(0).commonAncestorContainer);
+      const hasOtherSelection = !!raw.trim() && !inBubble;
+      selectionSnapRef.current = nextBubbleSelectionSnapshot(selectionSnapRef.current, {
+        inBubble,
+        selectedText: inBubble ? raw : '',
+        hasOtherSelection,
+        now: Date.now(),
+      });
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, []);
 
   const mine = msg.senderKind === 'user';
   const agent = agentOf(msg.senderId);
@@ -740,38 +765,13 @@ export function MessageBubble({ msg, showName }: Props) {
             e.preventDefault();
             openMenuFromKeyboard();
           }}
-          onTouchStart={(e) => {
-            const t = e.touches[0];
-            if (!t) return;
-            touchStart.current = { x: t.clientX, y: t.clientY };
-            if (touchTimer.current) window.clearTimeout(touchTimer.current);
-            touchTimer.current = window.setTimeout(() => {
-              touchTimer.current = null;
-              openMenuAt(t.clientX, t.clientY, selectedTextIn(bubbleRef.current));
-            }, 500);
-          }}
-          onTouchMove={(e) => {
-            const t = e.touches[0];
-            const s = touchStart.current;
-            if (!t || !s || !touchTimer.current) return;
-            if (Math.hypot(t.clientX - s.x, t.clientY - s.y) > 8) {
-              window.clearTimeout(touchTimer.current);
-              touchTimer.current = null;
-            }
-          }}
-          onTouchEnd={(e) => {
-            if (touchTimer.current) {
-              window.clearTimeout(touchTimer.current);
-              touchTimer.current = null;
-            }
-            /**
-             * ★ Android Chrome 长按会**原生触发一次 contextmenu**（iOS 不会）。
-             *   菜单已经开着就把它吞掉，否则会「叠出两个菜单」。
-             */
-            if (menu) e.preventDefault();
+          onTouchStart={() => {
+            lastTouchAtRef.current = Date.now();
           }}
           onContextMenu={(e) => {
-            if (e.shiftKey) return; // 透传原生
+            const pointerType = (e.nativeEvent as PointerEvent).pointerType ?? null;
+            const msSinceTouch = lastTouchAtRef.current !== null ? Date.now() - lastTouchAtRef.current : null;
+            if (!shouldInterceptBubbleContextMenu({ shiftKey: e.shiftKey, pointerType, msSinceTouch })) return;
             e.preventDefault();
             const selection = selectedTextIn(bubbleRef.current);
             openMenuAt(e.clientX, e.clientY, selection);
@@ -1021,6 +1021,24 @@ export function MessageBubble({ msg, showName }: Props) {
             )}
             <MessageTimeText msg={msg} />
             {mine && <span className={styles.ticks}>✓✓</span>}
+            {!isWaiting && (
+              <button
+                type="button"
+                className={styles.touchMore}
+                aria-label="更多操作"
+                title="更多操作"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const sel = resolveBubbleSelection(selectedTextIn(bubbleRef.current), selectionSnapRef.current, Date.now());
+                  selectionSnapRef.current = null;
+                  openMenuAt(rect.left, rect.bottom, sel);
+                }}
+              >
+                ⋯
+              </button>
+            )}
           </div>
         </div>
 

@@ -705,3 +705,32 @@
   border: 1px solid rgba(96, 165, 250, 0.35);
   vertical-align: middle;
 }
+
+/* ★ v1.17.5 #3：触屏端轻量 ⋯ 菜单入口（桌面隐藏，避免与右键重复） */
+.touchMore {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.touchMore:active {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .touchMore {
+    display: inline-flex;
+  }
+}

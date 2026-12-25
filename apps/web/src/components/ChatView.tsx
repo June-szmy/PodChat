@@ -15,6 +15,7 @@ import { useStore } from '../lib/store.ts';
 import { api } from '../lib/api.ts';
 import { railToggleLabel, railToggleText } from '../lib/rail.ts';
 import { chatDisplayName, dmPartner } from '../lib/chatname.ts';
+import { resolveExportTarget } from '../lib/timeline.ts';
 import styles from './ChatView.module.css';
 
 export function ChatView({
@@ -61,6 +62,8 @@ export function ChatView({
   const messages = useStore((s) => s.messages);
   /** ★ 2026-12-02：手机端「会话段」抽屉。手机头部放不下 SessionBar，折进「···」菜单。 */
   const sessions = useStore((s) => s.sessions);
+  const sessionFilter = useStore((s) => s.sessionFilter);
+  const activeSessionId = useStore((s) => s.activeSessionId);
   const hiddenNotices = useStore((s) => s.hiddenNotices);
   const restoreNotices = useStore((s) => s.restoreNotices);
   /** ★ 2026-11-26：顶栏那个侧栏开关要知道当前状态（文案和 aria-pressed 都靠它） */
@@ -135,6 +138,7 @@ export function ChatView({
 
   const other = dmPartner(chat, agents);
   const title = chatDisplayName(chat, agents);
+  const exportTarget = resolveExportTarget(sessionFilter, sessions, activeSessionId());
 
   /**
    * 改标题（v0.14.11）。
@@ -355,6 +359,46 @@ export function ChatView({
                   >
                     改名字 / 头像 / 成员
                   </button>
+                  {exportTarget ? (
+                    <div className={styles.exportRow}>
+                      <a
+                        className={`${styles.moreItem} ${styles.exportMain}`}
+                        role="menuitem"
+                        href={api.exportSession(exportTarget.id, 'md')}
+                        download
+                        title={`${exportTarget.isAggregate ? '导出当前段' : '导出会话'}（${exportTarget.label}）· Markdown`}
+                        onClick={() => setMoreOpen(false)}
+                      >
+                        {exportTarget.isAggregate ? `导出当前段（${exportTarget.label}）` : `导出会话（${exportTarget.label}）`}
+                      </a>
+                      <span className={styles.exportFormats}>
+                        <a
+                          className={styles.exportFmt}
+                          role="menuitem"
+                          href={api.exportSession(exportTarget.id, 'html')}
+                          download
+                          title="导出为 HTML"
+                          onClick={() => setMoreOpen(false)}
+                        >
+                          HTML
+                        </a>
+                        <a
+                          className={styles.exportFmt}
+                          role="menuitem"
+                          href={api.exportSession(exportTarget.id, 'jsonl')}
+                          download
+                          title="导出为 JSONL"
+                          onClick={() => setMoreOpen(false)}
+                        >
+                          JSONL
+                        </a>
+                      </span>
+                    </div>
+                  ) : (
+                    <button className={styles.moreItem} role="menuitem" disabled title="暂无可导出的会话段">
+                      导出当前会话
+                    </button>
+                  )}
                   <button
                     className={styles.moreItem}
                     role="menuitem"

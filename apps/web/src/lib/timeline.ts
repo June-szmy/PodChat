@@ -82,6 +82,34 @@ export function resolveAutoFilter(sessions: SessionMeta[]): SessionFilter {
   return id ? { sessionId: id } : 'all';
 }
 
+export interface ExportTarget {
+  id: string;
+  label: string;
+  isAggregate: boolean;
+}
+
+/**
+ * 解析聊天窗顶栏「导出当前会话」的目标会话段（纯函数，无 DOM 依赖）：
+ *   - `sessionFilter` 命中指定历史段 → 导出该历史段（`isAggregate: false`）
+ *   - `'auto'` 或 `'all'` → 导出 `activeSid` 对应的当前段（`'all'` 时 `isAggregate: true`）
+ *   - 找不到有效会话段 ID → 返回 `null`
+ */
+export function resolveExportTarget(
+  sessionFilter: SessionFilter | null | undefined,
+  sessions: SessionMeta[],
+  activeSid: string | null | undefined,
+): ExportTarget | null {
+  const filteredId = filterSessionId(sessionFilter);
+  if (filteredId) {
+    const meta = sessions.find((s) => s.id === filteredId);
+    return { id: filteredId, label: meta?.title?.trim() || '当前段', isAggregate: false };
+  }
+  const targetId = activeSid || activeSessionIdOf(sessions);
+  if (!targetId) return null;
+  const meta = sessions.find((s) => s.id === targetId);
+  return { id: targetId, label: meta?.title?.trim() || '当前段', isAggregate: sessionFilter === 'all' };
+}
+
 /**
  * 把消息按 session 切成段，保持显示顺序。
  *

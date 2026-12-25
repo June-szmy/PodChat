@@ -15,6 +15,7 @@
 // Executive Produced by June
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { probeIsLocal, resetLocalProbeForTest } from '../lib/localProbe.ts';
 import { useStore } from '../lib/store.ts';
 import type { RailContent } from '../lib/rail.ts';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu.tsx';
@@ -241,16 +242,7 @@ export async function runFileAction(id: FileActionId, ctx: FileActionContext): P
   }
 }
 
-let localProbe: Promise<boolean> | null = null;
-function probeIsLocal(): Promise<boolean> {
-  if (!localProbe) {
-    localProbe = api
-      .healthLocal()
-      .then((h) => !!h.local)
-      .catch(() => false);
-  }
-  return localProbe;
-}
+export { probeIsLocal, resetLocalProbeForTest };
 
 /**
  * 打开 / 打开位置是否本机可用（FilesPanel 与附件卡共用；不再各发一次 /api/health）。

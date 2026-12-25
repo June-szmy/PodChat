@@ -186,6 +186,11 @@ export function runMemoryTool(name: string, args: Record<string, unknown>, ctx: 
             text: h.memory.text,
             tags: h.memory.tags,
             source: h.memory.sourceKind,
+            ...(h.memory.sourceKind === 'inferred'
+              ? { sourceLabel: '推断（推测线索，非原话）' }
+              : h.memory.sourceKind === 'imported'
+                ? { sourceLabel: '导入（外部资料，未核实）' }
+                : {}),
             when: new Date(h.memory.createdAt).toISOString(),
             score: Number(h.score.toFixed(3)),
             hits: h.memory.hits,

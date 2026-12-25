@@ -198,47 +198,6 @@
   min-width: 0;
 }
 
-/** 右键菜单：透明遮罩吃点击，菜单本体 fixed 定位（坐标由 JS clamp 到视口内） */
-.menuOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-}
-
-.menu {
-  position: fixed;
-  z-index: 61;
-  min-width: 160px;
-  padding: 4px;
-  background: var(--bg-panel, var(--bg-main));
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 30%);
-}
-
-.menuItem {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 7px 10px;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 12.5px;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.menuItem:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.menuItem:disabled {
-  color: var(--text-dim);
-  cursor: not-allowed;
-}
-
 /** md 预览：正文按 markdown 排，别继承 <pre> 的等宽字体 */
 .markdown {
   font-size: 13px;
