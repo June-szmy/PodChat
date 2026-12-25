@@ -111,7 +111,7 @@
 | 成本单价快照（改价目不改历史 / 老账不回填） | 20 | `scripts/accept-cost-snapshot.mjs` |
 | 检索黄金集（28 条 query 的回归基线，含 29% 阴性对照） | 42 | `scripts/accept-goldset.mjs` |
 | 库血统（新建库 vs 老库：出生版本不许撒谎） | 19 | `scripts/accept-lineage.mjs` |
-| 导出与交付（html 导出 XSS / 三格式字段 / 备份可恢复） | 26 | `scripts/accept-export.mjs` |
+| 导出与交付（html 导出 XSS / 三格式字段 / 备份可恢复） | 29 | `scripts/accept-export.mjs` |
 | 长跑 soak（上下文不爆 / 摘要链不退化 / DB 线性增长 / 无泄漏） | 11 | `scripts/accept-soak.mjs` |
 | v0.21.7 并行 runner 自身（清单唯一真源 / 两种断言行格式 / 注入失败必须红 / 只跑一套不假绿） | 37 | `scripts/accept-runner-selftest.mjs` |
 | v0.21.8 界面布局（列宽可拖 / 设置面板可最大化 / Agent 两栏 / 归档两块 / 「···」菜单 / 轮数上限 64） | 69 | `scripts/accept-ui-layout.mjs` |
@@ -167,5 +167,6 @@
 | v1.17.3 批 1 消息 UX（fmtClock/fmtFullTime/displayedAt / 三渲染路径常驻时间与 hover 浮层 / CSS 可见性 / 按天分组回归 / 标题置顶·只一次·图例·hash·tail） | 12 | `scripts/accept-message-ux.mjs` |
 | v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成） | 14 | `scripts/accept-last-speaker.mjs` |
 | v1.17.4 文件卡整套（5a：path 落库 / 附件只读预览与 fail-closed / 右栏四态与点击进右栏 / A7 失效直提示；5b：共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only 只有预览+下载 / FilesPanel 删除回归） | 18 | `scripts/accept-file-preview.mjs` |
+| v1.17.5 便利性与提示词优化（#1 柔化与防注入合并 / #2 顶栏导出目标段 / #3 触屏选字分流与 clearedAt 选区快照 / #7 memory_search sourceLabel / #8 死样式·正则去重·probeIsLocal 重试） | 22 | `scripts/accept-ux-prompt.mjs` |
 
-**合计：160 套 / 4993 项**
+**合计：161 套 / 5018 项**

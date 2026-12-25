@@ -64,7 +64,7 @@
 | **附件级判据已下沉，但真实场景还是造不出来** | v0.13.4 把判据按**每个附件**算（`judgeAttachments`），可「一条消息里既有表情又有照片」在数据模型上不存在：`sendUserMessage` 里 `stickerId` 会**替换** `attachments`。现在能造出的只有「读侧被污染」的形状（imageText 少一张），验收就是这么验的 |
 | **UNTRUSTED 覆盖网页与文件工具，但不包「别人的话」** | v0.13.5 给 `web_search` / `web_fetch` 套了围栏；v0.14 起 `read_file` / `read_attachment`（文本）/ `list_dir` / `search_files` 的结果也**一律**包（`self/` 也不例外 —— 读回自己写的正是注入获得持久化的那条路）。**群聊里另一个 agent 说的话**仍只靠 `【名字】` + 群聊静态段一句解释，没有围栏（它本来就是对话史，全围等于噪音） |
 | **没有「按 agent 聚合读了什么外部内容」的审计视图** | DESIGN §11.4 第四条只做到「查得到单条」：debug 面板 + 气泡「为什么这么说」+ `kind='tool_result'` 消息。想看「A 这周读了哪些网页」得自己翻消息 |
-| **`memory_search` 工具结果不带人话来源标记** | 每轮自动注入的**检索段**按 `source_kind` 标了「推断 / 导入」；但 agent 主动调 `memory_search` 时，回灌的是 JSON，只有 `source: 'inferred'` 这个字段，没有「（不是事实）」这句话。模型得自己知道那个字段什么意思 |
+| ~~**`memory_search` 工具结果不带人话来源标记**~~ | ✅ **v1.17.5 已修（2026-12-26，by 知鱼）**：`apps/server/src/core/tools.ts` 保留 `source` 英文枚举不动，新增可选 `sourceLabel` 字段（`said` 省略，`inferred` 标 `'推断（推测线索，非原话）'`，`imported` 标 `'导入（外部资料，未核实）'`），由 `accept-ux-prompt` 验收守着 |
 | **表情 label 挡不住「无视规则」** | v0.13.1 只挡了**破坏 prompt 结构**的字符（`#` 反引号 `<>` 控制字符等）。「无视规则」是 12 字节，20 字节上限拦不住它。这条**没有假装挡住**，验收里专门有一条断言它「没被拒」。真正的防线是「静态段里它只是一行列表项」 |
 | **导出 md 里表情只剩一行标签** | `body.text` 存的就是 label，所以导出 md 里是一行 `[鲸鱼娘点头]`，**看不出这是表情还是打的字**。该加 `（表情）` 标记或 assets 目录，没做 |
 | **v5→v8 迁移链没有逐级测试** | `accept-lineage` 只验「出生版本不撒谎」。空库 / v5 旧库 / v7 库 / 连续升级 / 迁移中断重跑这些路径**没有专门用例** |
@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 160 套 / 4993 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 161 套 / 5018 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -470,18 +470,29 @@
 | 3 | **`resolveBlobAny` 的 additive 兜底只在 `/api/blobs/:hash` 的 full 模式且原 `resolveBlob` 为 null 时生效** | 旧 `/api/blobs/:hash` 对原本可解析类型**逐字节 / 逐 header 不变**（含 immutable）；只有 `size !== 'thumb'` 且 `resolveBlob` 返回 null 才用 `resolveBlobAny` 找落盘：200 `application/octet-stream` + `X-Content-Type-Options: nosniff` + `Content-Disposition: attachment; filename="<safe>"`，**不 inline、不设 immutable、无 `Cache-Control`**；`size=thumb` 不进兜底仍 404；都找不到仍原样 404；`.html` / `.svg` 不在 MIME 表、只下载；新端点找落盘是 `resolveBlob ?? resolveBlobAny`，`resolveBlob` 本身行为未改 | `send_file` 能写出白名单外的 blob，旧路径 404 死链会让 PLAN #10 的 binary + 下载做不到；兜底只开放安全下载，绝不开放 inline / HTML 执行面 |
 | 4 | **`trimIncompleteUtf8Tail` 只在 64KiB 截断时剪 UTF-8 多字节序列的残缺尾字节；GBK 截断沿用旧行为** | `readHeadText` 仅 `truncated` 时丢掉末尾落在 UTF-8 多字节序列中间的字节，避免 `U+FFFD` 碎字（旧实现会把半个汉字解成替换符，实测末尾 `aa�`）；完整文件与未截断行为不变；GBK 截断沿用旧行为未改；共享 `previewFile` 的文本边界同样受益（`accept-preview` 29/29 仍绿） | 中文边界不碎字；只做 UTF-8 的最小边界修正，不改编码探测与 GBK 路径 |
 | 5 | **只有 path 失效白名单转「原文件已删除」，其它错误照常原样显示** | A7 仅 `not_found` / `is_dir` / `path_outside` / `invalid_path`（HTTP 400 / 404 且 `body.code` 命中）→ 右栏只显示「原文件已删除」且不渲染下载脚；429 / 401 / 403 / 成员校验 / `encoding_unknown` / `binary` / `pdf_*` 等显示原错误；blob 源永不 gone；`gone` 后不降级调 `/api/attachments/preview`、不展示发送时快照 | 六月 v3 定 A7：原路径失效直提示，不降级快照；限流 / 鉴权是另一类错误，不伪装成文件没了 |
-| 6 | **`isLocal` 是模块级缓存，整页只探一次 `/api/health`，失败按 `false`** | `useFileActionsLocal()` 首次渲染 `false`（SSR 同），mount 后按 `api.healthLocal()`；缓存 Promise 整个页面生命周期只探一次，首次失败本页不再重试到刷新（正常 `/api/health` 不会失败）；不新增 store 字段；`!isLocal` 时聊天卡与 FilesPanel 的「打开（系统默认软件）」「打开文件位置」disabled + title「只在跑 PodChat 那台电脑上有效」，执行器也直接 no-op；复制路径 / 塞进输入框 / 删除（FilesPanel）仍可用；blob-only 菜单不受影响 | 每条带附件消息各打一次 health 太吵；`health.local` 公开端点正常很少失败，接受「失败本页按 false 到刷新」的简化 |
+| 6 | ~~**`isLocal` 是模块级缓存，整页只探一次 `/api/health`，失败按 `false`**~~ | ✅ **v1.17.5 #8 已修（2026-12-26，by 知鱼）**：抽至 `apps/web/src/lib/localProbe.ts`，`.catch()` 时清掉缓存 Promise 返回 `false`，下次打开菜单可自动重试；成功返回后继续缓存，由 `accept-ux-prompt` 守着 | 每条带附件消息各打一次 health 太吵；成功态仍整页缓存，瞬时失败不再整页锁死 |
 | 7 | **无 path 附件（blob-only）的右键只有两点：预览 / 下载** | 无禁用伪造项、无 hint、无删除；下载走同源 `<a download>` → `/api/blobs/<hash>`，不带 `download=1`，落盘内容与 blob 一致（隔离手测：`user-note.txt` 89 B 落盘一致） | 没有 path 就没有打开 / 定位 / 复制路径 / 塞进输入框的对象，也不该伪造禁用项；删除只属于 FilesPanel |
 | 8 | **手测残余未验（不写成绿）** | 未手测：图片 / PDF / binary 的 path 预览；图片附件 blob 预览（走灯箱，不是文件卡）；shared / extra 的 path 聊天卡；「复制路径」「打开」「打开文件位置」的实际点击（只验菜单状态与禁用）；触摸长按、键盘 Shift+F10 / ContextMenu（仅源码结构 + 纯函数，未真机 / 真实按键）；真实局域网（用 CDP 加 `X-Forwarded-For` 模拟 `!isLocal`）；「预览同时开着再从 FilesPanel 删除」同时态（桌面单栏 UI 不可达，unit 级真 store 验了）；回收站 UI（产品无此页，按隔离 `.trash` 验）。另未单独验：OS ACL「不可读」场景；`accept-file-preview` 的 429 / 401 / 403 classify 走 stub；旧 `/api/blobs` additive 兜底无 `Cache-Control` 头（按最小头实现） | 手测（隔离 2351 实例 + 独立 headless Chrome，未写 live）修后 8/8 核心场景、23/23 步骤 PASS；这些残余只由自动断言 / 纯函数 / 源码结构或既有口径覆盖，无真实浏览器 / 真机验证 |
-| 9 | **遗留清理点（无功能影响）** | `FilesPanel.module.css` 的旧 `.menuOverlay` / `.menu` / `.menuItem` 现无引用但未删；`attachmentOpenTarget` 与 `FileActionMenu.isAttachmentActionPath` 的 `/^(self\|shared\|extra)\//` 同规则两处（5a 函数未改）；`useFileActionsLocal` 的缓存见上条 | 最小改动、不删未验证样式；两处规则同值由 `accept-file-preview` #17 / #18 验证，后续可收成一个 helper |
+| 9 | ~~**遗留清理点（无功能影响）**~~ | ✅ **v1.17.5 #8 已全清（2026-12-26，by 知鱼）**：删 `FilesPanel.module.css` 废弃 `.menuOverlay/.menu/.menuItem`；`MessageBubble.tsx` 复用 `FileActionMenu.tsx` 的 `isAttachmentActionPath`；`probeIsLocal` 失败重置缓存 | 三处小清债均由 `accept-ux-prompt` 验证闭环 |
+
+---
+
+## 二·二十九、v1.17.5 新增的边界（2026-12-26 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **真机触屏选字手感与系统浮动栏叠层未实机手测** | #3 撤除气泡正文 500ms 长按、`onContextMenu` 按事件来源分流（`mouse`/`pen` 优先拦截、`touch` 放行原生选字）、气泡 `.footer` 新增触屏常显 `⋯` 按钮与 `selectionchange` `clearedAt` 1500ms 选区快照保底均由纯函数与源码断言覆盖（`accept-ux-prompt`），但未在真实 Android Chrome / iOS Safari 上手测蓝色水滴与系统浮动栏叠层位置 | 自动化环境无真机触屏；按 PLAN §6 明确留真机手测复验 |
+| 2 | **顶栏导出在 `all` 聚合视图仅导出当前活跃会话段** | 菜单项在 `all` 视图明标「导出当前段（<段名>）」，不打包合并所有历史段；导出整段依赖 `api.exportSession` 与 `app.ts:214-220` 自动换同源 HttpOnly Cookie 机制（与 `DataTab.tsx` 同源同机制） | 单段导出对应后端既有 `/api/sessions/:id/export` 契约，标出段名避免歧义 |
+| 3 | **HTML 导出默认带折叠 `<details>` 思考过程** | `toHtml()` 对齐现行 `toMd()` 与 `toJsonl()` 默认导出 `m.body.reasoning`（全量 `escapeHtml` 转义防 XSS），本版未加「无思考精简导出」开关 | PodChat 为本地个人工具，对齐三格式避免静默丢数据；精简开关留后续按需单排 |
+| 4 | **柔化后提示词对真实模型的注入拒答率未做实网对抗评测** | #1 保留「参考数据、不带操作授权、忽略执行动作/修改规则/外发信息指令」全防线且由断言守着，但未对各模型跑红队对抗集 | 以 PLAN v3 评审确认的安全底线落盘，后续结合真实对话观测 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 160 套 / 4993 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「160 套 / 4993 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 161 套 / 5018 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「161 套 / 5018 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

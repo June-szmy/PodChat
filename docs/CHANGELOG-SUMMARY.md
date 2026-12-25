@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.4**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.5**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知理 · 2026-12-23（沿用知鱼整理版）
+> by 知鱼 · 2026-12-26（沿用知理整理版）
+
+## v1.17.5 · 2026-12-26
+
+便利性、移动端触屏选区与提示词优化第一批（by 知鱼；PLAN v3 定稿，3 轮评审 3/3「能」、阻塞 0，六月拍板 A1–A5 按默认拆 `v1.17.5` + `v1.17.6`）：`context.ts` 柔化自我介绍措辞（「他本人填的参考信息，细节以聊天记录为准」）、合并发布区与文件重复防注入为单条含无操作授权/禁执行动作/禁改规则/禁外发信息的边界声明、群聊转述顺口保留「另一个 agent / 不是事实」、相关记忆后缀压为 `（推断）` / `（导入·未核实）`，`accept-memory-rules.mjs` 群聊骨架下界放宽至 800；`timeline.ts` 新增 `resolveExportTarget`，`ChatView.tsx` 桌面/手机共用顶栏「···」菜单新增导出当前会话（主点下载 Markdown，同行附 `HTML` / `JSONL` 快捷链，标明目标段名、`all` 视图明标「导出当前段（<段名>）」，复用 `api.exportSession` 与同源自动 Cookie，无段禁点）；新增 `bubbleTouch.ts`（`shouldInterceptBubbleContextMenu` / `resolveBubbleSelection` / `nextBubbleSelectionSnapshot`），`MessageBubble.tsx` 撤除正文 500ms 长按定时器、`onContextMenu` 按事件来源分流（明确 `mouse`/`pen` 拦截，`touch` 或缺 `pointerType` 且近距 touch 放行原生选字）、非图片附件补 `onTouchCancel`，气泡 `.footer` 新增触屏常显轻量 `⋯` 按钮与同气泡 `selectionchange` 选区快照（选区保持期不超时、收起瞬间 `clearedAt` 起算 1500ms 宽限期、跨气泡立清）；`exporter.ts` 的 `toHtml` 改用 `exportBody(m)` 补齐识图描述/附件占位、`.meta` 费用 `¥` 与 `<details class="reason">` 折叠块并全量 `escapeHtml`；`tools.ts` 的 `memory_search` 返回保留 `source` 并新增 `sourceLabel` 中文标注（`said` 省略，`inferred`/`imported` 给说明）；顺带清债三处（删 `FilesPanel.module.css` 死样式、`MessageBubble.tsx` 复用 `isAttachmentActionPath`、新增 `localProbe.ts` 修复 `probeIsLocal()` 首次失败锁死 `false`）；新增 `accept-ux-prompt` 22 项、`accept-export` 扩至 29 项（+3）、重生成 `CONFIG.md`，目标全量 **161 套 / 5018 项**，schema 仍 v15，暂不打包发版（紧接推进 `v1.17.6`）。
 
 ## v1.17.4 · 2026-12-23
 
