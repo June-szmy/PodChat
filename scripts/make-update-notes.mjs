@@ -4,7 +4,7 @@
 // **更新记录**是「这一版改了什么」，两份混在一起谁都不好读。
 // 内容取自 docs/changelogs/CHANGELOG-v<ver>.md 的头部摘要 —— 不手抄，免漂。
 //
-// 用法：node scripts/make-update-notes.mjs --ver v0.21.15 [--out <目录>]
+// 用法：node scripts/make-update-notes.mjs --ver v0.21.15 [--out <目录>] [--author <署名>]
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
@@ -42,7 +42,10 @@ function section(title) {
   return (end < 0 ? rest : rest.slice(0, end)).trim();
 }
 
-const oneLine = section('## 0. 一句话');
+const oneLine = section('## 0. 一句话') || section('## 1. 一句话') || section('## 一句话');
+const author = argOf('--author', '').trim()
+  || src.split(/\r?\n/).slice(0, 15).join('\n').match(/\bby\s+([^\s·•（）()，,。;；]+)/i)?.[1]?.trim()
+  || '';
 const lines = [
   `PodChat ${design} 更新记录`,
   '',
@@ -84,9 +87,8 @@ lines.push(
   '── 完整记录 ──',
   '',
   `  docs/changelogs/CHANGELOG-${design}.md（仓库内）`,
-  '',
-  '— by 知理',
 );
+if (author) lines.push('', `— by ${author}`);
 
 fs.mkdirSync(outDir, { recursive: true });
 const target = path.join(outDir, `UPDATE-NOTES-${design}.txt`);

@@ -23,6 +23,7 @@
 //   node scripts/release-sign.mjs --init-key         # 头一次：生成发布私钥（无口令）
 //   node scripts/release-sign.mjs --out backups\release\v0.21.9
 //   node scripts/release-sign.mjs --no-copy-zip      # 发布目录里不放 zip 副本
+//   node scripts/release-sign.mjs --author 知鱼      # 署名（默认从 CHANGELOG 头部读取）
 //
 // Created by Zhili
 // Executive Produced by June
@@ -213,7 +214,20 @@ step('公钥 / allowed_signers / 校验脚本 已就位');
 const fp = spawnSync(ssh, ['-l', '-f', path.join(outDir, `${IDENTITY}.pub`)], { encoding: 'utf8' });
 const fingerprint = String(fp.stdout ?? '').trim();
 
-const notes = [
+function resolveAuthor(versionTag) {
+  const explicit = argOf('--author', '').trim();
+  if (explicit) return explicit;
+  const changelog = path.join(ROOT, 'docs', 'changelogs', `CHANGELOG-${versionTag}.md`);
+  if (fs.existsSync(changelog)) {
+    const head = fs.readFileSync(changelog, 'utf8').split(/\r?\n/).slice(0, 15).join('\n');
+    const m = head.match(/\bby\s+([^\s·•（）()，,。;；]+)/i);
+    if (m?.[1]) return m[1].trim();
+  }
+  return '';
+}
+
+const author = resolveAuthor(ver);
+const notesLines = [
   /**
    * ★ 2026-12-02：日期用**本地时区**，别用 `toISOString()`。
    *   北京时间凌晨发版时 UTC 还停在前一天，发布说明会写成「12-01」。
@@ -240,9 +254,9 @@ const notes = [
   '只验完整性，不验「谁发的」。',
   '',
   `这一版改了什么：见同目录 UPDATE-NOTES-${ver}.txt（包里也有一份）。`,
-  '',
-  '— by 知理',
-].join('\r\n');
+];
+if (author) notesLines.push('', `— by ${author}`);
+const notes = notesLines.join('\r\n');
 fs.writeFileSync(path.join(outDir, 'RELEASE-NOTES.txt'), notes, 'utf8');
 
 /**
@@ -250,7 +264,9 @@ fs.writeFileSync(path.join(outDir, 'RELEASE-NOTES.txt'), notes, 'utf8');
  *   不用先解压）。内容仍由 `make-update-notes.mjs` 从 changelog 抽，不手抄。
  */
 try {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'make-update-notes.mjs'), '--ver', ver, '--out', outDir], { encoding: 'utf8' });
+  const noteArgs = [path.join(ROOT, 'scripts', 'make-update-notes.mjs'), '--ver', ver, '--out', outDir];
+  if (author) noteArgs.push('--author', author);
+  const r = spawnSync(process.execPath, noteArgs, { encoding: 'utf8' });
   if (r.status === 0) step(`更新记录：${String(r.stdout).trim()}`);
   else step(`更新记录没生成（不阻塞）：${String(r.stderr ?? '').trim().slice(0, 160)}`);
 } catch {

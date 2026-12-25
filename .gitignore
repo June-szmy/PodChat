@@ -4,6 +4,8 @@ tmp/
 *便携*win-x64/
 podchat-portable-*.zip
 
+key/
+
 data/
 *.db
 *.db-wal
