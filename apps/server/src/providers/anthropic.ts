@@ -88,14 +88,29 @@ export function buildAnthropicBody(
   const maxTokens =
     typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax >= 1 ? Math.floor(rawMax) : DEFAULT_MAX_TOKENS;
 
-  // 1. 聚合 system 消息
-  const systemTexts: string[] = [];
+  // 1. 聚合 system 消息（★ v1.17.6：保留 systemParts 静/动态分块，过滤空白块；兼容无 systemParts 的普通 system 消息）
+  const systemBlocks: { text: string; cache: boolean; fromParts: boolean }[] = [];
   const rawTurns: { role: 'user' | 'assistant'; blocks: Record<string, unknown>[] }[] = [];
 
   for (const m of req.messages) {
     if (m.role === 'system') {
-      const t = extractTextOnly(m.content).trim();
-      if (t) systemTexts.push(t);
+      if (m.systemParts?.length) {
+        for (const p of m.systemParts) {
+          if (p.text.trim()) {
+            systemBlocks.push({ text: p.text, cache: p.cache === true, fromParts: true });
+          }
+        }
+      } else {
+        const t = extractTextOnly(m.content).trim();
+        if (t) {
+          const prev = systemBlocks[systemBlocks.length - 1];
+          if (prev && !prev.fromParts) {
+            prev.text = `${prev.text}\n\n${t}`;
+          } else {
+            systemBlocks.push({ text: t, cache: true, fromParts: false });
+          }
+        }
+      }
       continue;
     }
 
@@ -205,14 +220,12 @@ export function buildAnthropicBody(
     messages: merged.map((t) => ({ role: t.role, content: t.blocks })),
   };
 
-  if (systemTexts.length > 0) {
-    body.system = [
-      {
-        type: 'text',
-        text: systemTexts.join('\n\n'),
-        ...(promptCache ? { cache_control: { type: 'ephemeral' } } : {}),
-      },
-    ];
+  if (systemBlocks.length > 0) {
+    body.system = systemBlocks.map((b) => ({
+      type: 'text',
+      text: b.text,
+      ...(promptCache && b.cache ? { cache_control: { type: 'ephemeral' } } : {}),
+    }));
   }
 
   const tools = normalizeTools(req.tools, promptCache);

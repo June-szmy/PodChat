@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { ProviderError } from './types.js';
+import { ProviderError, renderSystemText } from './types.js';
 import type { Adapter, Capabilities, ChatMessage, ProviderConfig, StreamChunk, StreamDebug, StreamRequest, ToolCall, ToolSchema } from './types.js';
 import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, type UndiciResponse } from '../core/outbound.js';
 
@@ -58,9 +58,12 @@ export function mergeExtraContent(
   return Object.keys(out).length > 0 ? out : base;
 }
 
-function toApiMessages(messages: ChatMessage[]): unknown[] {
+export function toApiMessages(messages: ChatMessage[]): unknown[] {
   // 跨 adapter 隔离约束：OpenAI 兼容协议严格忽略 m.providerBlocks，绝不写入请求体
   return messages.map((m) => {
+    if (m.role === 'system') {
+      return { role: 'system', content: renderSystemText(m) };
+    }
     if (m.role === 'tool') {
       /**
        * ★★ 2026-11-26：原生工具回灌。

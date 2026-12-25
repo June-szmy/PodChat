@@ -15,6 +15,7 @@ import { TEXT_AUTHORITATIVE_KINDS } from './repo.js';
 import { publishDirOf } from './publish.js';
 import { getDb } from '../db/index.js';
 import { createHash } from 'node:crypto';
+import { makeSystemMessage } from '../providers/types.js';
 import type { Capabilities, ChatMessage } from '../providers/types.js';
 import { ATTACHED_IMAGE_TEXT, readVisionConfig, visionPlaceholder } from './vision.js';
 import type { ImageSlotStatus } from './visioninline.js';
@@ -794,15 +795,13 @@ function stickerSection(agentId: string, chatId: string): StickerSectionInfo {
    *   ★ 必须说清「工具能查全部」—— 否则模型会以为工具和清单是同一样东西（小嘎就是这么误判的）。
    */
   const tail =
-    '想把表情用出去，直接在正文里写它就行，例如「这我可不敢接 [鲸鱼娘摇头]」。名字要跟上面清单一字不差，写错就只会显示成普通文字。一条消息最多一两个，别每句都配。' +
-    `上面只是**最常用的 ${staticCatalog.length} 张**；库里一共 ${totalAll} 张，其余用 list_stickers 能查到（可带 query 关键词按名字找）。` +
-    '清单外的表情同样能直接用，但**名字必须先用 list_stickers 确认**，别凭印象猜。';
+    `正文直接写 [标签] 即可（写错会显示成普通文字，每条最多一两个）。上面只是**最常用的 ${staticCatalog.length} 张**（共 ${totalAll} 张），其余用 list_stickers 能查到；清单外名字必须先用 list_stickers 确认。`;
   const lines: string[] = [];
   const shownIds: string[] = [];
   let used = Buffer.byteLength(head + tail, 'utf8');
   let shown = 0;
   for (const c of staticCatalog) {
-    const line = c.aliases.length ? `- ${c.label}（也可以叫：${c.aliases.join('、')}）` : `- ${c.label}`;
+    const line = c.aliases.length ? `- ${c.label}（${c.aliases.join('、')}）` : `- ${c.label}`;
     const bytes = Buffer.byteLength(line, 'utf8') + 1; // +1 = 换行
     if (used + bytes > STICKER_SECTION_BUDGET_BYTES) break;
     used += bytes;
@@ -819,7 +818,7 @@ function stickerSection(agentId: string, chatId: string): StickerSectionInfo {
    *   提示词里留着一个不存在的工具名，模型会去找它、或以为「还有个工具能发」。
    *   现在改成说清真实后果：**写错名字会显示成普通文字**（这才是模型该怕的事）。
    */
-  if (omitted > 0) out.push(`- ……还有 ${omitted} 张没列出来。**用 list_stickers 查**（可带 query 按名字找），查到名字就能在正文里写。`);
+  if (omitted > 0) out.push(`- ……另有 ${omitted} 张，用 list_stickers 可查。`);
   if (shown === 0) return { lines: [], shownIds: [], omitted: catalog.length, total: totalAll, window: readWindow(chatId) }; // 一条都放不下就别开这个头（只会让模型困惑）
   const text = [head, tail, ...out];
   return { lines: text, shownIds, omitted, total: totalAll, window: readWindow(chatId) };
@@ -838,17 +837,24 @@ interface StickerSectionInfo {
   window: ReturnType<typeof readWindow>;
 }
 
-/** 摘要段：会话摘要 + 群共享黑板（P2a 真读 session.summary） */
+/** 摘要段：会话摘要 + 群共享黑板（P2a 真读 session.summary；v1.17.6 省略空摘要与私聊/空群黑板） */
 function summarySegment(agent: Agent, chat: Chat, rules: Required<ChatRules>, sessionSummary: string | null): string {
-  const summary = sessionSummary?.trim() || '（暂无摘要：本会话尚未触发摘要压缩）';
-  let shared = '（空）';
-  try {
-    const obj = chat.shared_memory_json ? (JSON.parse(chat.shared_memory_json) as Record<string, unknown>) : null;
-    if (obj && Object.keys(obj).length) shared = JSON.stringify(obj).slice(0, 600);
-  } catch {
-    /* 忽略畸形黑板 */
+  const parts: string[] = [];
+  const summary = sessionSummary?.trim() ?? '';
+  if (summary) {
+    parts.push(['## 会话摘要（L2）', summary].join('\n'));
   }
-  return ['## 会话摘要（L2）', summary, '', '## 群共享黑板', shared].join('\n');
+  if (chat.kind === 'group') {
+    try {
+      const obj = chat.shared_memory_json ? (JSON.parse(chat.shared_memory_json) as Record<string, unknown>) : null;
+      if (obj && Object.keys(obj).length) {
+        parts.push(['## 群共享黑板', JSON.stringify(obj).slice(0, 600)].join('\n'));
+      }
+    } catch {
+      /* 忽略畸形黑板 */
+    }
+  }
+  return parts.join('\n\n');
 }
 
 /**
@@ -1138,72 +1144,40 @@ export function assemble(args: {
 
   let summaryOut = summaryText;
   let summaryOutTokens = summaryTokens;
-  if (summaryOutTokens > summaryBudget) {
+  if (summaryOut && summaryOutTokens > summaryBudget) {
     // 摘要超预算：重压（更短的摘要），DESIGN §9.1 降级顺序
     summaryOut = `## 会话摘要（L2）\n${(session.summary ?? '').slice(0, 400) || '（预算不足，已压缩）'}`;
     summaryOutTokens = estimateTokens(summaryOut);
   }
 
-  const messages: AssembledContext['messages'] = [{ role: 'system', content: [staticText, summaryOut].filter(Boolean).join('\n\n') }];
-
   /**
-   * ★★ v0.21.14：把「有图但滑出上下文」的占位并进 **system 那条的末尾**。
-   *
-   *   为什么是 system、而不是加一条 message：
-   *     `turn.ts` 的 `attachVisionParts()` 靠 `ctx.messages[i + 1]` 对准 `picked[i]`，
-   *     多插一条就全错位（原图会贴到别人的消息上）。
-   *   为什么在 `assemble` 内部生成、而不是 turn 侧拼：
-   *     这一轮会装配两次（选图前一次、选图后一次）。放在这里，两次都自动带、幂等；
-   *     放在 turn 侧拼，第二次 build 就把它丢了。
-   *   位置：摘要段之后、第一条原文之前 —— 时间顺序上最自然，也不污染「## 现在」。
-   *
-   *   ★ 注意 `segmentHashes` 的 `hash` / `prefixHash` **只覆盖静态段**，
-   *     它的语义是「静态段没变」，**不是**「system 没变」。摘要段本来就在它外面，
-   *     占位沿用同一语义 —— 不是新洞，但下轮排查别把它当全文指纹用。
+   * ★★ v0.21.14 / v1.17.6：把所有动态系统提示段（摘要/黑板、滑出图片占位、【关于图】附注）
+   *   统一收敛到 messages[0].systemParts[1]（cache: false），与静态块 systemParts[0]（cache: true）分离：
+   *   - 仍只产出 1 条 role:'system' 消息位于 messages[0]（保持 turn.ts `ctx.messages[i + 1]` 零破坏）；
+   *   - Anthropic 出站拆 2 block 仅首块挂 cache_control，避免动态段变动导致静态前缀缓存失效；
+   *   - 其余 Provider 经 renderSystemText() 提取，逐字节等价。
    */
+  const dynamicParts: string[] = [];
+  if (summaryOut) dynamicParts.push(summaryOut);
+
   const placeholder = outOfContextPlaceholder(args.outOfContext);
-  if (placeholder) {
-    const sys = messages[0]!;
-    const base = typeof sys.content === 'string' ? sys.content : '';
-    sys.content = base ? `${base}\n\n${placeholder}` : placeholder;
-  }
+  if (placeholder) dynamicParts.push(placeholder);
 
-  /**
-   * ★★ v0.21.15：**「占位 ≠ 没图」那一句**（三方评审的一致要求）。
-   *
-   *   起因：用户发图 → 图滑出窗口 → 模型看到 `[图片 xxx.jpg]` 就回「我没看到图」，
-   *   或者干脆凭印象编图里的内容。`view_image` 已经能重看了，但它**不知道什么时候该用**。
-   *
-   *   ★ 为什么放这里（每轮可变的 tail 侧），不塞「## 说话约束」：
-   *     静态骨架段（memory + rules）当时实测 **851/853 字**；硬顶 `SKELETON_MAX_CHARS` 现为 **1280**（v1.7.4 起，此前 900），
-   *     群里已经被砍掉 **3 行**；而 `truncateSkeleton()` 是**从末尾往前逐行砍**的 ——
-   *     往那份清单最后追加一句，**保证第一个被砍掉**，写了等于没写，而且静默。
-   *
-   *   ★ 为什么还要和上面的占位去重：
-   *     `outOfContextPlaceholder()` 里**已经**有「要看就调 view_image」。
-   *     再无条件补一句 = 同一个位置两句意思一样的话（小克评审指出）。
-   *     → 只在**没有滑出占位**时才补（那时模型手上只有 L1 里的占位或摘要里的 `[图片]`）。
-   *
-   *   ★ 触发条件（猫猫修的一条死条件）：
-   *     原来写的「本轮调过 view_image」**恒为假** —— `assemble` 只在工具循环**之前**跑一次。
-   *     换成三条真能成立的条件：L1 里有带图消息 / 有滑出窗口的图 / 摘要里有 `[图片]`。
-   *     ★ 前两条为空、但摘要里有图时**也要补** —— 用户说「之前那张图」正是这个场景（小克）。
-   */
   const visionMode = readVisionConfig().mode;
   if (visionMode !== 'off') {
     const pickedHasImage = picked.some((m) => (m.body.attachments ?? []).some((a) => (a.mime ?? '').startsWith('image/')));
     const summaryHasImage = /\[图片/.test(session.summary ?? '');
     const needNote = pickedHasImage || (args.outOfContext?.length ?? 0) > 0 || summaryHasImage;
     if (needNote && !placeholder) {
-      const sys = messages[0]!;
-      const base = typeof sys.content === 'string' ? sys.content : '';
       const note =
         '【关于图】上下文里的「[图片：…]」「[图片 xxx.jpg]」都是**占位**，意思是那张图的原图这次没带进来，' +
         '不是用户没发图、也不是你看不了图。要看内容就调 view_image（给「图 #短码」或消息 id；' +
         '不知道是哪条就不带 id 调，会列出能看的图）。调不到就直说调不到，不要猜图里有什么。';
-      sys.content = base ? `${base}\n\n${note}` : note;
+      dynamicParts.push(note);
     }
   }
+
+  const messages: AssembledContext['messages'] = [makeSystemMessage(staticText, dynamicParts.join('\n\n'))];
 
   // 原文段作为对话
   /**

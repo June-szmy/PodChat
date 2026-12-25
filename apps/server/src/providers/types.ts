@@ -72,15 +72,91 @@ export type ProviderOpaqueBlock =
   | { provider: 'anthropic'; block: Record<string, unknown> }
   | { provider: 'gemini'; part: Record<string, unknown> };
 
+/** ★ v1.17.6：system 消息的静/动态分块（[0] 静态可缓存，[1] 动态不缓存） */
+export interface SystemPart {
+  text: string;
+  cache?: boolean;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   /** 纯文本是常态；self/both 档带图时是 part 数组 */
   content: string | ContentPart[];
+  /** ★ v1.17.6：system 消息分块唯一真源；改动须经由 makeSystemMessage / appendSystemDynamic / updateSystemDynamic */
+  systemParts?: SystemPart[];
   name?: string;
   toolCallId?: string;
   toolCalls?: ToolCall[];
   /** 仅用于当前 turn 内存多跳回灌，绝不落库 */
   providerBlocks?: ProviderOpaqueBlock[];
+}
+
+function extractPlainText(content: string | ContentPart[]): string {
+  if (typeof content === 'string') return content;
+  return content
+    .filter((p): p is { type: 'text'; text: string } => p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text)
+    .join('\n');
+}
+
+/** 统一读取 system 消息纯文本：优先由 systemParts 派生，保证各 Provider 出站逐字节等价 */
+export function renderSystemText(msg: ChatMessage): string {
+  if (msg.systemParts?.length) {
+    return msg.systemParts
+      .map((p) => p.text)
+      .filter((t) => t.trim().length > 0)
+      .join('\n\n');
+  }
+  return extractPlainText(msg.content);
+}
+
+/** 以 systemParts 为唯一真源构建单条 role:'system' 消息，并派生同步 content */
+export function makeSystemMessage(staticText: string, dynamicText?: string): ChatMessage {
+  const parts: SystemPart[] = [{ text: staticText, cache: true }];
+  const dyn = dynamicText?.trim() ?? '';
+  if (dyn) {
+    parts.push({ text: dyn, cache: false });
+  }
+  const msg: ChatMessage = {
+    role: 'system',
+    content: '',
+    systemParts: parts,
+  };
+  msg.content = renderSystemText(msg);
+  return msg;
+}
+
+/** 向 system 消息的动态块（systemParts[1]）追加内容；无动态块时按需新建，绝不落进静态块 [0] */
+export function appendSystemDynamic(msg: ChatMessage, extra: string): void {
+  const trimmed = extra.trim();
+  if (!trimmed) return;
+  if (!msg.systemParts?.length) {
+    const base = extractPlainText(msg.content);
+    msg.systemParts = [{ text: base, cache: true }];
+  }
+  if (msg.systemParts.length < 2) {
+    msg.systemParts.push({ text: trimmed, cache: false });
+  } else {
+    const cur = msg.systemParts[1]!.text.trim();
+    msg.systemParts[1] = { text: cur ? `${cur}\n\n${trimmed}` : trimmed, cache: false };
+  }
+  msg.content = renderSystemText(msg);
+}
+
+/** 原地改写 system 消息的动态块（systemParts[1]）；结果为空时删除 [1] 避免发空 block，绝不触碰静态块 [0] */
+export function updateSystemDynamic(msg: ChatMessage, updater: (cur: string) => string): void {
+  if (!msg.systemParts?.length) {
+    const base = extractPlainText(msg.content);
+    msg.systemParts = [{ text: base, cache: true }];
+  }
+  const cur = msg.systemParts[1]?.text ?? '';
+  const next = updater(cur).trim();
+  if (next) {
+    msg.systemParts[1] = { text: next, cache: false };
+  } else if (msg.systemParts.length > 1) {
+    msg.systemParts.splice(1, 1);
+  }
+  msg.content = renderSystemText(msg);
 }
 
 export interface GenerateParams {

@@ -3,7 +3,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { ProviderError } from './types.js';
+import { ProviderError, renderSystemText } from './types.js';
 import type { Adapter, Capabilities, ChatMessage, ProviderConfig, StreamChunk, StreamRequest, ToolSchema } from './types.js';
 import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, sanitizeUrlForLog, type UndiciResponse } from '../core/outbound.js';
 
@@ -13,8 +13,11 @@ function toolsFor(model: string): Capabilities['tools'] {
   return NATIVE_TOOL_FAMILIES.some((re) => re.test(model)) ? 'native' : 'text-protocol';
 }
 
-function toOllamaMessages(messages: ChatMessage[]): unknown[] {
+export function toOllamaMessages(messages: ChatMessage[]): unknown[] {
   return messages.map((m) => {
+    if (m.role === 'system') {
+      return { role: 'system', content: renderSystemText(m) };
+    }
     // ★ v0.21：带图的 content part → ollama 的 `images`（纯 base64，不带 data: 前缀）
     if (Array.isArray(m.content)) {
       const texts: string[] = [];

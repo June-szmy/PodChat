@@ -65,25 +65,28 @@ export const FILE_TOOLS: ToolSchema[] = [
   {
     name: 'read_file',
     description:
-      '读自己工作区（self/）、共享区（shared/）或额外只读区（extra/）里的文本文件。.pdf 会自动抽文本。返回头里带 sha256 —— 要改这个文件就把 hash 传给 if_match，防止覆盖掉别人的改动。★ 大文件别硬整篇读：先用 grep_file / search_files 定位到具体行，再用 offset / limit 只读那一段。',
+      '读 self/、shared/ 或 extra/ 里的文本或 pdf（自动抽文本），返回含 sha256（供 if_match 防并发覆盖）。大文件先用 grep_file / search_files 定位再用 offset/limit 分段读。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
         path: {
-type: 'string', description: '比如 self/notes/plan.md、shared/资料.md、extra/参考资料/a.md（三个根：self / shared / extra）' },
+          type: 'string',
+          description: '路径，根为 self/、shared/ 或 extra/',
+        },
         offset: {
-type: 'number', description: '从第几行开始（1 起）' },
-        /**      
-   * ★★ v1.1（小克 / 猫猫反馈）：原文案是「这次读多少行，默认读到底」，      
-   *   和上面那句「默认读到这次的字节预算」**自相矛盾** —— 模型不知道到底谁在限。      
-   *   真相是**两个限制同时存在**：行数默认到底（上限 5000 行），但字节有 64KB 预算。      
-   *   现在一次说清，并把「想读更多怎么办」也写出来。         */
-limit: {
-
-type: 'number',
+          type: 'number',
+          description: '起始行号（1 起）',
+        },
+        /**
+         * ★★ v1.1（小克 / 猫猫反馈）：原文案是「这次读多少行，默认读到底」，
+         *   和上面那句「默认读到这次的字节预算」**自相矛盾** —— 模型不知道到底谁在限。
+         *   真相是**两个限制同时存在**：行数默认到底（上限 5000 行），但字节有 64KB 预算。
+         *   现在一次说清，并把「想读更多怎么办」也写出来。
+         */
+        limit: {
+          type: 'number',
           description:
-            '读多少行。不传 = 不限行数（最多 5000 行）。★ 真正的闸是**字节预算**（默认 64KB）：一次返回不会超过它，超了会截断并在尾部告诉你下一步 offset。想读更大的文件，把设置里的「单次读取」调大，或按 offset 分段读。传 0 也是「不限行数」，但仍然受字节预算限制。',
+            '读多少行；不传或传 0 也是最多 5000 行，但仍然受字节预算限制（默认 64KB），超限截断并提示下一步 offset；想读更多请调大设置「单次读取」或分段读。',
         },
       },
       required: ['path'],
@@ -91,95 +94,66 @@ type: 'number',
   },
   {
     name: 'stat',
-    description:
-      '看一个文件的现状：大小、修改时间、行数、全文 sha256、是文本还是二进制。改文件之前先看一眼（或 read_file），拿到 hash 再配合 if_match 写，就不会覆盖掉别人的改动。',
+    description: '查文件大小、修改时间、行数、sha256 与类型（文本/二进制）。',
     parameters: {
-
-type: 'object',
-      properties: { path: {
-type: 'string', description: 'self/… 或 shared/… 或 extra/…' } },
+      type: 'object',
+      properties: { path: { type: 'string', description: 'self/、shared/ 或 extra/ 路径' } },
       required: ['path'],
     },
   },
   {
     name: 'append_file',
-    description:
-      '往一个**已经存在**的文本文件末尾追加内容（不建文件、不覆盖前面的内容）。默认自动补换行（文件末尾本来不是换行时）；传 raw:true 关掉。要防并发覆盖就传 if_match（文件现在的 sha256）。文件不存在会报 not_found —— 新建请用 write_file。',
+    description: '向已有文本文件末尾追加内容（不建文件；新建用 write_file）。默认自动补换行，raw:true 关闭。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        path: {
-type: 'string' },
-        content: {
-type: 'string' },
-        if_match: {
-type: 'string', description: '可选：文件现在的 sha256（stat / read_file 会给）' },
-        raw: {
-type: 'boolean', description: 'true = 不自动补换行' },
+        path: { type: 'string' },
+        content: { type: 'string' },
+        if_match: { type: 'string', description: '可选：上次 read_file/stat 返回的 sha256，不一致则拒写' },
+        raw: { type: 'boolean', description: 'true 不补换行' },
       },
       required: ['path', 'content'],
     },
   },
   {
     name: 'list_dir',
-    description:
-      '列目录（不递归）。不带 path 就列自己的根目录；`list_dir("extra")` 会列出用户挂的额外只读区。可以用 name_filter 过滤文件名（只支持 * 和 ?）。',
+    description: '列目录（不递归）；不传 path 列 self/，传 extra 列额外只读区。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        path: {
-type: 'string', description: 'self/ 或 self/子目录、shared/…、extra/（列出只读区）或 extra/<别名>/…' },
-        name_filter: {
-type: 'string', description: '文件名 glob，比如 *.md' },
-        limit: {
-type: 'number', description: '最多列多少条，默认 100' },
+        path: { type: 'string', description: 'self/、shared/、extra/ 或其子目录' },
+        name_filter: { type: 'string', description: '文件名通配符（仅 * 与 ?，如 *.md）' },
+        limit: { type: 'number', description: '最多条数，默认 100' },
       },
       required: [],
     },
   },
   {
     name: 'list_stickers',
-    /**  
-   * ★★ v1.2（DESIGN-20261203-v1.2 §3.2）：**表情全集的可查入口**。  
-   *  
-   *   为什么要有：静态段里的表情清单**放不下全部**（字节预算 3400），  
-   *   以前提示只含糊说「清单太长放不下」，模型既不知道一共多少张、也没有任何办法查全集。  
-   *   小嘎 12-03 原话：「连个『还有更多』的暗示都没有」，用了清单外的表情前端只显示成普通文字。  
-   *  
-   *   ★ 只读、零副作用：不写库、不发消息、不计入发言。  
-   *   ★ 带 `query` 是评审 3/3 的要求 —— 87 张靠纯翻页没人用。     */
-description:
-      '列出表情库里的表情（标签 + 别名），支持按关键词找。文末「可用的表情」清单放不下全部，想知道还有哪些、或按名字找某一张就用它。只读，不会发表情。',
+    /**
+     * ★★ v1.2（DESIGN-20261203-v1.2 §3.2）：**表情全集的可查入口**。
+     *   ★ 只读、零副作用：不写库、不发消息、不计入发言。
+     */
+    description: '查表情库全集（标签与别名），支持关键词过滤。静态清单放不下全部，查更多或确认名称用它；只读不发表情。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        query: {
-type: 'string', description: '按标签或别名做子串匹配（不区分大小写）。不传就列全部' },
-        offset: {
-type: 'number', description: '从第几条开始（翻页用），默认 0' },
-        limit: {
-type: 'number', description: '最多回几条，默认 50，上限 100' },
+        query: { type: 'string', description: '按标签/别名子串匹配（不区分大小写），不传列全部' },
+        offset: { type: 'number', description: '翻页起始位置，默认 0' },
+        limit: { type: 'number', description: '返回条数，默认 50，上限 100' },
       },
       required: [],
     },
   },
   {
     name: 'search_files',
-    description:
-      '在自己、共享区和额外只读区的文件里全文搜索（按块返回，带文件路径和行号）。想找「哪份文件里写过某个词」用它，别一个个 read。要找「X 在第几行」用 grep_file。',
+    description: '在 self/、shared/、extra/ 全文搜词（返回路径与行号）；按正则逐行定位用 grep_file。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        query: {
-type: 'string' },
-        scope: {
-type: 'string', enum: ['self', 'shared', 'extra', 'all'], description: '默认 all' },
-        limit: {
-type: 'number', description: '最多几条，默认 8' },
+        query: { type: 'string' },
+        scope: { type: 'string', enum: ['self', 'shared', 'extra', 'all'], description: '默认 all' },
+        limit: { type: 'number', description: '最多条数，默认 8' },
       },
       required: ['query'],
     },
@@ -187,23 +161,16 @@ type: 'number', description: '最多几条，默认 8' },
   {
     name: 'grep_file',
     description:
-      '按正则在一批文本文件里逐行搜，返回「文件:行号: 那一行」。找「这一行在哪个文件第几行」用它；找「哪份文件提过这个词」用 search_files。pattern 最多 200 字符，别写嵌套量词（(a+)+ 这种会被拒）。单行超过 500 字符会截断。★ 想知道「这个文件大概讲什么」用 read_file 读前面几十行；想知道「某个东西在哪」才用它。',
+      '按正则逐行搜文本，返回「文件:行号: 内容」；泛搜词用 search_files，概览用 read_file。pattern ≤200 字符且禁嵌套量词，单行超 500 字截断。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        pattern: {
-type: 'string', description: '正则，比如 TODO|FIXME、^#+ ' },
-        path: {
-type: 'string', description: '搜哪个目录或文件，默认 self/' },
-        glob: {
-type: 'string', description: '只支持两种：`*.md`（只当前目录）和 `**/*.md`（含子目录）' },
-        ignore_case: {
-type: 'boolean' },
-        max_hits: {
-type: 'number', description: '最多几处，默认 50，上限 200' },
-        context: {
-type: 'number', description: '每条命中前后各带几行，0~2，默认 0' },
+        pattern: { type: 'string', description: '正则，如 TODO|FIXME' },
+        path: { type: 'string', description: '目标目录或文件，默认 self/' },
+        glob: { type: 'string', description: '仅支持 *.md 或 **/*.md' },
+        ignore_case: { type: 'boolean' },
+        max_hits: { type: 'number', description: '最多命中，默认 50，上限 200' },
+        context: { type: 'number', description: '前后上下文行数，0~2，默认 0' },
       },
       required: ['pattern'],
     },
@@ -211,78 +178,62 @@ type: 'number', description: '每条命中前后各带几行，0~2，默认 0' }
   {
     name: 'write_file',
     description:
-      '写文本文件。可写两个根：自己的 `self/`，或自己的发布目录 `shared/agents/<你的发布名>/`（别人的发布目录只能读）。会自动建目录、覆盖同名文件。超过 600 字的长内容请写文件再 send_file，别直接糊在聊天里。只收文本扩展名（.md .txt .json .csv .log .py .js .ts .ps1 .sql .yml .yaml .html）。要防覆盖别人的改动，传 if_match（文件现在的 sha256）。',
+      '写文本文件（自动建目录并覆盖同名）。可写 self/ 或 shared/agents/<你的发布名>/（他人发布目录只读）。仅限文本扩展名（.md .txt .json .csv .log .py .js .ts .ps1 .sql .yml .yaml .html）。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        /**      
-   * ★★ v1.1（小嘎 / 猫猫反馈）：原描述只写「self/ 下的路径」，      
-   *   而 `files.ts:427-440` 明确放行 `shared/agents/<自己的发布名>/…` ——      
-   *   模型读到的是「只能写 self/」，于是**不敢用**发布区，只能靠试错。      
-   *   现在把两个根都写出来。         */
-path: {
-type: 'string', description: 'self/ 下的路径（如 self/replies/plan.md），或 shared/agents/<你的发布名>/<文件>（如 shared/agents/zhili/note.md）' },
-        content: {
-type: 'string' },
-        if_match: {
-type: 'string', description: '可选：文件现在的 sha256（stat / read_file 会给）' },
+        /**
+         * ★★ v1.1（小嘎 / 猫猫反馈）：原描述只写「self/ 下的路径」，
+         *   而 `files.ts:427-440` 明确放行 `shared/agents/<自己的发布名>/…` ——
+         *   现在把两个根都写出来。
+         */
+        path: { type: 'string', description: 'self/... 或 shared/agents/<你的发布名>/...' },
+        content: { type: 'string' },
+        if_match: { type: 'string', description: '可选：上次 read_file/stat 返回的 sha256，不一致则拒写' },
       },
       required: ['path', 'content'],
     },
   },
   {
     name: 'delete_file',
-    description: '删自己 self/ 里的一个文件（移进回收站，可恢复）。传 if_match 可以防「删错版本」。',
+    description: '将 self/ 内文件移入回收站（可恢复）。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        path: {
-type: 'string' },
-        if_match: {
-type: 'string', description: '可选：文件现在的 sha256' },
+        path: { type: 'string' },
+        if_match: { type: 'string', description: '可选：上次 read_file/stat 返回的 sha256，不一致则拒写' },
       },
       required: ['path'],
     },
   },
   {
     name: 'empty_trash',
-    description: '清空自己回收站里 7 天以前的文件（不可逆，慎用；单次最多 200 个 / 20MB）。',
+    description: '永久清空回收站中 7 天以前的文件（不可逆，单次最多 200 个 / 20MB）。',
     parameters: {
-
-type: 'object',
-      properties: { older_than_days: {
-type: 'number', description: '至少 7' } },
+      type: 'object',
+      properties: { older_than_days: { type: 'number', description: '至少 7' } },
       required: ['older_than_days'],
     },
   },
   {
     name: 'send_file',
-    description: '把自己 self/ 里的一个文件发到聊天里（用户会看到文件卡片）。每轮最多 3 个。',
+    description: '把 self/ 内文件发到聊天中显示为文件卡片，每轮最多 3 个。',
     parameters: {
-
-type: 'object',
-      properties: { path: {
-type: 'string' } },
+      type: 'object',
+      properties: { path: { type: 'string' } },
       required: ['path'],
     },
   },
   {
     name: 'read_attachment',
-    description: '读当前会话里某条消息的文本附件（用户上传的 txt/md/json/csv，以及 pdf —— pdf 会自动抽文本）。图片附件走识图描述，不走这个。',
+    description: '读当前会话消息的文本或 pdf 附件（自动抽文本）；图片请走识图或 view_image。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        message_id: {
-type: 'string' },
-        index: {
-type: 'number', description: '第几个附件，默认 0' },
-        offset: {
-type: 'number' },
-        limit: {
-type: 'number' },
+        message_id: { type: 'string' },
+        index: { type: 'number', description: '附件序号，默认 0' },
+        offset: { type: 'number' },
+        limit: { type: 'number' },
       },
       required: ['message_id'],
     },
@@ -290,19 +241,17 @@ type: 'number' },
   {
     name: 'view_image',
     description:
-      '重看当前会话里某条历史消息上的图片。能看图的模型会把原图作为下一条消息给你；' +      '看不了的会现跑一次识图给描述（同一张图只花一次钱）。\n' +      '\n' +      '什么时候用它：\n' +      '- 上下文里出现「[图片：…]」或「[图片 xxx.jpg]」占位，而你确实要看图才能回答时。' +      '占位有这几种原因：较早轮次 / 已滑出原文窗口 / 超出本轮张数 / 超过大小上限 / 未配置识图。\n' +      '- 看到「图 #a1b2c3d4」这种短码 → 直接拿短码调；同一条消息有多张图时会写成「图 #a1b2c3d4(图 2)」，' +      '那个数字就是 index（从 0 数）。\n' +      '- 不知道是哪条消息，或者用户说「之前那张图」而你手上什么都没有 → **不带 message_id 调**，' +      '会列出当前会话里能看的图。\n' +      '\n' +      '★ 占位不等于图不存在：它只说明这张图的原图没随这条消息带过来，' +      '不代表用户没发过图，也不代表你看不了图。不要因为看到占位就说「我没看到图」「这条消息没有图」，' +      '更不要凭印象编图里的内容。\n' +      '★ 先调一次看；调不到就如实说调不到。如果只拿到文字描述，说「据描述」而不是「我看到了」。\n' +      '★ 只调回答所必需的那几张 —— 每轮有张数上限，而且每张都要花 token 或钱。\n' +      '★ index 数的是**图片**（从 0 数），不是全部附件。只能读当前会话的图。',
+      '重看当前会话的历史图片：支持识图则回传原图，否则现跑识图给描述。占位不等于图不存在；看到「图 #短码」或占位且需看图时调用，不知道哪条就不带 message_id 调可列图。只调回答所必需的那几张；若只拿到文字须说「据描述」。',
     parameters: {
-
-type: 'object',
+      type: 'object',
       properties: {
-        message_id: {
-type: 'string', description: '消息 id，或上下文里那个「图 #后8位」的短码；不传 = 列出能看的图' },
-        index: {
-type: 'number', description: '这条消息里的第几张图（从 0 数，默认 0）。注意数的是**图片**，不是全部附件' },
+        message_id: { type: 'string', description: '消息 id 或「图 #后8位」短码；不传则列出可看的图' },
+        index: { type: 'number', description: '该消息第几张图片（0 起，仅数图片）' },
       },
       required: [],
     },
-  },];// ---------------------------------------------------------------- 执行
+  },
+];// ---------------------------------------------------------------- 执行
 
 export interface FileToolContext {
   agentId: string;

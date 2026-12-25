@@ -3,6 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 import { adapterFor, adapterSupportsImage, capabilitiesFor, providerConfig } from '../providers/index.js';
+import { appendSystemDynamic, updateSystemDynamic } from '../providers/types.js';
 import type { ProviderError, StreamChunk } from '../providers/types.js';
 import { emit } from './bus.js';
 import { assemble, outOfContextPlaceholder } from './context.js';
@@ -354,9 +355,11 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
       if (!same) {
         const oldText = outOfContextPlaceholder(ooc);
         const newText = outOfContextPlaceholder(after);
-        const sys = ctx.messages[0]!;
-        if (typeof sys.content === 'string' && oldText) {
-          sys.content = newText ? sys.content.replace(oldText, newText) : sys.content.replace(`\n\n${oldText}`, '');
+        if (oldText) {
+          updateSystemDynamic(ctx.messages[0]!, (cur) => {
+            if (newText) return cur.replace(oldText, newText);
+            return cur.replace(`\n\n${oldText}`, '').replace(`${oldText}\n\n`, '').replace(oldText, '');
+          });
         }
         ooc = after;
       }
@@ -592,9 +595,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
         ].join('\n')
       : '';
   if (textProtocolHint) {
-    const sys = ctx.messages[0]!;
-    // ★ v0.21：带图时 system content 仍是纯文本；只对字符串拼接（数组不会出现在 system）
-    if (typeof sys.content === 'string') sys.content = sys.content + textProtocolHint;
+    appendSystemDynamic(ctx.messages[0]!, textProtocolHint);
   }
 
   const loopDeps: TurnLoopDeps = {

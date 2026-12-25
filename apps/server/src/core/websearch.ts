@@ -106,28 +106,26 @@ export const WEB_TOOLS: ToolSchema[] = [
   {
     name: 'web_search',
     description:
-      '搜索互联网上的实时信息。**当你不确定某件事的最新情况时用它**：某个模型/软件的最新版本、发布时间、某个项目是否还在维护、最近发生的新闻、某个报错的最新解法。一次可以只搜一个查询；如果你要查几个不同的东西，也可以在一轮里发多个调用。结果里带 URL 和发布时间，回答时请给出你实际用到的 URL。',
+      '搜互联网实时信息（最新版本、发布时间、新闻、项目状态、报错解法等）；可一轮并发多个查询。回答请附上实际用到的 URL。',
     parameters: {
       type: 'object',
       properties: {
         query: {
           type: 'string',
-          description:
-            '搜索词。支持这些语法：site:github.com 限定站点、-site:example.com 排除站点、-词 排除词、"精确短语"、lang:zh,en、after:2025-01-01 限定日期。',
+          description: '搜索词；支持 site:、-site:、-词、"精确短语"、lang:zh,en、after:YYYY-MM-DD',
         },
-        count: { type: 'number', description: '返回几条，默认 5，最多 20' },
+        count: { type: 'number', description: '返回条数，默认 5，最多 20' },
       },
       required: ['query'],
     },
   },
   {
     name: 'web_fetch',
-    description:
-      '抓取一个网页的正文（返回正文纯文本，最多 6000 字）。当用户给了你一个链接、或搜索结果里有一条你需要看全文时才用。不要一次抓很多个，一次一个。',
+    description: '抓取单个网页正文纯文本（最多 6000 字），仅在需看全文时用，每次一个。',
     parameters: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: '完整的 http/https URL' },
+        url: { type: 'string', description: '完整 http/https URL' },
       },
       required: ['url'],
     },

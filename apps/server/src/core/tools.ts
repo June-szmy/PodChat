@@ -26,21 +26,11 @@ export const MEMORY_TOOLS: ToolSchema[] = [
   {
     name: 'memory_search',
     description:
-      '检索 agent 的长期记忆（L2 档案 + L3 core）。命中带来源时间与可信度；标「推断」的不算事实，只作线索。每条命中行首的 8 位短 id 可以直接拿去 memory_replace / memory_forget。',
+      '语义检索长期记忆（L2 档案 + L3 core）。命中带时间与来源（标「推断」只作线索）；行首 8 位短 id 可用于 replace/forget。',
     parameters: {
       type: 'object',
       properties: {
-        /**
-         * ★★ v1.1（小克反馈）：原描述是「中文两字也行（内部走 LIKE 兜底）」——
-         *   模型读完不知道「兜底」意味着**召回质量会突变**，也不知道该搜两字还是整句。
-         *   现在直说：少于 3 字会退化成模糊匹配。
-         */
-        query: { type: 'string', description: '检索词。传完整短语或关键词最准；**少于 3 个字**会退化成模糊匹配（结果可能不准）' },
-        /**
-         * ★★ v1.21.19：删掉 `scope` / `since` / `until` 三个**从没接线**的参数。
-         *   它们只写在 schema 里、实现侧一个都没读 —— 模型照着「最近三天」查会静默返回全历史，
-         *   而且 `memory.ts` 自己早就注明了 scope 已删。宁可少一个参数，也不许广告假能力。
-         */
+        query: { type: 'string', description: '检索短语或关键词；少于 3 个字会退化为模糊匹配' },
         limit: { type: 'number', description: '返回条数，默认 5，最多 20' },
       },
       required: ['query'],
@@ -48,25 +38,11 @@ export const MEMORY_TOOLS: ToolSchema[] = [
   },
   {
     name: 'memory_grep',
-    /**
-     * ★★ v1.2（DESIGN-20261203-v1.2 §3.3）：**字面检索**，与 `memory_search` 分工明确。
-     *
-     *   为什么不是给 memory_search 加个 `literal` 参数（评审 3/3 否掉了那个做法）：
-     *   字面检索的**排序、回执、limit 语义全都变了**（按创建时间倒序，不按 RRF 分数），
-     *   那是另一个工具；塞成开关还会让模型想不起来用。
-     *
-     *   为什么需要它：`memory_search` 的模糊检索会把查询切成 2~4 字碎片走 FTS，
-     *   `"because of"` 这种确切串会被切成 12 个碎片、命中一堆语义噪音，**字面命中被稀释**。
-     *   想「找含某个确切字符串的记忆」时只有这条能收敛。
-     */
-    description:
-      '按字面子串找记忆（正文包含这个字符串才算命中），不做语义联想、不切词。' +
-      '要找「哪条记忆里写过某个确切的词/句子」用它；要找「关于某个话题我知道什么」用 memory_search。' +
-      '只查你自己的记忆，新的在前。',
+    description: '按字面子串精确搜你自己的记忆（不切词、不做语义联想，新的在前）；查话题语义用 memory_search。',
     parameters: {
       type: 'object',
       properties: {
-        pattern: { type: 'string', description: '要匹配的字面字符串（区分不了就先用短一点的，比如只给关键词）' },
+        pattern: { type: 'string', description: '要匹配的字面字符串' },
         limit: { type: 'number', description: '返回条数，默认 20，最多 100' },
       },
       required: ['pattern'],
@@ -74,73 +50,53 @@ export const MEMORY_TOOLS: ToolSchema[] = [
   },
   {
     name: 'memory_insert',
-    description: '往 L2 档案新增一条记忆。写之前自动查重，近似重复会被拒。闲聊、群里的梗、用户说过的事都可以记——这个项目的闲聊本身也是重要内容，不要只记「以后还用得上」的判断。',
+    description: '新增 L2 记忆（写前自动查重）。闲聊、群梗和用户说过的事都可记，不限于实用信息。',
     parameters: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: '要记住的内容，一句话，别写成段落' },
-        tags: { type: 'array', items: { type: 'string' }, description: '标签，用于检索' },
-        /**
-         * ★★ v1.1（小嘎反馈）：原描述只有「极琐碎=0.1，极重要=1」两个端点，
-         *   中间档没有任何锚点，模型每次都在 0.5~0.7 之间瞎猜。
-         *   给三个具体例子，比给一对端点有用得多。
-         */
+        text: { type: 'string', description: '一句话内容，别写段落' },
+        tags: { type: 'array', items: { type: 'string' }, description: '检索标签' },
         importance: {
           type: 'number',
-          description:
-            '0~1。参考锚点：随口一说的闲聊梗 ≈ 0.3；有信息量的偏好/事实 ≈ 0.5；明确的约定、雷区、纠正 ≈ 0.8；核心人设级 ≈ 1',
+          description: '0~1：闲聊梗 ≈ 0.3；偏好/事实 ≈ 0.5；约定/雷区/纠正 ≈ 0.8；核心人设 ≈ 1',
         },
-        /** ★★ v0.21.19：`scope` 从没被读过（一律写 private），删掉别广告 */
       },
       required: ['text'],
     },
   },
   {
     name: 'memory_replace',
-    description: '改写一条已有记忆（保留版本链，不是删了重写）。用户纠正过的说法用这个。memory_id 可以传完整 id，也可以传「相关记忆」块里那个 8 位短 id。',
+    description: '改写已有记忆（保留版本链），用于用户纠正过的说法；支持完整 id 或 8 位短 id。',
     parameters: {
       type: 'object',
       properties: {
-        memory_id: { type: 'string', description: '要改的记忆 id；完整 id 或尾 8 位短 id 都行（短 id 匹配到多条会被拒并列出候选）' },
+        memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id' },
         new_text: { type: 'string', description: '新内容' },
-        reason: { type: 'string', description: '为什么改' },
+        reason: { type: 'string', description: '改写原因' },
       },
       required: ['memory_id', 'new_text'],
     },
   },
   {
     name: 'memory_rethink',
-    /**
-     * ★ v1.2（DESIGN-20261203-v1.2 §3.4）：把**字数上限**写进描述。
-     *
-     *   以前 description 一个字没提上限，模型只能写到撞墙才知道 —— 而撞墙的表现是
-     *   **整块被拒、一个字都写不进去**（不是截断、不是部分成功），一次白跑。
-     *   现在把两个数字和「超限会报错」一起说清，让它自己先压到限内。
-     *
-     *   ★ 数字来自 `CORE_BLOCKS` 的 limit（relation 2500 / rules 1500），
-     *     这里写死是为了描述是静态字符串；改 `CORE_BLOCKS` 时限也要来改这一句。
-     */
     description:
-      '整块重写 agent 的一个 L3 core 块（不是追加——追加会让块越写越长最后失控）。' +
-      'persona 块属于用户，agent 改不了；relation / rules 归 agent 自己维护。' +
-      '字数上限：relation 2500 字、rules 1500 字（按字符数算）。' +
-      '超限会直接报错、这一块一个字都写不进去（不是截断），请自己压到限内再写。',
+      '整块重写 agent 的 L3 core 块（不是追加）。persona 归用户不可改；仅可维护 relation（上限 2500 字）与 rules（上限 1500 字）。超限会直接报错、整块一个字都写不进去（不是截断），请自行压到限内再写。',
     parameters: {
       type: 'object',
       properties: {
         block: { type: 'string', enum: ['relation', 'rules'], description: '要重写的块' },
-        full_text: { type: 'string', description: '整块的新内容（不是增量）' },
+        full_text: { type: 'string', description: '整块新内容（非增量）' },
       },
       required: ['block', 'full_text'],
     },
   },
   {
     name: 'memory_forget',
-    description: '软删一条记忆（保留审计痕迹）。用户明确要求忘掉某件事时用这个。memory_id 可以传完整 id，也可以传「相关记忆」块里那个 8 位短 id。',
+    description: '软删一条记忆（保留审计），用户明确要求忘掉时用；支持完整 id 或 8 位短 id。',
     parameters: {
       type: 'object',
       properties: {
-        memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id（短 id 匹配到多条会被拒并列出候选）' },
+        memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id' },
         reason: { type: 'string' },
       },
       required: ['memory_id'],

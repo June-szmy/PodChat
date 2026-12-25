@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { ProviderError } from './types.js';
+import { ProviderError, renderSystemText } from './types.js';
 import type {
   Adapter,
   Capabilities,
@@ -256,8 +256,8 @@ export function buildGeminiBody(req: StreamRequest): Record<string, unknown> {
 
   for (const m of req.messages) {
     if (m.role === 'system') {
-      const t = extractTextOnly(m.content).trim();
-      if (t) systemTexts.push(t);
+      const t = renderSystemText(m);
+      if (t.trim()) systemTexts.push(t);
       continue;
     }
 
