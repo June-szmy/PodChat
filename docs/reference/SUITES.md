@@ -153,7 +153,7 @@
 | v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数） | 21 | `scripts/accept-brake-abort.mjs` |
 | v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫） | 30 | `scripts/accept-proxy.mjs` |
 | 工具签名透传（extra_content 两跳回灌 / 阴性零副作用 / 并行与缺 index 聚合 / 跨帧合并 / 源码接线） | 16 | `scripts/accept-tool-thought-signature.mjs` |
-| v1.13.0 Anthropic 原生 Adapter（请求头与缓存控制 / tool_result 前置 / 思考防 400 / 覆盖式 usage / redacted_thinking 签名两跳与重试保块 / tokens_cache_write 精确记账） | 26 | `scripts/accept-provider-anthropic.mjs` |
+| v1.13.0 Anthropic 原生 Adapter（请求头与缓存控制 / tool_result 前置 / 思考防 400 / 覆盖式 usage / redacted_thinking 签名两跳与重试保块 / tokens_cache_write 精确记账） | 29 | `scripts/accept-provider-anthropic.mjs` |
 | v1.13.0 Gemini 原生 Adapter（URL 规范化与 /openai fail-closed / 思考世代分派与 off 防 400 / 分片合并与 thoughtSignature 两跳全量独占 / listModels 翻页过滤） | 24 | `scripts/accept-provider-gemini.mjs` |
 | v1.13.0 UI 与顺路小项（原生预设联动与 /openai 警告 / 搜索 timeoutMs 钳位与 UI / 路径前缀报错回显与提示 / EXTERNAL-API 六处对账） | 18 | `scripts/accept-v113-ui-and-small.mjs` |
 | v1.13.1 排障修补与气泡时间（上下文去重与前缀稳定 / 原生合并换行 / 表情头像与 me 同步 / 旧段按需拉取与计数统一 / 气泡时间） | 16 | `scripts/accept-v1131-fixes.mjs` |
@@ -167,6 +167,6 @@
 | v1.17.3 批 1 消息 UX（fmtClock/fmtFullTime/displayedAt / 三渲染路径常驻时间与 hover 浮层 / CSS 可见性 / 按天分组回归 / 标题置顶·只一次·图例·hash·tail） | 12 | `scripts/accept-message-ux.mjs` |
 | v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成） | 14 | `scripts/accept-last-speaker.mjs` |
 | v1.17.4 文件卡整套（5a：path 落库 / 附件只读预览与 fail-closed / 右栏四态与点击进右栏 / A7 失效直提示；5b：共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only 只有预览+下载 / FilesPanel 删除回归） | 18 | `scripts/accept-file-preview.mjs` |
-| v1.17.5 便利性与提示词优化（#1 柔化与防注入合并 / #2 顶栏导出目标段 / #3 触屏选字分流与 clearedAt 选区快照 / #7 memory_search sourceLabel / #8 死样式·正则去重·probeIsLocal 重试） | 22 | `scripts/accept-ux-prompt.mjs` |
+| v1.17.5/v1.17.6 便利性与提示词优化（#1 柔化去重 / #2 顶栏导出 / #3 触屏选字与选区快照 / #4 工具与表情瘦身 / #5 systemParts 单真源分块与空摘要省略 / #7 sourceLabel / #8 清债） | 33 | `scripts/accept-ux-prompt.mjs` |
 
-**合计：161 套 / 5018 项**
+**合计：161 套 / 5032 项**
