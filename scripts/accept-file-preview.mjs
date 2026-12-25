@@ -1447,7 +1447,7 @@ try {
         const bubbleSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'MessageBubble.tsx'), 'utf8');
         const ai = bubbleSrc.indexOf('className={styles.attachFile}');
         const btnStart = bubbleSrc.lastIndexOf('<button', ai);
-        const attachBtn = ai >= 0 ? bubbleSrc.slice(btnStart, btnStart + 2600) : '';
+        const attachBtn = ai >= 0 ? bubbleSrc.slice(btnStart, btnStart + 3200) : '';
         const imgIdx = bubbleSrc.indexOf('className={styles.attachImageButton}');
         const imgBranch = imgIdx >= 0 ? bubbleSrc.slice(imgIdx, ai) : '';
         const bubbleOK =

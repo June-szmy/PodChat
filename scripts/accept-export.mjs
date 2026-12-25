@@ -110,6 +110,41 @@ async function main() {
   const sess = (await api(`/api/chats/${chatId}/sessions`)).body.find((s) => s.status === 'active');
   const sid = sess.id;
 
+  // 注入一条带附件、识图占位、费用、思考过程（含 XSS 字符）的 agent 消息，验证 HTML 导出与 Markdown 对齐
+  {
+    const edb = new DatabaseSync(path.join(DATA, 'app.db'));
+    const nextSeq = Number(edb.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM messages WHERE chat_id=?').get(chatId)?.n ?? 99);
+    const now = Date.now();
+    edb
+      .prepare(
+        `INSERT INTO messages (id,chat_id,session_id,seq,sender_kind,sender_id,kind,status,attempt_idx,round_token,body_json,usage_json,created_at,completed_at,deleted)
+         VALUES (?,?,?,?,?,?,?,?,0,?,?,?,?,?,0)`,
+      )
+      .run(
+        'msg_html_align_01',
+        chatId,
+        sid,
+        nextSeq,
+        'agent',
+        agentId,
+        'text',
+        'done',
+        'rt_html_align_01',
+        JSON.stringify({
+          text: '附带文件与思考过程的回复',
+          attachments: [
+            { blob: 'imgblob01', name: 'snap.png', mime: 'image/png', size: 128, image: true },
+            { blob: 'docblob01', name: 'evil<script>alert(9)</script>.txt', mime: 'text/plain', size: 64 },
+          ],
+          reasoning: '思考里包含 <script>alert("r")</script> 测试',
+        }),
+        JSON.stringify({ model: 'mock-echo', tokens_in: 120, tokens_out: 45, latency_ms: 800, cost: 0.0123 }),
+        now,
+        now,
+      );
+    edb.close();
+  }
+
   // ---------- ① html 导出必须转义 ----------
   const html = await fetch(`${BASE}/api/sessions/${sid}/export?format=html`).then((r) => r.text());
   ok('html 导出拿到了内容', html.length > 100, `${html.length} 字节`);
@@ -119,6 +154,17 @@ async function main() {
   ok('★ 没有 javascript: 协议的可点击链接', !/href="javascript:/i.test(html), '');
   ok('★ 标签被转义成了实体（能看到 &lt;script&gt;）', html.includes('&lt;script&gt;') || html.includes('&lt;img'), '');
   ok('用户正文确实进了导出（不是空文件）', html.includes('用户输入'), '');
+  ok(
+    '★ HTML 导出含图片与附件占位且转义附件名 XSS',
+    html.includes('[图片 snap.png：内容未识别]') && html.includes('[文件 evil&lt;script&gt;alert(9)&lt;/script&gt;.txt：内容未解析]'),
+    '',
+  );
+  ok('★ HTML 导出 .meta 含 ¥ 费用', html.includes('¥0.0123'), '');
+  ok(
+    '★ HTML 导出含 <details 思考过程块且转义思考过程 XSS',
+    html.includes('<details class="reason"><summary>思考过程</summary>') && html.includes('思考里包含 &lt;script&gt;alert(&quot;r&quot;)&lt;/script&gt; 测试'),
+    '',
+  );
 
   // ---------- ② 三格式都能拿、字段对得上 ----------
   const md = await fetch(`${BASE}/api/sessions/${sid}/export?format=md`).then((r) => r.text());

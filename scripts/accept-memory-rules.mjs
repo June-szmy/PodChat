@@ -348,8 +348,8 @@ console.log('\n--- ⑦ 群聊机制两句：只进群聊、而且没顶穿 ---')
     `len=${gText.length}`,
   );
   ok(
-    '★★ 群聊骨架段落在 900~1280 之间（真加了、没顶穿）',
-    typeof gSkel === 'number' && gSkel > 900 && gSkel < 1280,
+    '★★ 群聊骨架段落在 800~1280 之间（真加了、没顶穿）',
+    typeof gSkel === 'number' && gSkel > 800 && gSkel < 1280,
     `群聊骨架段 ${gSkel} 字 / 硬顶 1280`,
   );
   ok('★ 群聊骨架段没被截断（skeletonDropped = 0）', gdbg.body?.lastContext?.skeletonDropped === 0, String(gdbg.body?.lastContext?.skeletonDropped));

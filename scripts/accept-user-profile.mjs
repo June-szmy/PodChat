@@ -193,7 +193,7 @@ async function main() {
   ok('★ 静态段里是「阿七」（新名字真的进了 prompt）', seg.includes('阿七'), seg.slice(0, 40).replace(/\n/g, ' / '));
   ok('★★ 静态段里**没有「六月」**（12 处硬编码全改掉了）', seg.length > 0 && !seg.includes('六月'), '');
   ok('★ 静态段里有 bio', seg.includes('我是阿七，在测试'), '');
-  ok('★ bio 前面有「不是已证实的事实」的限定（别让模型把自述当铁律）', seg.includes('不是已证实的事实'), '');
+  ok('★ bio 前面有「本人填的参考信息」的限定（且不含旧的「不是已证实的事实」）', seg.includes('本人填的参考信息') && !seg.includes('不是已证实的事实'), '');
   /**
    * ★ 这条断言第一版写错了：只数 `## 人设` 出现几次。
    *   而重复注入那次的第二份长这样 —— `<persona chars_current="92" chars_limit="600">`，
