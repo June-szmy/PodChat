@@ -29,6 +29,7 @@ import {
   shouldInterceptBubbleContextMenu,
   resolveBubbleSelection,
   nextBubbleSelectionSnapshot,
+  formatSelectionPreview,
 } from '../apps/web/src/lib/bubbleTouch.ts';
 import { probeIsLocal, resetLocalProbeForTest } from '../apps/web/src/lib/localProbe.ts';
 
@@ -496,6 +497,71 @@ console.log('\n--- #5 System Prompt 静/动态 systemParts 分块与空段省略
       turnCode.includes('appendSystemDynamic(ctx.messages[0]!') &&
       !/\bsys\.content\s*=/.test(turnCode),
     '',
+  );
+}
+
+// ---------------------------------------------------------------- v1.17.7 触屏底部抽屉
+console.log('\n--- v1.17.7 触屏底部抽屉 ---');
+{
+  const emojiTen = '😀'.repeat(10);
+  const emojiFive = `${'😀'.repeat(5)}…`;
+  ok(
+    '★ v1.17.7 formatSelectionPreview 折叠空白并在超限时按 Unicode 码点截断补省略号',
+    formatSelectionPreview('') === '' &&
+      formatSelectionPreview('  \n\t  ') === '' &&
+      formatSelectionPreview('  第一行\n\t第二行   第三段 ') === '第一行 第二行 第三段' &&
+      formatSelectionPreview('abcde', 5) === 'abcde' &&
+      formatSelectionPreview('abcdef', 5) === 'abcde…' &&
+      formatSelectionPreview(emojiTen, 5) === emojiFive,
+    `emoji=${formatSelectionPreview(emojiTen, 5)}`,
+  );
+
+  const menuTsx = read('apps/web/src/components/ContextMenu.tsx');
+  const menuCss = read('apps/web/src/components/ContextMenu.module.css');
+  ok(
+    '★ v1.17.7 ContextMenu 支持 sheet 底部抽屉与 headerText，同时保留桌面 clampMenuPos 浮窗路径',
+    menuTsx.includes('sheet?: boolean') &&
+      menuTsx.includes('headerText?: string') &&
+      /useLayoutEffect\([\s\S]{0,120}if\s*\(\s*sheet\s*\)\s*return;/.test(menuTsx) &&
+      menuTsx.includes('styles.sheet') &&
+      /style=\{sheet\s*\?\s*undefined\s*:/.test(menuTsx) &&
+      menuTsx.includes('styles.sheetHandle') &&
+      menuTsx.includes('styles.sheetCancel') &&
+      menuTsx.includes('preventScroll: true') &&
+      menuTsx.includes('clampMenuPos(') &&
+      menuTsx.includes('styles.menu') &&
+      menuCss.includes('.sheetHandle') &&
+      menuCss.includes('.sheetCancel') &&
+      menuCss.includes('safe-area-inset-bottom'),
+    '',
+  );
+
+  const bubbleSrc = read('apps/web/src/components/MessageBubble.tsx');
+  const bubbleIdx = bubbleSrc.indexOf('export function MessageBubble(');
+  const bubblePart = bubbleSrc.slice(bubbleIdx);
+  const bubbleCode = bubbleSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const touchIdx = bubblePart.indexOf('styles.touchMore');
+  const touchBlock = touchIdx >= 0 ? bubblePart.slice(touchIdx, touchIdx + 700) : '';
+  const clearPos = touchBlock.indexOf('clearSelectionIn(bubbleRef.current)');
+  const openSheetPos = touchBlock.indexOf('openMenuAt(rect.left, rect.bottom, sel, true)');
+  const menuTagIdx = bubblePart.indexOf('<ContextMenu');
+  const menuTagBlock = menuTagIdx >= 0 ? bubblePart.slice(menuTagIdx, menuTagIdx + 400) : '';
+  const actionCalls = (bubbleCode.match(/messageActions\(/g) ?? []).length;
+  const HARDCODED = ['复制正文', '复制为 Markdown', '就选中的一段提问', '复制选中内容'];
+  const leaked = HARDCODED.filter((s) => bubbleCode.includes(`'${s}'`) || bubbleCode.includes(`>${s}<`));
+  ok(
+    '★ v1.17.7 MessageBubble 触屏 ⋯ 先清气泡选区再以 sheet=true 打开，桌面保持浮窗且不破 accept-menu 铁律',
+    clearPos >= 0 &&
+      openSheetPos > clearPos &&
+      menuTagBlock.includes('sheet={menu.sheet}') &&
+      menuTagBlock.includes('headerText=') &&
+      bubblePart.includes('formatSelectionPreview(') &&
+      bubblePart.includes('openMenuAt(e.clientX, e.clientY, selection)') &&
+      bubblePart.includes('openMenuAt(r ? r.left + 8 : 100, r ? r.top + 8 : 100, selectedTextIn(bubbleRef.current))') &&
+      actionCalls === 2 &&
+      leaked.length === 0 &&
+      !bubblePart.includes('setTimeout'),
+    `clearPos=${clearPos}, openSheetPos=${openSheetPos}, actionCalls=${actionCalls}`,
   );
 }
 
