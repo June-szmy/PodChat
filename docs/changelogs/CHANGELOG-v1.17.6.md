@@ -8,7 +8,7 @@
 
 ## 一句话
 
-**在完整保留全部 21 个工具名称与参数结构的前提下，去重压缩工具描述与参数说明，实测 21 工具总字数（`desc + params`）由 3,936 字降至 2,149 字（净省 1,787 字 / -45.4%），静态表情清单说明由 607 B 压至 285 B、别名行改紧凑括号（30 条再省约 450 B）且按 A3 默认不动 `list_stickers` 返回格式；新增 `SystemPart` 与 `makeSystemMessage` / `appendSystemDynamic` / `updateSystemDynamic` / `renderSystemText` 单真源辅助，省略空会话摘要与空群共享黑板占位块，收口 `turn.ts` 两处运行时改写，Anthropic 仅对静态块挂 `cache_control: { type: 'ephemeral' }`（总断点 2/4）并自动过滤空块，OpenAI / Gemini / Ollama 统一走 `renderSystemText(m)` 与 Anthropic 逐字节等价；`accept-ux-prompt` 扩至 33/33（+11）、`accept-provider-anthropic` 扩至 29/29（+3），全量 161 套 / 5032 项全绿（425.8s），schema 仍 v15，v1.17.5 + v1.17.6 暂未打包发版。**
+**在完整保留全部 21 个工具名称与参数结构的前提下，去重压缩工具描述与参数说明，实测 21 工具总字数（`desc + params`）由 3,936 字降至 2,149 字（净省 1,787 字 / -45.4%），静态表情清单说明由 607 B 压至 285 B、别名行改紧凑括号（30 条再省约 450 B）且按 A3 默认不动 `list_stickers` 返回格式；新增 `SystemPart` 与 `makeSystemMessage` / `appendSystemDynamic` / `updateSystemDynamic` / `renderSystemText` 单真源辅助，省略空会话摘要与空群共享黑板占位块，收口 `turn.ts` 两处运行时改写，Anthropic 仅对静态块挂 `cache_control: { type: 'ephemeral' }`（总断点 2/4）并自动过滤空块，OpenAI / Gemini / Ollama 统一走 `renderSystemText(m)` 与 Anthropic 逐字节等价；`accept-ux-prompt` 扩至 33/33（+11）、`accept-provider-anthropic` 扩至 29/29（+3），全量 161 套 / 5032 项全绿（425.8s），schema 仍 v15，已打包签名并发布 GitHub release `v1.17.6`（含 v1.17.5，只挂 zip，便携包 33/33）。**
 
 ---
 
@@ -79,4 +79,4 @@
 - **schema 不变 v15**：无 DDL、无迁移，老库直接启动；零新增 npm 依赖。
 - **提示词与缓存变化**：工具描述与静态表情清单一次性瘦身后，静态前缀哈希随本版更新一次；Anthropic 路径下会话摘要/群共享黑板等动态内容不再污染静态 system 缓存块（静态块与末位工具合计 2 个断点，未触及 4 断点上限）；OpenAI / Gemini / Ollama 侧系统提示文本与 Anthropic 拼接结果一致。
 - **向后兼容**：全部 21 个工具名称、参数结构及 `list_stickers` 返回格式不变；无 `systemParts` 的旧普通 system 消息在 Anthropic 路径照常兼容。
-- **发布状态**：**v1.17.5 + v1.17.6 暂未打包与上传 GitHub Release（待六月确认）**；下一待排仍为 `v1.18.0`（DSH 唤醒插件 2.0）。
+- **发布状态**：**已打包签名并发布 GitHub release `v1.17.6`（含 v1.17.5，只挂 zip，便携包 33/33）**；下一待排仍为 `v1.18.0`（DSH 唤醒插件 2.0）。
