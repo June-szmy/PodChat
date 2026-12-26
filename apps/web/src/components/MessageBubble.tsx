@@ -29,6 +29,7 @@ import { estimateContinueTokens, formatTokenEstimate } from '../lib/continuecost
 import { askSelectionPrompt, messageActions, toMarkdown } from '../lib/messageActions.ts';
 import { displayedAt, fmtClock, fmtFullTime } from '../lib/messageTime.ts';
 import {
+  formatSelectionPreview,
   nextBubbleSelectionSnapshot,
   resolveBubbleSelection,
   shouldInterceptBubbleContextMenu,
@@ -401,7 +402,7 @@ export function MessageBubble({ msg, showName }: Props) {
    *   ★ 铁律②（评审 4:0）：动作表来自 `lib/messageActions.ts`，
    *     **悬停条和右键菜单是同一份**。两处各写一遍必然漂。
    */
-  const [menu, setMenu] = useState<{ x: number; y: number; acts: ReturnType<typeof messageActions>; selection: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; acts: ReturnType<typeof messageActions>; selection: string; sheet: boolean } | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   /** 最近一次触碰气泡的时刻（仅在 pointerType 缺失时作为触摸 contextmenu 兜底） */
   const lastTouchAtRef = useRef<number | null>(null);
@@ -637,6 +638,16 @@ export function MessageBubble({ msg, showName }: Props) {
     return sel.toString();
   }
 
+  /** 仅清除落在本气泡内的选区（收起 Android 原生选字浮条与蓝色水滴，不误清输入框等外部选区） */
+  function clearSelectionIn(el: HTMLElement | null): void {
+    if (!el) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+    const range = sel.getRangeAt(0);
+    if (!el.contains(range.commonAncestorContainer)) return;
+    sel.removeAllRanges();
+  }
+
   const senderName = mine ? me.name : (agent?.name ?? '某位');
 
   /** 复制（`navigator.clipboard` 在非安全上下文不可用，退回老办法） */
@@ -662,11 +673,12 @@ export function MessageBubble({ msg, showName }: Props) {
    * ★ 动作表由 `messageActions()` 生成 —— 悬停条与菜单渲染的是**同一份结果**
    *   （v0.21.12 铁律②，别在这里另拼一套文案）。
    */
-  function openMenuAt(clientX: number, clientY: number, selection: string) {
+  function openMenuAt(clientX: number, clientY: number, selection: string, sheet = false) {
     setMenu({
       x: clientX,
       y: clientY,
       selection,
+      sheet,
       acts: messageActions(msg as never, {
         hasSelection: !!selection.trim(),
         selectionText: selection,
@@ -1033,7 +1045,8 @@ export function MessageBubble({ msg, showName }: Props) {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const sel = resolveBubbleSelection(selectedTextIn(bubbleRef.current), selectionSnapRef.current, Date.now());
                   selectionSnapRef.current = null;
-                  openMenuAt(rect.left, rect.bottom, sel);
+                  clearSelectionIn(bubbleRef.current);
+                  openMenuAt(rect.left, rect.bottom, sel, true);
                 }}
               >
                 ⋯
@@ -1140,16 +1153,21 @@ export function MessageBubble({ msg, showName }: Props) {
        *   定位夹（右下翻转）、`createPortal`、挂载只聚焦一次、键盘 ↑↓/Enter/Esc、
        *   关闭后焦点归还 —— 都在组件里，别在这儿又写一遍。
        */}
-      {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          items={menu.acts}
-          ariaLabel="消息操作"
-          onPick={(id) => void runAction(id as never, menu.selection)}
-          onClose={() => setMenu(null)}
-        />
-      )}
+      {menu && (() => {
+        const preview = formatSelectionPreview(menu.selection);
+        return (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            items={menu.acts}
+            ariaLabel="消息操作"
+            sheet={menu.sheet}
+            headerText={menu.sheet && preview ? `已选：“${preview}”` : undefined}
+            onPick={(id) => void runAction(id as never, menu.selection)}
+            onClose={() => setMenu(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

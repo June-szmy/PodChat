@@ -84,3 +84,16 @@ export function resolveBubbleSelection(
   }
   return '';
 }
+
+/**
+ * 触屏底部抽屉头部已选文本摘要（v1.17.7）：
+ *   - 折叠首尾及内部连续空白为单个空格，空则返回 ''
+ *   - 按 Unicode 码点截断，避免劈开 emoji 代理对，超长时末尾补 '…'
+ */
+export function formatSelectionPreview(text: string, maxChars = 48): string {
+  const collapsed = text.trim().replace(/\s+/g, ' ');
+  if (!collapsed) return '';
+  const chars = Array.from(collapsed);
+  if (chars.length <= maxChars) return collapsed;
+  return `${chars.slice(0, maxChars).join('')}…`;
+}

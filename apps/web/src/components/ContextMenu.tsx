@@ -41,9 +41,23 @@ export interface ContextMenuProps {
   onClose: () => void;
   /** 关闭后焦点还给谁（默认取打开时的 activeElement） */
   returnFocusTo?: HTMLElement | null;
+  /** 触屏底部抽屉模式（跳过 clampMenuPos 与鼠标坐标，固定底部全宽） */
+  sheet?: boolean;
+  /** 底部抽屉顶部摘要文本（如已选文字预览） */
+  headerText?: string;
 }
 
-export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFocusTo }: ContextMenuProps) {
+export function ContextMenu({
+  x,
+  y,
+  items,
+  ariaLabel,
+  onPick,
+  onClose,
+  returnFocusTo,
+  sheet = false,
+  headerText,
+}: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [active, setActive] = useState(0);
@@ -54,13 +68,16 @@ export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFoc
     beforeOpen.current = returnFocusTo ?? (document.activeElement as HTMLElement | null);
     return () => {
       const el = beforeOpen.current;
-      if (el && typeof el.focus === 'function' && document.contains(el)) el.focus();
+      if (el && typeof el.focus === 'function' && document.contains(el)) {
+        el.focus({ preventScroll: true });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ③ 先量后夹
+  // ③ 先量后夹（sheet 底部抽屉固定在底边，无需坐标夹紧）
   useLayoutEffect(() => {
+    if (sheet) return;
     const el = menuRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -73,12 +90,12 @@ export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFoc
       vh: window.innerHeight,
     });
     setPos({ x: p.x, y: p.y });
-  }, [x, y, items.length]);
+  }, [x, y, items.length, sheet]);
 
   // ② 只在挂载时聚焦一次
   useEffect(() => {
-    const first = menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
-    (first ?? menuRef.current)?.focus();
+    const first = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
+    (first ?? menuRef.current)?.focus({ preventScroll: true });
   }, []);
 
   const enabled = items.map((it, i) => (it.disabled ? -1 : i)).filter((i) => i >= 0);
@@ -88,14 +105,14 @@ export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFoc
     const cur = enabled.indexOf(active);
     const next = enabled[(cur + delta + enabled.length) % enabled.length]!;
     setActive(next);
-    const btn = menuRef.current?.querySelectorAll<HTMLButtonElement>('button')[next];
-    btn?.focus();
+    const btn = menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')[next];
+    btn?.focus({ preventScroll: true });
   }
 
   return createPortal(
     <>
       <div
-        className={styles.overlay}
+        className={sheet ? `${styles.overlay} ${styles.overlaySheet}` : styles.overlay}
         onClick={onClose}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -104,8 +121,8 @@ export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFoc
       />
       <div
         ref={menuRef}
-        className={`${styles.menu} ${pos ? '' : styles.hidden}`}
-        style={pos ? { left: pos.x, top: pos.y } : { left: 0, top: 0 }}
+        className={sheet ? styles.sheet : `${styles.menu} ${pos ? '' : styles.hidden}`}
+        style={sheet ? undefined : pos ? { left: pos.x, top: pos.y } : { left: 0, top: 0 }}
         role="menu"
         aria-label={ariaLabel}
         tabIndex={-1}
@@ -134,12 +151,18 @@ export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFoc
           }
         }}
       >
+        {sheet && <div className={styles.sheetHandle} aria-hidden="true" />}
+        {sheet && headerText && (
+          <div className={styles.sheetHeader} title={headerText}>
+            {headerText}
+          </div>
+        )}
         {items.map((it, i) => (
           <button
             key={it.id}
             role="menuitem"
             type="button"
-            className={`${styles.item} ${it.destructive ? styles.danger : ''} ${i === active ? styles.itemActive : ''}`}
+            className={`${styles.item} ${sheet ? styles.sheetItem : ''} ${it.destructive ? styles.danger : ''} ${i === active ? styles.itemActive : ''}`}
             disabled={it.disabled}
             title={it.hint}
             onMouseEnter={() => setActive(i)}
@@ -148,6 +171,14 @@ export function ContextMenu({ x, y, items, ariaLabel, onPick, onClose, returnFoc
             {it.label}
           </button>
         ))}
+        {sheet && (
+          <>
+            <div className={styles.sheetDivider} aria-hidden="true" />
+            <button type="button" className={styles.sheetCancel} onClick={onClose}>
+              取消
+            </button>
+          </>
+        )}
       </div>
     </>,
     document.body,
