@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.6**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.17.7**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-26（沿用知理整理版）
+
+## v1.17.7 · 2026-12-26
+
+触屏端气泡「⋯」底部抽屉（Bottom Sheet）快车道小补丁（by 知鱼；针对 v1.17.5/v1.17.6 真机反馈 Android Chrome 气泡偏下时点 `⋯` 向上翻转被原生选字浮条及蓝色水滴遮挡顶部选项，六月选定方案 B；schema 仍 v15、无 DDL / 无迁移、零新增 npm 依赖）：`apps/web/src/lib/bubbleTouch.ts` 新增 `formatSelectionPreview(text, maxChars = 48)` 折叠内部空白、按 Unicode 码点截断并补 `…`（不劈开 emoji 代理对）；`ContextMenu.tsx` & `ContextMenu.module.css` 新增可选 `sheet?: boolean`（默认 `false`）与 `headerText?: string`，`sheet` 模式跳过 `clampMenuPos` 与 inline `left/top` 固定贴底（`max-width: 560px`、`border-radius: 16px 16px 0 0`、`max-height: 75dvh`、安全区 `safe-area-inset-bottom`、160ms `sheetSlideUp` 配 `prefers-reduced-motion`），含半透明遮罩 `.overlaySheet`、顶部拖动条 `.sheetHandle`、已选摘要 `.sheetHeader`、44px 触控行 `.sheetItem` 与独立底部「取消」按钮 `.sheetCancel`，挂载/还焦/方向键切项均传 `{ preventScroll: true }` 且只查 `button[role="menuitem"]`，桌面右键与键盘浮窗路径及左栏会话/文件操作菜单保持原样零回归；`MessageBubble.tsx`（未触碰 `Attachments`）新增 `clearSelectionIn(el)` 仅清除当前气泡内选区，触屏 `.footer` `⋯` 点击时先快照选区并清气泡内选区促使系统收起原生选字条与蓝水滴，再以 `sheet: true` 打开菜单并展示 `已选：“<preview>”` 摘要（桌面右键与 `Shift+F10` 仍 `sheet: false`）；`accept-ux-prompt` 33→**36/36**（+3），`accept-menu` 全绿、`accept-file-preview` 18/18、`typecheck` 0 错、`build` 通过、`dist` 已重启至 v1.17.7（`pid=107044`）并解锁；首轮全量 160/161 套 / 5034/5035 项通过，仅 `accept-portable` 待 `UPDATE-NOTES.md` 补齐后由主 Agent 复跑终验全量与 `accept-count --write` 对账（目标 **161 套 / 5035 项**）；Android Chrome / iOS Safari 真机视觉、安全区边距与选字条收起手感待六月真机手测；仅本地提交，暂未推送 `origin/main` 与打包发版。
 
 ## v1.17.6 · 2026-12-26
 
