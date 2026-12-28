@@ -1,7 +1,7 @@
 # DESIGN：v1.14.1 卫生插空批 & v1.19.0 便携版二期（不动 Schema）
 
 > 基线：**v1.13.1 / schema v14 / 150 套 4811 项全绿、对账 0**（2026-12-20 03:48 实测）
-> 状态：**v3.1 已定稿（2026-12-20 12:55 · 六月 A7 按默认拍板）；§A `v1.14.1` 已落地验收（152 套 / 4838 项），§B `v1.19.0` 待对应轮次回开工**（小克/小白/小嘎 3/3「能」、阻塞项 0；评审记录 → [`REVIEW-20261220-roadmap-v1.14-to-v1.19.md`](../../reviews/20261220/REVIEW-20261220-roadmap-v1.14-to-v1.19.md)）
+> 状态：**§A `v1.14.1` 与 §B `v1.19.0` 均已全部落地验收（163 套 / 5097 项）**（原 v3.1 定稿于 2026-12-20 12:55，小克/小白/小嘎 3/3「能」、阻塞项 0；评审记录 → [`REVIEW-20261220-roadmap-v1.14-to-v1.19.md`](../../reviews/20261220/REVIEW-20261220-roadmap-v1.14-to-v1.19.md)；同步于 2026-12-29 by 知鱼）
 > 来源：`todo/TODO.md:33-35,78-79`、`PLAN-20261211-remaining-roadmap.md`（R7 / B1 / B3 / B4 / B5 / C6 / C7）、`docs/KNOWN-ISSUES.md:50,240,246`
 > by 知鱼 · 生成于 2026-12-20 04:28 · 更新于 2026-12-20 05:29（v3）
 
@@ -9,7 +9,7 @@
 
 ## 0. 一句话
 
-本稿承载两块零 DB schema 改动（维持 v14）的交付：**§A `v1.14.1` 卫生与结构插空批**（抢在 `AgentsTab.tsx` 896/900 行炸红线前拆模块 + 补齐冲突表情组 UI + 收口全套外部体验 E1 顶栏跟随全局 & E2 摘要/反思 `【名字·外部】` + 文档与 `RISK-ASSERTIONS` 核销 + `wait` 两格实测）与 **§B `v1.19.0` 便携版二期**（经首轮共识砍掉更新检查与托盘，纯聚焦 `POST /api/shutdown` 三重安全门 + 先排空落库后 abort 的 WAL checkpoint 优雅停机 + 便携首次引导），并在 §C 明确动 schema 远期项（C7/C10）的隔离门槛。
+本稿承载两块零 DB schema 改动（原定维持 v14；注：`v1.19.0` 实际沿用 schema v15 不变）的交付：**§A `v1.14.1` 卫生与结构插空批**（抢在 `AgentsTab.tsx` 896/900 行炸红线前拆模块 + 补齐冲突表情组 UI + 收口全套外部体验 E1 顶栏跟随全局 & E2 摘要/反思 `【名字·外部】` + 文档与 `RISK-ASSERTIONS` 核销 + `wait` 两格实测）与 **§B `v1.19.0` 便携版二期**（经首轮共识砍掉更新检查与托盘，纯聚焦 `POST /api/shutdown` 三重安全门 + 先排空落库后 abort 的 WAL checkpoint 优雅停机 + 便携首次引导），并在 §C 明确动 schema 远期项（C7/C10）的隔离门槛。
 
 ### 0.1 最需要评审的 5 个方向（v2 已按首轮阻塞项加固）
 
@@ -26,7 +26,7 @@
 
 | # | 问题 | 默认决定 | 依据 |
 |---|---|---|---|
-| D1 | Schema 是否升级 | **不变（维持 v14）** | `v1.14.1` 与 `v1.19.0` 全部零改表 |
+| D1 | Schema 是否升级 | **不变（原定维持 v14；注：`v1.19.0` 实际沿用 schema v15 不变）** | `v1.14.1` 与 `v1.19.0` 全部零改表 |
 | D2 | `AgentsTab.tsx` 拆分与守卫统一口径 | 拆出 `settings/agents/AgentProfileForm.tsx` 与 `settings/agents/AgentModelTierCards.tsx`；`accept-settings-split.mjs` 统一守卫 `settings/*.tsx` 与 `settings/agents/*.tsx` **均 `<= 900` 行**（预期实测各 `<= 450` 行），同步更新 `accept-v113-ui-and-small.mjs` 并补行为级回归 | 消除原 600 vs 900 口径打架，同时不削弱 900 行红线巡检 |
 | D3 | E1 / E2 外部体验归属 | 统一归入 `v1.14.1`：E1（`ChatView.tsx` 顶栏 `rules_mode === 'inherit'` 提示）+ E2（`summarize.ts:636` / `reflect.ts:286` 复用 `formatAgentDisplayName` 标 `【名字·外部】`） | 解决 B6 双义并让 `v1.16.0` R4a 极简纯粹 |
 | D4 | `POST /api/shutdown` 三重安全门 | ① `localOnlyReason(req)`（回环 + 禁反代头）；② `Host` 必为回环且**拒绝任何含 `Origin` 头的请求（403 `FORBIDDEN_ORIGIN`）**；③ `X-PodChat-Shutdown-Token` 常时比对 | 彻底防浏览器恶意网页 CSRF 与远端关停 |
@@ -109,7 +109,7 @@
 
 ## 4. 迁移 / 回滚
 
-- **迁移**：两版均维持 schema v14，零迁移；无 `portable.json` 自动沿用 `./data`。
+- **迁移**：两版均零迁移（`v1.14.1` 维持 schema v14，`v1.19.0` 实际沿用 schema v15 不变）；无 `portable.json` 自动沿用 `./data`。
 - **回滚**：纯代码回退即可；WAL checkpoint 仅将标准日志合入主库，100% 向后兼容。
 
 ---

@@ -59,7 +59,7 @@
 
 ### 3. 配套独立插件仓 `dsh-podchat-ext 2.0.0`（B3）
 
-- 本地仓库：`F:\Documents\deepseek-harness\dsh-plugins\dsh-podchat-ext`（本地提交 `773abf8`，未推远端）。
+- 本地仓库：`F:\Documents\deepseek-harness\dsh-plugins\dsh-podchat-ext`（已推送 `origin/main`（`773abf8`）与 tag `v2.0.0`）。
 - 新增模块：
   - `lib/wake-store.js`：单写者队列、损坏备份恢复、`.wake.lock` 按 token 校验的单实例锁。
   - `lib/wake-outbound.js`：`OUTBOUND_CHAT_TOOLS = ['podchat_say']` 与方案 X 收紧版严格 at-most-once 记账；唤醒回合内对绑定群 `podchat_say` 强制覆写 `trigger='none'` 并拦截 `podchat_round`。
