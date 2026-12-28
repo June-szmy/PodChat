@@ -168,5 +168,6 @@
 | v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成） | 14 | `scripts/accept-last-speaker.mjs` |
 | v1.17.4 文件卡整套（5a：path 落库 / 附件只读预览与 fail-closed / 右栏四态与点击进右栏 / A7 失效直提示；5b：共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only 只有预览+下载 / FilesPanel 删除回归） | 18 | `scripts/accept-file-preview.mjs` |
 | v1.17.5/v1.17.6 便利性与提示词优化（#1 柔化去重 / #2 顶栏导出 / #3 触屏选字与选区快照 / #4 工具与表情瘦身 / #5 systemParts 单真源分块与空摘要省略 / #7 sourceLabel / #8 清债） | 36 | `scripts/accept-ux-prompt.mjs` |
+| v1.18.0 外部聚合唤醒与防回声（cursors 强校验 / 初扫竞态 / 50群并发 / 8并发上限与零泄漏 / 35s半开 / 独立日写限 / ownProse 剥引用 / 说话人段计数 / 外部互@双闸 / 有锚点跨轮硬闸 / 60s频率闸） | 28 | `scripts/accept-ext-events-wait.mjs` |
 
-**合计：161 套 / 5035 项**
+**合计：162 套 / 5063 项**

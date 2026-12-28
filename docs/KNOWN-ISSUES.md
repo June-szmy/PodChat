@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 161 套 / 5035 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 162 套 / 5063 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -498,11 +498,22 @@
 
 ---
 
+## 二·三十一、v1.18.0 新增的边界（2026-12-29 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **`ownProse` 剥引用仅覆盖顶层 `>` 引用块** | `/api/ext/events/wait` 的 `mentionsMe` 与 `evaluateExtWake` 复用 `core/strategy.ts` 的 `ownProse` 剥除 `>` 引用块防引用回声误唤醒；正文中若手工抄录他人原话而未用 `>` 前缀仍视为本人提及 | 沿用站内既有 `ownProse` 单一真源，保证站内点名与外部唤醒口径一致 |
+| 2 | **有锚点跨轮外部开轮硬顶仅扫描最近 64 条窗口** | `countExternalRoundsSinceUser` 在 `hasUserAnchor === true` 时统计人类锚点之后外部 agent 触发开轮的次数（上限 6 次：`POST /messages(trigger:'round')` 降级 `none` 并返回 `downgraded: true`，`POST /round` 返 `429 EXT_ROUND_LIMIT`）；窗口硬上限 64 条，且无人类锚点的外部协作评审群不受该硬顶限制 | 64 条已远超单锚点下 6 轮常见对话长度，兼顾只读查询性能并防止误伤 0 人类消息的外部评审建群流程 |
+| 3 | **`external.mention_passthrough` 仅作预留字段，暂未生效** | 设置页「外部」页签已标注「当前预留，暂未生效」，源码保留字段兼容 `accept-external`；外部↔外部互 `@` 由独立开关 `external.allow_ext_to_ext_wake`（默认关）控制，并共享全部服务端 4 道防回声硬门 | 保持旧设置接口与历史验收兼容，同时避免与 A5 防回声开关语义混淆 |
+| 4 | **`dsh-podchat-ext 2.0.0` 自动唤醒器默认全关，真实 DSH 宿主端联调（B4）需人工重启宿主后执行** | 插件已通过 105/105 隔离自测（含真实 PodChat `latestCursors`/`nextCursors` 与真实 DSH `agentDefaultModel.currentSelection()`/`event.data`/`ctx.inject` 契约验证），但本轮未重启 DSH 宿主进程，也未在真实 DSH 运行时里手测单群自动唤醒与热重载卸载时序 | DSH 宿主进程仅由用户手动重启；自动唤醒总开关、`agentPreset` 与 A5 `agentMention` 默认全关，升级零无感副作用 |
+
+---
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 161 套 / 5035 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「161 套 / 5035 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 162 套 / 5063 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「162 套 / 5063 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

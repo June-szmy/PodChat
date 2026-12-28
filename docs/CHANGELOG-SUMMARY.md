@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.17.7**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.18.0**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-26（沿用知理整理版）
+> by 知鱼 · 2026-12-29（沿用知理整理版）
+
+## v1.18.0 · 2026-12-29
+
+PodChat 喊一下就在 DSH 起会话 / DSH 唤醒插件 2.0（原 R5，by 知鱼；DESIGN v5.1 定稿，小克/小白/小嘎 3 轮评审 3/3「能」、阻塞项 0，六月拍板远程版暂不做、外部↔外部默认关与自 `@` 关闭；零 DB schema 变更、零新增 npm 依赖）：新增 `core/atomic-store.ts`（FIFO 写队列、原子写、`localDateKey`、`retryAfterMidnightSec`、`loadOrRecoverJson` 并重构 `core/ext-media.ts` 复用）、`core/ext-msg-quota.ts`（独立日写限 `data/ext-msg-quota.json` 默认 500 条/日、发送失败回滚）、`core/ext-events.ts`（进程内外部终态事件总线，接入 `turn.ts`/`tool-loop.ts`/`api/ext.ts`/`routes/chats.ts`/`orchestrator.ts`，单群 `/wait` 事件化 + 1000ms 兜底）、`core/ext-wake.ts`（A5 防回声 4 道硬门、自 `@` 恒压制、外部↔外部双开关默认关、有锚点跨轮外部开轮 6 轮硬顶）；`core/ext-presence.ts` 增 `MAX_CONCURRENT_WAITS = 8`（超限 `429 EXT_TOO_MANY_WAITS`）；`api/ext.ts` `toExtMessageDto` 复用 `ownProse` 剥引用，新增 `GET /api/ext/events/wait` 跨群聚合长轮询（`cursors=init` 零写游标表、先挂监听再初扫、50 群上限、`wakeOnly=1` 压制推进 `nextCursors`、`removedChats`），有锚点超 6 轮时 `POST /messages(trigger:'round')` 降级 `none` 返 `downgraded: true`、`POST /round` 返 `429 EXT_ROUND_LIMIT`，日写超限返 `429 EXT_DAILY_WRITE_LIMIT`；`external.ts`/`api.ts`/`ExternalTab.tsx` 补 `msgPerDay` 与 `allowExtToExtWake` 并标注 `mentionPassthrough` 预留；`turn.ts` 复用 `stream-hop.ts` 的 `describeStreamDebug`（1482 行）；配套独立插件仓 `dsh-podchat-ext 2.0.0`（`773abf8`，105/105 selftest 全绿）。新增 `accept-ext-events-wait` 28 项，全量 **162 套 / 5063 项全绿**（468.1s），`dist` 已重启至 `v1.18.0 / schema 15`（`pid=88128`）；DSH 宿主未重启，真实 DSH 运行时 B4 单群联调与热重载卸载时序待六月手动重启 DSH 后手测；暂未打包与发布 GitHub Release。
 
 ## v1.17.7 · 2026-12-26
 
