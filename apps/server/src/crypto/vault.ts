@@ -25,6 +25,7 @@ export interface LockState {
   locked: boolean;
   mode: UnlockMode;
   hasPassphrase: boolean;
+  needsSetup: boolean;
   salt: string | null;
   scrypt: { N: number; r: number; p: number };
 }
@@ -44,10 +45,16 @@ export function hasPassphrase(): boolean {
 
 export function lockState(): LockState {
   const salt = getSetting(SALT_KEY)?.plain ?? null;
+  const needsSetup =
+    keyring.locked &&
+    !salt &&
+    !getSetting(SENTINEL_KEY)?.enc &&
+    !getSetting(`${SENTINEL_KEY}.dek`)?.enc;
   return {
     locked: keyring.locked,
     mode: currentMode(),
     hasPassphrase: hasPassphrase(),
+    needsSetup,
     salt,
     scrypt: { N: 1 << 17, r: 8, p: 1 },
   };

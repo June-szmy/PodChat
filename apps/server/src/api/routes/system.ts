@@ -5,6 +5,7 @@
 // 系统面：健康 / 引导 / 锁与口令 / 偏好 / 规则 / 上限 / 统计 / 备份 / mock
 // ★ 2026-12-11 v1.9.2：从 api/routes.ts 按域拆出（只搬未改）。
 
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { ServerDeps } from './shared.js';
 import { mockDisabled, localOnlyReason, toChatDto } from './shared.js';
@@ -105,6 +106,52 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
       return loop && !(h['x-forwarded-for'] || h['x-real-ip'] || h['forwarded'] || h['cf-connecting-ip']);
     })(),
   }));
+
+
+  app.post('/api/shutdown', async (req, reply) => {
+    // ① 本机回环 IP + 禁反代头
+    const localErr = localOnlyReason(req);
+    if (localErr) {
+      reply.code(403);
+      return { error: 'LOCAL_ONLY', message: localErr };
+    }
+
+    // ② Host 严格回环 + 拒绝任何携带 Origin 头的请求
+    const rawHost = String(req.headers.host ?? '').trim().toLowerCase();
+    let hostNoPort = rawHost;
+    if (rawHost.startsWith('[')) {
+      const end = rawHost.indexOf(']');
+      hostNoPort = end >= 0 ? rawHost.slice(0, end + 1) : rawHost;
+    } else if (rawHost.includes(':') && rawHost.indexOf(':') === rawHost.lastIndexOf(':')) {
+      hostNoPort = rawHost.slice(0, rawHost.indexOf(':'));
+    }
+    const allowedLoopbackHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+    if (!allowedLoopbackHosts.has(hostNoPort)) {
+      reply.code(403);
+      return { error: 'LOCAL_ONLY', message: '仅限本机回环 Host' };
+    }
+    if (req.headers.origin !== undefined) {
+      reply.code(403);
+      return { error: 'FORBIDDEN_ORIGIN', message: '禁止浏览器跨站或带 Origin 调用关机接口' };
+    }
+
+    // ③ 32B 随机关机令牌常时比对
+    const rawTok = req.headers['x-podchat-shutdown-token'];
+    const got = typeof rawTok === 'string' ? rawTok : '';
+    const expected = deps.shutdownToken ?? '';
+    const gotBuf = Buffer.from(got, 'utf8');
+    const expBuf = Buffer.from(expected, 'utf8');
+    if (!got || !expected || gotBuf.length !== expBuf.length || !timingSafeEqual(gotBuf, expBuf)) {
+      reply.code(403);
+      return { error: 'INVALID_SHUTDOWN_TOKEN', message: '关机令牌无效' };
+    }
+
+    reply.code(202);
+    setImmediate(() => {
+      deps.requestShutdown?.('api_shutdown');
+    });
+    return { ok: true, shuttingDown: true };
+  });
 
 
   app.get('/api/lock-state', async () => lockState());

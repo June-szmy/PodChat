@@ -787,6 +787,44 @@ export function closeDb(): void {
   }
 }
 
+export async function checkpointAndCloseDb(): Promise<{ busy: number; log: number; checkpointed: number } | null> {
+  if (!db) return null;
+  // 停机时临时归零 busy_timeout，避免外部读锁导致同步 wal_checkpoint(TRUNCATE) 卡死主线程与 8s 看门狗
+  try {
+    db.exec('PRAGMA busy_timeout = 0;');
+  } catch {
+    /* ignore */
+  }
+  const runCheckpoint = (): { busy: number; log: number; checkpointed: number } | null => {
+    if (!db) return null;
+    try {
+      const row = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as
+        | { busy?: number; log?: number; checkpointed?: number }
+        | undefined;
+      return {
+        busy: Number(row?.busy ?? 0),
+        log: Number(row?.log ?? 0),
+        checkpointed: Number(row?.checkpointed ?? 0),
+      };
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn('[db] WAL_CHECKPOINT_ERROR', (err as Error)?.message ?? String(err));
+      return null;
+    }
+  };
+  let res = runCheckpoint();
+  if (res && res.busy > 0) {
+    await new Promise<void>((r) => setTimeout(r, 200));
+    res = runCheckpoint();
+  }
+  if (res && res.busy > 0) {
+    // eslint-disable-next-line no-console
+    console.warn('[db] WAL_CHECKPOINT_BUSY', res);
+  }
+  closeDb();
+  return res;
+}
+
 /** 测试用：内存库 */
 export function freshMemoryDb(): DB {
   const instance = openDb(':memory:');

@@ -140,20 +140,33 @@ function LanAuthOverlay() {
 
 function UnlockOverlay() {
   const [pass, setPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const locked = useStore((s) => s.locked);
+  const needsSetup = useStore((s) => s.needsSetup);
   const setLocked = useStore((s) => s.setLocked);
   const boot = useStore((s) => s.boot);
 
   if (!locked) return null;
 
   async function doUnlock() {
-    if (!pass.trim()) return;
+    const trimmed = pass.trim();
+    if (!trimmed) return;
+    if (needsSetup) {
+      if (trimmed.length < 4) {
+        setErr('主口令至少需要 4 位字符');
+        return;
+      }
+      if (trimmed !== confirmPass.trim()) {
+        setErr('两次输入的口令不一致');
+        return;
+      }
+    }
     setBusy(true);
     setErr('');
     try {
-      await api.unlock(pass.trim());
+      await api.unlock(trimmed);
       setLocked(false);
       await boot();
     } catch (e) {
@@ -178,21 +191,58 @@ function UnlockOverlay() {
         }}
       >
         <div className={styles.logo}>PodChat</div>
-        <p className={styles.lockHint}>输入口令解锁（provider 密钥用信封加密保存）</p>
-        <PasswordField
-          value={pass}
-          onChange={setPass}
-          placeholder="口令"
-          className={styles.lockInput}
-          label="解锁口令"
-          autoFocus
-          onEnter={() => void doUnlock()}
-        />
-        {err && <div className={styles.lockError}>{err}</div>}
-        <button type="submit" className={styles.lockButton} disabled={busy || !pass.trim()}>
-          {busy ? '解锁中…' : '解锁'}
-        </button>
-        <p className={styles.lockNote}>首次使用输入任意口令（≥4 位）即完成初始化。忘口令 = 密钥打不开，README 已警示。</p>
+        {needsSetup ? (
+          <>
+            <p className={styles.lockHint}>首次设置主口令（用于信封加密保存 provider 密钥）</p>
+            <PasswordField
+              value={pass}
+              onChange={setPass}
+              placeholder="设置主口令（至少 4 位）"
+              className={styles.lockInput}
+              label="设置主口令"
+              autoFocus
+            />
+            <div style={{ marginTop: 8 }}>
+              <PasswordField
+                value={confirmPass}
+                onChange={setConfirmPass}
+                placeholder="再次输入确认口令"
+                className={styles.lockInput}
+                label="确认主口令"
+                onEnter={() => void doUnlock()}
+              />
+            </div>
+            {err && <div className={styles.lockError}>{err}</div>}
+            <button
+              type="submit"
+              className={styles.lockButton}
+              disabled={busy || pass.trim().length < 4 || !confirmPass.trim()}
+            >
+              {busy ? '初始化中…' : '完成设置并进入'}
+            </button>
+            <p className={styles.lockNote}>
+              数据默认保存在便携包 <code>data/</code> 目录（可用 <code>portable.json</code> 或 <code>DATA_DIR</code> 自定义）。忘口令将无法解密已有密钥，请妥善保存。
+            </p>
+          </>
+        ) : (
+          <>
+            <p className={styles.lockHint}>输入口令解锁（provider 密钥用信封加密保存）</p>
+            <PasswordField
+              value={pass}
+              onChange={setPass}
+              placeholder="口令"
+              className={styles.lockInput}
+              label="解锁口令"
+              autoFocus
+              onEnter={() => void doUnlock()}
+            />
+            {err && <div className={styles.lockError}>{err}</div>}
+            <button type="submit" className={styles.lockButton} disabled={busy || !pass.trim()}>
+              {busy ? '解锁中…' : '解锁'}
+            </button>
+            <p className={styles.lockNote}>首次使用输入任意口令（≥4 位）即完成初始化。忘口令 = 密钥打不开，README 已警示。</p>
+          </>
+        )}
       </form>
     </div>
   );

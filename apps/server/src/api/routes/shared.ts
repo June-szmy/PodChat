@@ -29,6 +29,12 @@ export interface ServerDeps {
    *   「端口上应答的是哪一个」。
    */
   instanceId: string;
+  /** ★ v1.19.0：优雅停机令牌（32B 随机 hex，仅存内存与 .runtime.json，绝不通过 GET 暴露） */
+  shutdownToken?: string;
+  /** ★ v1.19.0：触发服务端单飞优雅停机 */
+  requestShutdown?: (reason: string) => void;
+  /** ★ v1.19.0：查询当前是否已进入停机排空阶段 */
+  isShuttingDown?: () => boolean;
 }
 
 /**

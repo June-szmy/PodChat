@@ -12,7 +12,8 @@ import { getMessage } from './repo.js';
 export type ExtEvent =
   | { type: 'message_final'; chatId: string; seq: number; msgId: string }
   | { type: 'chat_closed'; chatId: string; reason: 'deleted' | 'archived' }
-  | { type: 'round_settled'; chatId: string };
+  | { type: 'round_settled'; chatId: string }
+  | { type: 'shutdown' };
 
 const MAX_FINALIZED_DEDUP = 4096;
 const FINAL_STATUSES = new Set<string>(['done', 'error', 'aborted']);
@@ -79,6 +80,10 @@ export function notifyExtChatClosed(chatId: string, reason: 'deleted' | 'archive
 
 export function notifyExtRoundSettled(chatId: string): void {
   dispatch({ type: 'round_settled', chatId });
+}
+
+export function notifyExtShutdown(): void {
+  dispatch({ type: 'shutdown' });
 }
 
 function assertIsolatedTestGate(): void {

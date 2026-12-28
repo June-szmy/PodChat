@@ -246,6 +246,8 @@ const FORBIDDEN = [
   [/\.key$/i, '密钥文件'],
   [/^\.env/i, '环境变量文件'],
   [/\.log$/i, '日志'],
+  [/\.runtime\.json$/i, '运行态令牌文件（含 shutdownToken）'],
+  [/^portable\.json$/i, '便携版用户目录配置（避免脏包覆盖）'],
   [/^tmp([\\/]|$)/i, 'tmp/'],
   [/^backups([\\/]|$)/i, 'backups/'],
 ];

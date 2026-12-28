@@ -415,12 +415,33 @@ function withCreateLock<T>(agentId: string, fn: () => T | Promise<T>): Promise<T
 }
 // ---------------------------------------------------------------- routes
 
+let activeStopPresenceSweeper: (() => void) | null = null;
+let activeStopMediaSweeper: (() => void) | null = null;
+
+/** ★ v1.19.0：幂等停掉外部通道后台定时器（优雅停机阶段提前调用，onClose 再次调用亦安全） */
+export function stopExtSweepers(): void {
+  const stopP = activeStopPresenceSweeper;
+  activeStopPresenceSweeper = null;
+  try {
+    stopP?.();
+  } catch {
+    /* ignore */
+  }
+  const stopM = activeStopMediaSweeper;
+  activeStopMediaSweeper = null;
+  try {
+    stopM?.();
+  } catch {
+    /* ignore */
+  }
+}
+
 export function registerExtRoutes(app: FastifyInstance, deps: { version: string }): void {
-  const stopPresenceSweeper = startExtPresenceSweeper();
-  const stopMediaSweeper = startExtMediaSweeper();
+  stopExtSweepers();
+  activeStopPresenceSweeper = startExtPresenceSweeper();
+  activeStopMediaSweeper = startExtMediaSweeper();
   app.addHook('onClose', async () => {
-    stopPresenceSweeper();
-    stopMediaSweeper();
+    stopExtSweepers();
   });
 
   // ---------- 管理面（普通会话鉴权，不用 ext key） ----------
@@ -1961,6 +1982,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     let sawRound = false;
     let everActive = false;
     let closed = false;
+    let shutdownInterrupted = false;
     let wakeResolve: (() => void) | null = null;
     let wakeTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingWake = false;
@@ -1980,6 +2002,11 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     };
 
     const offExtEvent = onExtEvent((ev) => {
+      if (ev.type === 'shutdown') {
+        shutdownInterrupted = true;
+        triggerWake();
+        return;
+      }
       if (ev.chatId === chat.id) {
         triggerWake();
       }
@@ -1999,6 +2026,10 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       for (;;) {
         if (closed) {
           reason = 'closed';
+          break;
+        }
+        if (shutdownInterrupted) {
+          reason = 'interrupted';
           break;
         }
         if (!getChat(chat.id) || isChatDeleting(chat.id)) {
@@ -2334,7 +2365,13 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     };
 
     // ① 先注册临时监听器，再做初扫（零漏事件竞态防线）
+    let shutdownInterrupted = false;
     const offExtEvent = onExtEvent((ev) => {
+      if (ev.type === 'shutdown') {
+        shutdownInterrupted = true;
+        triggerWake(true);
+        return;
+      }
       if (ev.type === 'message_final' && validChats.has(ev.chatId)) {
         bufferedFinal.push({ chatId: ev.chatId, seq: ev.seq, msgId: ev.msgId });
         triggerWake(false);
@@ -2521,6 +2558,16 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
       // ③ 挂起等待：wakeOnly=1 时仅普通无唤醒消息不早退，推进内存游标继续等待
       for (;;) {
+        if (shutdownInterrupted) {
+          return {
+            reason: 'interrupted',
+            events: [],
+            nextCursors: buildNextCursors(),
+            suppressedCount: totalSuppressedCount,
+            removedChats: [...removedSet],
+            serverTime: getExtPresenceNow(),
+          };
+        }
         if (closed || hardTimedOut) {
           return {
             reason: closed ? 'closed' : 'timeout',
@@ -2544,7 +2591,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           };
         }
 
-        if (!pendingWake && bufferedFinal.length === 0 && closedChats.size === 0) {
+        if (!pendingWake && bufferedFinal.length === 0 && closedChats.size === 0 && !shutdownInterrupted) {
           await new Promise<void>((resolve) => {
             wakeResolve = resolve;
             wakeTimer = setTimeout(() => {
@@ -2558,6 +2605,17 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           });
         }
         pendingWake = false;
+
+        if (shutdownInterrupted) {
+          return {
+            reason: 'interrupted',
+            events: [],
+            nextCursors: buildNextCursors(),
+            suppressedCount: totalSuppressedCount,
+            removedChats: [...removedSet],
+            serverTime: getExtPresenceNow(),
+          };
+        }
 
         if (closed || hardTimedOut) {
           return {

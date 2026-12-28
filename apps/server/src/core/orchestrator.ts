@@ -6,7 +6,7 @@ import path from 'node:path';
 import { appRoot, dataDir } from '../config.js';
 import { emit } from './bus.js';
 import { toMessageDtoForWire } from './dto.js';
-import { abortTurnsForChat, runTurn, startsWithPass, type TurnResult } from './turn.js';
+import { abortTurnsForChat, activeTurnChatIds, activeTurnCount, runTurn, startsWithPass, type TurnResult } from './turn.js';
 import {
   bumpBrakeEpoch,
   currentBrakeEpoch,
@@ -29,7 +29,7 @@ import {
   shouldContinueRound,
   type RoundState,
 } from './brakes.js';
-import { enqueue } from './writer.js';
+import { activeChats, enqueue } from './writer.js';
 import { safeModeActive, safeModePolicy, setSafeMode } from './safe.js';
 import { gateSpeaker } from './speaker.js';
 import { bumpStickerUse, findStickerRefsInText, getSticker, listStickers, readStickerOrder } from './stickers.js';
@@ -64,7 +64,7 @@ import {
 } from './repo.js';
 import type { Agent, Chat, ChatRules, Message, MessageBody, PickMeta, Session, Usage } from './types.js';
 import { ulid } from './ulid.js';
-import { registerRound, touchRound, unregisterRound } from './roundreg.js';
+import { activeRoundChatIds, registerRound, totalActiveRounds, touchRound, unregisterRound } from './roundreg.js';
 import { notifyExtMessageFinalized, notifyExtRoundSettled } from './ext-events.js';
 import { sendBackgroundTemperature } from './limits.js';
 import { estimateContinueTokens, realProducedText } from './continuepoint.js';
@@ -152,6 +152,59 @@ async function runBeforeAdmitHook(point: AdmitPoint, chatId: string): Promise<vo
 const roundControllers = new Map<string, Set<AbortController>>();
 const activeEntryVisions = new Map<string, Set<AbortController>>();
 const activeGates = new Map<string, Set<{ controller: AbortController; onBrake: () => void }>>();
+let orchestratorShuttingDown = false;
+
+/** ★ v1.19.0：标记进入停机排空期，阻止当前 turn 结束后继续开下一 speaker 或自动接力 */
+export function markOrchestratorShuttingDown(flag = true): void {
+  orchestratorShuttingDown = flag;
+}
+
+export function hasInflightActivity(): boolean {
+  return (
+    totalActiveRounds() > 0 ||
+    activeTurnCount() > 0 ||
+    roundControllers.size > 0 ||
+    activeEntryVisions.size > 0 ||
+    activeGates.size > 0 ||
+    activeChats().length > 0
+  );
+}
+
+function collectActiveChatIds(): string[] {
+  const ids = new Set<string>();
+  for (const id of activeRoundChatIds()) ids.add(id);
+  for (const id of activeTurnChatIds()) ids.add(id);
+  for (const id of roundControllers.keys()) ids.add(id);
+  for (const id of activeEntryVisions.keys()) ids.add(id);
+  for (const id of activeGates.keys()) ids.add(id);
+  for (const id of activeChats()) ids.add(id);
+  return [...ids];
+}
+
+export async function drainInflightActivity(
+  timeoutMs = 2_000,
+): Promise<{ drained: boolean; remainingChatIds: string[] }> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (hasInflightActivity()) {
+    if (Date.now() >= deadline) {
+      return { drained: false, remainingChatIds: collectActiveChatIds() };
+    }
+    await new Promise<void>((r) => setTimeout(r, 50));
+  }
+  return { drained: true, remainingChatIds: [] };
+}
+
+export function abortAllActiveChats(): number {
+  const ids = collectActiveChatIds();
+  for (const chatId of ids) {
+    try {
+      abortChatActivity(chatId);
+    } catch {
+      /* ignore */
+    }
+  }
+  return ids.length;
+}
 
 function addToChatSet<T>(map: Map<string, Set<T>>, chatId: string, item: T): void {
   let set = map.get(chatId);
@@ -999,6 +1052,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   while (speakers.length > 0 && subRound < HARD_MAX_SUBROUNDS) {
     // ★ v0.20：每个子轮开始续租一次（事件边界，§5.5）
     touchRound(chat.id, ctx.regToken);
+    if (orchestratorShuttingDown) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'shutting_down' });
+      break;
+    }
     if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
       if (subRound > 0) {
@@ -1012,6 +1069,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
     const runResult = await runSubRound(ctx, speakers);
     results.push(...runResult.results);
 
+    if (orchestratorShuttingDown) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'shutting_down' });
+      break;
+    }
     if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
       break;
@@ -1029,6 +1090,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
       }
     }
 
+    if (orchestratorShuttingDown) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'shutting_down' });
+      break;
+    }
     if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
       break;
@@ -1239,7 +1304,7 @@ async function runSubRound(
   let idx = 0;
   try {
   for (idx = 0; idx < placeholders.length; idx++) {
-    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+    if (orchestratorShuttingDown || ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
       abortPending(idx);
       break;
     }

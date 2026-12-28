@@ -6,14 +6,17 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { appRoot, DEFAULT_PORT, ensureDirs, HOST } from './config.js';
 import { APP_VERSION as VERSION } from './version.js';
-import { closeDb, getDb, migrate } from './db/index.js';
+import { checkpointAndCloseDb, getDb, migrate } from './db/index.js';
 import { reconcileStale } from './core/repo.js';
 import { buildFastify } from './api/app.js';
 import { registerRoutes } from './api/routes.js';
-import { attachWs, closeWs } from './api/ws.js';
+import { attachWs, closeWs, rejectNewWs } from './api/ws.js';
+import { stopExtSweepers } from './api/ext.js';
+import { notifyExtShutdown } from './core/ext-events.js';
+import { abortAllActiveChats, drainInflightActivity, markOrchestratorShuttingDown } from './core/orchestrator.js';
 import { seedIfEmpty } from './core/seed.js';
 import { keyring } from './crypto/envelope.js';
 import { autoUnlockCandidates, unlockAuto } from './crypto/vault.js';
@@ -220,8 +223,102 @@ async function main(): Promise<void> {
 
   const port = await findFreePort(DEFAULT_PORT, 20, bindHost);
   logOutboundStartupStatus();
-  const app = buildFastify(port);
-  registerRoutes(app, { version: VERSION, startedAt, port, instanceId });
+  const shutdownToken = randomBytes(32).toString('hex');
+  const runtimeFile = path.join(dirs.data, '.runtime.json');
+  let shuttingDown = false;
+  let shutdownPromise: Promise<void> | null = null;
+  let autolockTimer: ReturnType<typeof setInterval> | null = null;
+  const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const app = buildFastify(port, { isShuttingDown: () => shuttingDown });
+
+  const gracefulShutdown = (reason: string): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
+    const shutdownStartedAt = Date.now();
+    shutdownPromise = (async () => {
+      const watchdog = setTimeout(() => {
+        // eslint-disable-next-line no-console
+        console.error(`[shutdown] hard watchdog (8000ms) fired during ${reason}`);
+        try {
+          fs.rmSync(runtimeFile, { force: true });
+        } catch {
+          /* ignore */
+        }
+        process.exit(1);
+      }, 8_000);
+      watchdog.unref?.();
+
+      try {
+        log(`\n[shutdown] ${reason}`);
+        // 1) 拒新请求(503) 与新 WS 升级
+        shuttingDown = true;
+        rejectNewWs();
+
+        // 2) 立即释放在途外部长轮询并停后台定时器
+        notifyExtShutdown();
+        if (autolockTimer) {
+          clearInterval(autolockTimer);
+          autolockTimer = null;
+        }
+        stopExtSweepers();
+
+        // 3) 限时 2s 排空在途回合落库与 cost_ledger；超时仍有剩余才强停并再短等 300ms 收尾
+        markOrchestratorShuttingDown(true);
+        const drained = await drainInflightActivity(2_000);
+        if (!drained.drained) {
+          abortAllActiveChats();
+          await drainInflightActivity(300);
+        }
+
+        // 4) 主动关闭并强断全部前端 WS 连接
+        closeWs();
+
+        // 空闲 API 触发停机时给当前与并发到达的 202 响应留极短 flush 窗口，避免 app.close/process.exit 抢先重置 TCP
+        if (reason === 'api_shutdown') {
+          const flushRemain = 120 - (Date.now() - shutdownStartedAt);
+          if (flushRemain > 0) await delay(flushRemain);
+        }
+
+        // 5) 关闭监听端口与收尾短响应（带 2s 上限防止半开连接饿死 WAL checkpoint）
+        await Promise.race([app.close().catch(() => undefined), delay(2_000)]);
+
+        // 6) WAL checkpoint(TRUNCATE) + 关闭 SQLite
+        await checkpointAndCloseDb();
+
+        // 7) 删除 .runtime.json → 干净退出
+        try {
+          fs.rmSync(runtimeFile, { force: true });
+        } catch {
+          /* 删不掉就算了，启动器会校验 pid */
+        }
+        clearTimeout(watchdog);
+        process.exit(0);
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error('[shutdown] error:', err);
+        try {
+          fs.rmSync(runtimeFile, { force: true });
+        } catch {
+          /* ignore */
+        }
+        clearTimeout(watchdog);
+        process.exit(1);
+      }
+    })();
+    return shutdownPromise;
+  };
+
+  registerRoutes(app, {
+    version: VERSION,
+    startedAt,
+    port,
+    instanceId,
+    shutdownToken,
+    requestShutdown: (r) => {
+      void gracefulShutdown(r);
+    },
+    isShuttingDown: () => shuttingDown,
+  });
 
   await app.listen({ port, host: bindHost });
   const raw = app.server as http.Server;
@@ -249,12 +346,11 @@ async function main(): Promise<void> {
    *   ★ 只是**辅助信息**：启动器读到端口后仍然要打一次 `/api/health` 确认，
    *     不能只信文件（文件可以骗人，进程不会）。
    */
-  const runtimeFile = path.join(dirs.data, '.runtime.json');
   try {
     fs.rmSync(runtimeFile, { force: true });
     fs.writeFileSync(
       runtimeFile,
-      JSON.stringify({ port, pid: process.pid, instanceId, startedAt, url, appRoot: appRoot(), version: VERSION }, null, 2),
+      JSON.stringify({ port, pid: process.pid, instanceId, startedAt, url, appRoot: appRoot(), version: VERSION, shutdownToken }, null, 2),
       'utf8',
     );
   } catch (e) {
@@ -272,37 +368,26 @@ async function main(): Promise<void> {
 
   // 空闲自动锁（v0.14.9：分钟级设置项，0 = 从不上锁）
   // ★ 每 60 秒看一眼，**设置现读** —— 改完不用重启；锁的时候日志写实际档位。
-  setInterval(() => {
+  autolockTimer = setInterval(() => {
     const minutes = readAutolockMinutes();
     if (!shouldAutoLock({ locked: keyring.locked, mode: keyring.unlockMode, idleMs: keyring.idleMs(), minutes })) return;
     keyring.lock();
     resetOutboundProxyAgents();
     log(minutes === 0 ? '[crypto] 已锁定（手动）' : `[crypto] 空闲 ${minutes} 分钟，已自动锁定`);
-  }, 60_000).unref();
+  }, 60_000);
+  autolockTimer.unref();
 
   // 静态资源路径打印（调试用）
   const webDist = path.join(appRoot(), 'dist', 'web');
   if (fs.existsSync(webDist)) log(`[boot] web dist: ${webDist}`);
   else log(`[boot] web dist 不存在（开发期走 vite dev）: ${webDist}`);
 
-  const shutdown = (sig: string) => {
-    log(`\n[shutdown] ${sig}`);
-    try {
-      // ★ v0.16：退出时把「我在这儿」的标记撤掉，别让启动器以为还活着
-      try {
-        fs.rmSync(path.join(dirs.data, '.runtime.json'), { force: true });
-      } catch {
-        /* 删不掉就算了，启动器会校验 pid */
-      }
-      closeWs();
-      void app.close();
-      closeDb();
-    } finally {
-      process.exit(0);
-    }
-  };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => {
+    void gracefulShutdown('SIGINT');
+  });
+  process.on('SIGTERM', () => {
+    void gracefulShutdown('SIGTERM');
+  });
 }
 
 main().catch((e) => {

@@ -113,6 +113,7 @@ interface State {
   /** 恢复给定消息 id 的提示（会话菜单「恢复本会话已隐藏的提示」用） */
   restoreNotices: (ids: string[]) => void;
   locked: boolean;
+  needsSetup: boolean;
   /** 局域网模式要令牌但还没给（或给错了）——App 据此弹「输入访问令牌」 */
   lanAuthRequired: boolean;
   /** 正在引用哪条消息（composer 里显示灰条，发出去带 replyTo） */
@@ -371,6 +372,7 @@ export const useStore = create<State>((set, get) => {
   errorAt: 0,
   hiddenNotices: loadHiddenNotices(),
   locked: false,
+  needsSetup: false,
   lanAuthRequired: false,
   replyTo: null,
   unread: {},
@@ -410,6 +412,7 @@ export const useStore = create<State>((set, get) => {
         fxRate: b.fx?.cnyPerUsd ?? 0,
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
+        needsSetup: Boolean(b.lock.needsSetup),
       });
       // 服务端偏好是真源；首屏那个缓存值到这里被纠正
       applyTheme(b.prefs?.theme ?? 'light');
@@ -441,7 +444,15 @@ export const useStore = create<State>((set, get) => {
             void (async () => {
               try {
                 const b = await api.bootstrap();
-                set({ me: b.me, agents: b.agents, chats: b.chats, providers: b.providers, chatLayout: b.chatLayout ?? 'grouped', locked: b.lock.locked });
+                set({
+                  me: b.me,
+                  agents: b.agents,
+                  chats: b.chats,
+                  providers: b.providers,
+                  chatLayout: b.chatLayout ?? 'grouped',
+                  locked: b.lock.locked,
+                  needsSetup: Boolean(b.lock.needsSetup),
+                });
                 const chatId = get().activeChatId;
                 if (chatId) await get().loadMessages(chatId);
                 void get().loadUnread();
@@ -499,6 +510,7 @@ export const useStore = create<State>((set, get) => {
         fxRate: b.fx?.cnyPerUsd ?? 0,
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
+        needsSetup: Boolean(b.lock.needsSetup),
       };
       if (!reconciled.shouldLoadMessages && reconciled.activeChatId === null) {
         countedWsMsgIds.clear();
@@ -948,7 +960,7 @@ export const useStore = create<State>((set, get) => {
   },
 
   setLocked(v) {
-    set({ locked: v });
+    set((s) => ({ locked: v, needsSetup: v ? s.needsSetup : false }));
   },
 
   setLanAuthRequired(v) {

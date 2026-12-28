@@ -347,6 +347,7 @@ export interface LockState {
   locked: boolean;
   mode: 'passphrase' | 'auto';
   hasPassphrase: boolean;
+  needsSetup?: boolean;
   salt: string | null;
   scrypt: { N: number; r: number; p: number };
 }

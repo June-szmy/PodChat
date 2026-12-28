@@ -141,7 +141,7 @@ function timingSafe(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export function buildFastify(port: number): FastifyInstance {
+export function buildFastify(port: number, opts?: { isShuttingDown?: () => boolean }): FastifyInstance {
   const app = Fastify({
     logger: false,
     bodyLimit: 32 * 1024 * 1024,
@@ -166,6 +166,22 @@ export function buildFastify(port: number): FastifyInstance {
   app.addContentTypeParser(['text/markdown', 'text/csv', 'application/pdf', 'application/zip'], { parseAs: 'buffer' }, asBuffer);
 
   app.addHook('onRequest', async (req, reply) => {
+    const reqPath = (req.url ?? '').split('?')[0] ?? '';
+    const isShutdownRoute = reqPath === '/api/shutdown';
+
+    if (opts?.isShuttingDown?.() && reqPath !== '/api/health' && !isShutdownRoute) {
+      reply.code(503).send({ error: 'SHUTTING_DOWN', message: '服务正在关闭' });
+      return;
+    }
+
+    // ★ v1.19.0：/api/shutdown 自带最严格的三重安全门（回环 IP + 禁反代头 + 回环 Host + 拒任意 Origin + 32B token），
+    //   这里直接放行进入路由自身校验，避免被通用 FORBIDDEN_HOST / checkLanAuth / CSRF 提前截成其他错误码。
+    if (isShutdownRoute) {
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Referrer-Policy', 'no-referrer');
+      return;
+    }
+
     const lan = lanActive();
 
     // ---------- ① DNS rebinding 防护：Host 只认本机名 / 私网字面 IP（LAN 模式）

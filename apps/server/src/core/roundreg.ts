@@ -102,6 +102,16 @@ export function activeRounds(chatId: string): number {
   return registry.get(chatId)?.size ?? 0;
 }
 
+export function totalActiveRounds(): number {
+  let n = 0;
+  for (const m of registry.values()) n += m.size;
+  return n;
+}
+
+export function activeRoundChatIds(): string[] {
+  return [...registry.keys()];
+}
+
 export function roundEntries(chatId: string): RoundEntry[] {
   return [...(registry.get(chatId)?.values() ?? [])];
 }

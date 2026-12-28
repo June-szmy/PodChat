@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import type { Bootstrap, Chat, ChatRules, Message, Prefs, StickerDto } from './types.ts';
+import type { Bootstrap, Chat, ChatRules, LockState, Message, Prefs, StickerDto } from './types.ts';
 
 /** 工具预算（v0.14.10）：三个数一起构成「实用 vs 成本」的旋钮 */
 export interface ToolBudget {
@@ -225,8 +225,7 @@ export const api = {
   lock: () => req<{ ok: boolean }>('/api/lock', { method: 'POST', body: '{}' }),
   changePassphrase: (oldPassphrase: string, newPassphrase: string) =>
     req<{ ok: boolean; rewrapped: number }>('/api/passphrase', { method: 'POST', body: JSON.stringify({ oldPassphrase, newPassphrase }) }),
-  lockState: () =>
-    req<{ locked: boolean; mode: 'passphrase' | 'auto'; hasPassphrase: boolean; salt: string | null }>('/api/lock-state'),
+  lockState: () => req<LockState>('/api/lock-state'),
 
   /** ★ v0.20 外部 agent 通道；★ v1.5 加结构口开关 / 读窗口 / 每日建群数；★ v1.16.1 加发图开关与配额 */
   externalSettings: () =>

@@ -22,8 +22,14 @@ import {
 
 let wss: WebSocketServer | null = null;
 let unsubscribe: (() => void) | null = null;
+let rejectingNewWs = false;
+
+export function rejectNewWs(): void {
+  rejectingNewWs = true;
+}
 
 export function attachWs(server: Server, allowOrigins: string[]): WebSocketServer {
+  rejectingNewWs = false;
   wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
@@ -31,6 +37,7 @@ export function attachWs(server: Server, allowOrigins: string[]): WebSocketServe
       socket.write(line);
       socket.destroy();
     };
+    if (rejectingNewWs || !wss) return reject('HTTP/1.1 503 Service Unavailable\r\n\r\n');
 
     // ★ WS 握手三条都要校验（DESIGN §11.3）：
     //   浏览器发起的 WS 不受 CORS 限制，所以 Host / Origin / 令牌一个都不能省。
@@ -106,8 +113,27 @@ export function clientCount(): number {
 }
 
 export function closeWs(): void {
+  rejectingNewWs = true;
   unsubscribe?.();
   unsubscribe = null;
-  wss?.close();
-  wss = null;
+  if (wss) {
+    for (const c of wss.clients) {
+      try {
+        c.close(1001, 'Server shutting down');
+      } catch {
+        /* ignore */
+      }
+      try {
+        c.terminate();
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      wss.close();
+    } catch {
+      /* ignore */
+    }
+    wss = null;
+  }
 }

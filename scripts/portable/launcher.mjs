@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 
@@ -30,14 +31,45 @@ import { spawn, spawnSync } from 'node:child_process';
  *   （第一次自测就撞上了：路径是 `tmp\便携 测试 (2)\`。）
  */
 const BASE = path.dirname(fileURLToPath(import.meta.url));
-const DATA = path.join(BASE, 'data');
+const PORTABLE_CONFIG = path.join(BASE, 'portable.json');
+/** ★ v1.19.0：等待服务端优雅停机的上限（严格大于服务端 8_000 ms 硬看门狗，绝不提前 taskkill 截断 WAL checkpoint） */
+const SHUTDOWN_WAIT_MS = 10_000;
+
+function readPortableConfig() {
+  try {
+    const raw = fs.readFileSync(PORTABLE_CONFIG, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 目录解析优先级：process.env.DATA_DIR > 同目录 portable.json(dataDir) > 默认 ./data */
+function resolveDataDir() {
+  if (process.env.DATA_DIR && process.env.DATA_DIR.trim()) {
+    const envDir = process.env.DATA_DIR.trim();
+    return path.isAbsolute(envDir) ? envDir : path.resolve(BASE, envDir);
+  }
+  const cfg = readPortableConfig();
+  if (cfg && typeof cfg.dataDir === 'string' && cfg.dataDir.trim()) {
+    const raw = cfg.dataDir.trim();
+    return path.isAbsolute(raw) ? raw : path.resolve(BASE, raw);
+  }
+  return path.join(BASE, 'data');
+}
+
+const DATA = resolveDataDir();
 const LOGS = path.join(DATA, 'logs');
 const RUNTIME = path.join(DATA, '.runtime.json');
 const SERVER = path.join(BASE, 'dist', 'server.js');
 
-const args = new Set(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const args = new Set(argv);
 const isStop = args.has('--stop');
 const isCheck = args.has('--check');
+const setupIdx = argv.indexOf('--setup');
+const isSetup = setupIdx >= 0;
 
 /** 控制台统一 UTF-8：中文在 GBK 终端里会变成「宸插惎鍔?」这种 */
 try {
@@ -199,6 +231,73 @@ function preflight() {
 
 // ---------------------------------------------------------------- --stop
 
+/** ★ v1.19.0：向本机服务端发优雅关机请求（带 X-PodChat-Shutdown-Token，绝不带 Origin） */
+function requestApiShutdown(rt, timeoutMs = 3_000) {
+  if (!rt?.port || !rt?.shutdownToken) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: rt.port,
+        path: '/api/shutdown',
+        method: 'POST',
+        timeout: timeoutMs,
+        headers: {
+          'X-PodChat-Shutdown-Token': String(rt.shutdownToken),
+          'Content-Length': '0',
+        },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode === 202 || res.statusCode === 200));
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on('error', () => resolve(false));
+    req.end();
+  });
+}
+
+async function waitPidExit(pid, timeoutMs = SHUTDOWN_WAIT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!pidAlive(pid)) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return !pidAlive(pid);
+}
+
+async function setup() {
+  bar();
+  say('  PodChat 便携版 · 数据目录配置（portable.json）');
+  bar();
+  const nextArg = argv[setupIdx + 1];
+  let chosen = nextArg && !nextArg.startsWith('--') ? nextArg.trim() : '';
+  if (!chosen) {
+    const cur = readPortableConfig()?.dataDir ?? './data';
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const answer = await rl.question(`  请输入数据目录路径（回车沿用 ${cur}）：`);
+      chosen = answer.trim() || cur;
+    } finally {
+      rl.close();
+    }
+  }
+  const resolved = path.isAbsolute(chosen) ? chosen : path.resolve(BASE, chosen);
+  const w = canWrite(resolved);
+  if (!w.ok) {
+    fatal('目标数据目录不可写', [`路径：${resolved}`, `错误：${w.error}`]);
+  }
+  fs.writeFileSync(PORTABLE_CONFIG, JSON.stringify({ dataDir: chosen }, null, 2) + '\n', 'utf8');
+  say(`  ✓ 已写入 ${PORTABLE_CONFIG}`);
+  say(`    dataDir = ${chosen}`);
+  say(`    解析路径 = ${resolved}`);
+  process.exit(0);
+}
+
 /**
  * 收尸一个 pid（先确认活着，再 taskkill /T /F；非 Windows 走 SIGTERM）。
  * 返回 true = 命令发出去了（不保证已经死透）。
@@ -253,12 +352,28 @@ async function stop() {
     say(`端口 ${rt.port} 上有服务，但 pid ${rt.pid} 不在了 —— 可能有别的进程占着这个端口，我没动它。`);
     process.exit(1);
   }
-  say(`正在停止 PodChat（pid ${rt.pid}，端口 ${rt.port}）…`);
+  say(`正在优雅停止 PodChat（pid ${rt.pid}，端口 ${rt.port}）…`);
+  if (rt.port && rt.shutdownToken && (answeredBy === null || answeredBy === rt.pid)) {
+    const accepted = await requestApiShutdown(rt);
+    if (accepted) {
+      const dead = await waitPidExit(rt.pid, SHUTDOWN_WAIT_MS);
+      if (dead) {
+        try {
+          fs.rmSync(RUNTIME, { force: true });
+        } catch {
+          /* ignore */
+        }
+        say('已优雅停止。');
+        process.exit(0);
+      }
+      say(`  ⚠ 等待优雅停机超过 ${SHUTDOWN_WAIT_MS}ms，转入强制停止…`);
+    }
+  }
   killPid(rt.pid);
   // 等端口真的释放
   for (let i = 0; i < 20; i++) {
     await new Promise((r2) => setTimeout(r2, 250));
-    if (!(await healthAt(rt.port, 300))) {
+    if (!pidAlive(rt.pid) || !(await healthAt(rt.port, 300))) {
       try {
         fs.rmSync(RUNTIME, { force: true });
       } catch {
@@ -418,19 +533,35 @@ async function main() {
   bar();
   openBrowser(info.url);
 
+  let stopping = false;
   const bye = () => {
-    say('\n  正在停止…');
-    try {
-      child.kill();
-    } catch {
-      /* ignore */
-    }
-    try {
-      fs.rmSync(RUNTIME, { force: true });
-    } catch {
-      /* ignore */
-    }
-    process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    void (async () => {
+      say('\n  正在优雅停止…');
+      const rt = readRuntime();
+      let stopped = false;
+      if (rt?.port && rt?.shutdownToken && (!rt.pid || rt.pid === child.pid)) {
+        const accepted = await requestApiShutdown(rt);
+        if (accepted) {
+          stopped = await waitPidExit(child.pid, SHUTDOWN_WAIT_MS);
+        }
+      }
+      if (!stopped && !exited && pidAlive(child.pid)) {
+        killPid(child.pid);
+        try {
+          child.kill();
+        } catch {
+          /* ignore */
+        }
+      }
+      try {
+        fs.rmSync(RUNTIME, { force: true });
+      } catch {
+        /* ignore */
+      }
+      process.exit(0);
+    })();
   };
   process.on('SIGINT', bye);
   process.on('SIGTERM', bye);
@@ -444,7 +575,9 @@ async function main() {
   });
 }
 
-if (isStop) {
+if (isSetup) {
+  await setup();
+} else if (isStop) {
   await stop();
 } else {
   await main();

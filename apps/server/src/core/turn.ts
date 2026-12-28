@@ -85,6 +85,12 @@ export function listActiveTurns(): string[] {
   return [...activeTurns.keys()];
 }
 
+export function activeTurnChatIds(): string[] {
+  const out = new Set<string>();
+  for (const entry of activeTurns.values()) out.add(entry.chatId);
+  return [...out];
+}
+
 /** 执行一个 turn：assembled → stream → persist */
 export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const { chat, agent, msgId, roundToken } = opts;
