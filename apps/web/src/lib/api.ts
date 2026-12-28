@@ -243,6 +243,8 @@ export const api = {
       imageEnabled: boolean;
       imagePerDay: number;
       imageMbPerDay: number;
+      msgPerDay: number;
+      allowExtToExtWake: boolean;
     }>('/api/external/settings'),
   setExternalSettings: (
     patch: Partial<{
@@ -258,6 +260,8 @@ export const api = {
       imageEnabled: boolean;
       imagePerDay: number;
       imageMbPerDay: number;
+      msgPerDay: number;
+      allowExtToExtWake: boolean;
     }>,
   ) =>
     req<{
@@ -274,6 +278,8 @@ export const api = {
       imageEnabled: boolean;
       imagePerDay: number;
       imageMbPerDay: number;
+      msgPerDay: number;
+      allowExtToExtWake: boolean;
     }>('/api/external/settings', { method: 'PUT', body: JSON.stringify(patch) }),
   externalKeys: () =>
     req<{

@@ -6,6 +6,7 @@
 // ★ 2026-12-11 v1.9.2：从 api/routes.ts 按域拆出（只搬未改）。
 
 import type { FastifyInstance } from 'fastify';
+import { notifyExtChatClosed } from '../../core/ext-events.js';
 import type { ServerDeps } from './shared.js';
 import { rawBodyToBuffer, toChatDto } from './shared.js';
 import {
@@ -253,6 +254,9 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       bumpBrakeEpoch(req.params.id);
       abortChatActivity(req.params.id);
     }
+    if (existing.archived === 0 && normalizedArchived === 1) {
+      notifyExtChatClosed(updated.id, 'archived');
+    }
     const { broadcast } = await import('../../api/ws.js');
     broadcast({ t: 'chats_changed' });
     if (nextWillEngage) {
@@ -317,6 +321,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       const deleted = deleteChat(id);
       // ★ v0.13.2：群没了，它那份表情窗口快照也一起清掉（免得设置里攒一堆孤儿键）
       dropStickerWindow(id);
+      notifyExtChatClosed(id, 'deleted');
       const { broadcast } = await import('../../api/ws.js');
       broadcast({ t: 'chats_changed', chatId: id });
       return { ok: true, id, deleted };

@@ -13,6 +13,7 @@ import { appRoot, dataDir } from '../config.js';
 import { emit } from './bus.js';
 
 export const ONLINE_LEASE_MS = 35_000;
+export const MAX_CONCURRENT_WAITS = 8;
 
 export interface ExtPresenceSnapshot {
   online: boolean;
@@ -97,6 +98,28 @@ export function getExtPresence(agentId: string, now = getExtPresenceNow()): ExtP
 export function touchExtSeen(agentId: string, now = getExtPresenceNow()): void {
   const entry = getOrCreate(agentId);
   entry.lastSeenAt = now;
+}
+
+export function tryEnterExtWait(
+  agentId: string,
+  waitToken: string,
+  limit = MAX_CONCURRENT_WAITS,
+  now = getExtPresenceNow(),
+): { ok: true; activeWaits: number } | { ok: false; activeWaits: number; max: number } {
+  const existing = entries.get(agentId);
+  const currentCount = existing?.activeWaits.size ?? 0;
+  if (!existing?.activeWaits.has(waitToken) && currentCount >= limit) {
+    return { ok: false, activeWaits: currentCount, max: limit };
+  }
+  const entry = getOrCreate(agentId);
+  entry.activeWaits.add(waitToken);
+  entry.lastSeenAt = now;
+  entry.leaseUntil = Math.max(entry.leaseUntil, now + ONLINE_LEASE_MS);
+  if (!entry.wasOnline) {
+    entry.wasOnline = true;
+    emit({ t: 'ext_presence', agentId, online: true, lastSeenAt: entry.lastSeenAt });
+  }
+  return { ok: true, activeWaits: entry.activeWaits.size };
 }
 
 export function enterExtWait(agentId: string, waitToken: string, now = getExtPresenceNow()): void {

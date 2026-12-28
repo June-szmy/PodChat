@@ -6,6 +6,7 @@ import { adapterFor, adapterSupportsImage, capabilitiesFor, providerConfig } fro
 import { appendSystemDynamic, updateSystemDynamic } from '../providers/types.js';
 import type { ProviderError, StreamChunk } from '../providers/types.js';
 import { emit } from './bus.js';
+import { notifyExtMessageFinalized } from './ext-events.js';
 import { assemble, outOfContextPlaceholder } from './context.js';
 import type { AssembledContext } from './context.js';
 import { toMessageDtoForWire } from './dto.js';
@@ -33,6 +34,7 @@ import { abortBeforeStream, isChatBraked } from './brake-control.js';
 import { newViewImageState } from './viewimage.js';
 import { resolveVisionMode, type VisionDecision } from './visionmode.js';
 import { buildContentParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
+import { describeStreamDebug } from './turn/stream-hop.js';
 import { EXTRA_CLOSE, EXTRA_OPEN, runToolLoop, SHARED_CLOSE, SHARED_OPEN, startsWithPass, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, wrapExtra, wrapShared, wrapUntrusted } from './turn/tool-loop.js';
 import { REASONING_KEEP_CHARS, type HopUsage, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
 
@@ -154,6 +156,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     releasePreStream();
     updateMessageStatus(msgId, 'error');
     emit({ t: 'message_status', chatId: chat.id, msgId, status: 'error', reason: '该 agent 未配置 provider/model' });
+    notifyExtMessageFinalized(msgId);
     return { ok: false, status: 'error', text: '', usage: null, pass: false, error: { code: 'NO_PROVIDER', message: '未配置 provider/model' } };
   }
 
@@ -183,6 +186,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
       updateMessageStatus(msgId, 'error');
       updateMessageBody(msgId, { text: `（这轮没跑起来：${why}）`, trace: why } as never, null);
       emit({ t: 'message_status', chatId: chat.id, msgId, status: 'error', reason: why });
+      notifyExtMessageFinalized(msgId);
       return null;
     }
   })();
@@ -929,7 +933,10 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
           // ★ v1.17.4（5a）：长回复兜底的 file 卡同样带写盘返回的虚拟路径
           body: { text: `${rel.split('/').pop()}`, attachments: [{ blob, name: rel.split('/').pop()!, mime: 'text/markdown', size: w.bytes, path: w.path }] } as never,
         });
-        if (fileMsgId) emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fileMsgId)! });
+        if (fileMsgId) {
+          emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fileMsgId)! });
+          notifyExtMessageFinalized(fileMsgId.id);
+        }
       } catch {
         /* 发卡片失败不影响「全文已落盘」这件事 */
       }
@@ -1304,6 +1311,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     const cur = getMessage(msgId);
     if (cur) updateMessageBody(msgId, { ...cur.body, why }, cur.usage);
   }
+  notifyExtMessageFinalized(msgId);
 
   const msg = getMessage(msgId);
   if (msg) {
@@ -1384,30 +1392,6 @@ function safeJson(s: string | null | undefined): Record<string, unknown> {
   } catch {
     return {};
   }
-}
-
-/**
- * ★★ v1.3.0：把流的排障快照翻成**一句人话**，放在 `raw_tail.summary` 最前面。
- *
- * 为什么要有它：`raw_tail` 里是一堆计数和原文，debug 面板第一眼看不懂。
- * 这段把「最可能的病因」直接说出来，省掉「先读三行数字再自己推」那一步。
- *
- * 判据按可能性排（2026-12-03 那次实测推出来的）：
- *   ① 一帧都没收到 → 上游连上了但什么都没给（或立刻掐了）
- *   ② 收到帧但全是空 choices → 上游接了请求、跑了、但 choices 是空的
- *   ③ 有正常帧但没有 finish_reason → 流被提前切断，没正常收尾
- *   ④ 坏 JSON 多 → 上游回了非 SSE 格式的东西（常见于网关报错页）
- */
-function describeStreamDebug(d: import('../providers/types.js').StreamDebug): string {
-  if (d.frames === 0) return '一帧都没收到（上游连上了但没吐任何 data: 帧）';
-  if (d.usefulFrames === 0 && d.emptyChoices > 0) {
-    return `收到 ${d.frames} 帧但全是空 choices（上游接了请求、跑了，但没给内容）`;
-  }
-  if (!d.finishReason) return `收到 ${d.frames} 帧但流被提前切断（没有 finish_reason）`;
-  if (d.badJson > 0 && d.badJson >= d.usefulFrames) {
-    return `收到 ${d.frames} 帧但大多不是合法 SSE（解析失败 ${d.badJson} 帧）`;
-  }
-  return `收到 ${d.frames} 帧（有效 ${d.usefulFrames}），finish=${d.finishReason}，但正文为空`;
 }
 
 /**

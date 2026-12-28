@@ -59,7 +59,10 @@ export function extReadWindow(): number {
 export interface ExternalSettings {
   /** 总开关，默认关（'0'）。 */
   enabled: boolean;
-  /** @ 外部时其他人闭嘴（'0'，默认）= B 案；'1' = A 案。 */
+  /**
+   * @reserved 当前预留，暂未在编排层消费
+   * @ 外部时其他人闭嘴（'0'，默认）= B 案；'1' = A 案。
+   */
   mentionPassthrough: boolean;
   /** 两次成功开轮的最小间隔（秒），默认 30；0 = 关掉这道闸。 */
   cooldownSec: number;
@@ -106,6 +109,10 @@ export interface ExternalSettings {
   imagePerDay: number;
   /** ★ v1.16.1（R4b）：每个外部 agent 每日最多发图体积 MiB（默认 50，范围 0..500，0 = 不限但受 500 MiB 硬天花板约束）。 */
   imageMbPerDay: number;
+  /** ★ v1.18.0（B1）：每个外部 agent 单日写消息硬上限（默认 500，范围 10..5000）。 */
+  msgPerDay: number;
+  /** ★ v1.18.0（B1）：是否允许其他外部 agent @ 唤醒（默认关，仍受服务端防回声与跳数硬闸约束）。 */
+  allowExtToExtWake: boolean;
 }
 
 function num(key: string, dflt: number, min: number, max: number): number {
@@ -118,6 +125,7 @@ function num(key: string, dflt: number, min: number, max: number): number {
 export function getExternalSettings(): ExternalSettings {
   return {
     enabled: (getSetting('external.enabled')?.plain ?? '0') === '1',
+    /** @reserved 当前预留，暂未在编排层消费 */
     mentionPassthrough: (getSetting('external.mention_passthrough')?.plain ?? '0') === '1',
     cooldownSec: num('external.cooldown_sec', 30, 0, 3600),
     quotaPer5min: num('external.quota_per_5min', 5, 0, 1000),
@@ -135,6 +143,10 @@ export function getExternalSettings(): ExternalSettings {
     imageEnabled: (getSetting('external.image_enabled')?.plain ?? '0') === '1',
     imagePerDay: num('external.image_per_day', 50, 0, 500),
     imageMbPerDay: num('external.image_mb_per_day', 50, 0, 500),
+    /** ★ v1.18.0（B1）：单日写消息硬上限（默认 500，范围 10..5000） */
+    msgPerDay: num('external.msg_per_day', 500, 10, 5000),
+    /** ★ v1.18.0（B1）：允许其他外部 agent @ 唤醒（默认关） */
+    allowExtToExtWake: (getSetting('external.allow_ext_to_ext_wake')?.plain ?? '0') === '1',
   };
 }
 
@@ -154,6 +166,8 @@ export function setExternalSettings(patch: Partial<ExternalSettings>): ExternalS
   if (patch.imageEnabled !== undefined) setSetting('external.image_enabled', { plain: patch.imageEnabled ? '1' : '0' });
   if (patch.imagePerDay !== undefined) setSetting('external.image_per_day', { plain: String(clampInt(patch.imagePerDay, 0, 500)) });
   if (patch.imageMbPerDay !== undefined) setSetting('external.image_mb_per_day', { plain: String(clampInt(patch.imageMbPerDay, 0, 500)) });
+  if (patch.msgPerDay !== undefined) setSetting('external.msg_per_day', { plain: String(clampInt(patch.msgPerDay, 10, 5000)) });
+  if (patch.allowExtToExtWake !== undefined) setSetting('external.allow_ext_to_ext_wake', { plain: patch.allowExtToExtWake ? '1' : '0' });
   return getExternalSettings();
 }
 

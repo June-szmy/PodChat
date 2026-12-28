@@ -12,6 +12,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appRoot, dataDir, ensureDirs } from '../config.js';
+import {
+  createSerialQueue,
+  loadOrRecoverJson as loadOrRecoverJsonFile,
+  localDateKey,
+  retryAfterMidnightSec,
+  writeFileAtomic,
+  writeJsonAtomic,
+} from './atomic-store.js';
 import { logExtAdmin } from './extaudit.js';
 import type { ExternalSettings } from './external.js';
 import { appendMessage, hasMessageWithExtUploadId } from './repo.js';
@@ -113,7 +121,7 @@ export function resetExtMediaForTest(): void {
   assertExtMediaTestGate();
   clockFn = null;
   appendMessageHookForTest = null;
-  extMediaMutex = Promise.resolve();
+  withExtMediaLock = createSerialQueue();
 }
 
 export function appendExtMessage(
@@ -126,45 +134,10 @@ export function appendExtMessage(
 
 // ---------------------------------------------------------------- 进程内 FIFO 互斥锁与磁盘读写
 
-let extMediaMutex: Promise<void> = Promise.resolve();
-
-function withExtMediaLock<T>(fn: () => T | Promise<T>): Promise<T> {
-  const run = extMediaMutex.then(fn, fn);
-  extMediaMutex = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
+let withExtMediaLock = createSerialQueue();
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
-function localDateKey(ms: number): string {
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function retryAfterMidnightSec(ms: number): number {
-  const d = new Date(ms);
-  const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime();
-  return Math.max(1, Math.ceil((nextMidnight - ms) / 1000));
-}
-
-function writeJsonAtomic(filePath: string, data: unknown): void {
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmp, filePath);
-}
-
-function writeFileAtomic(filePath: string, buf: Buffer): void {
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, buf);
-  fs.renameSync(tmp, filePath);
 }
 
 function readQuotaMap(): QuotaFile {
@@ -391,11 +364,18 @@ function loadOrRecoverJson(staging: string, fileName: 'quota.json' | 'index.json
     writeJsonAtomic(filePath, {});
     return {};
   }
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    if (isPlainObject(parsed)) return parsed;
-    throw new Error('json root is not an object');
-  } catch {
+  let corrupted = false;
+  const parsed = loadOrRecoverJsonFile<unknown>(
+    filePath,
+    () => null,
+    () => {
+      corrupted = true;
+    },
+  );
+  if (!corrupted && isPlainObject(parsed)) {
+    return parsed;
+  }
+  if (!corrupted) {
     const backupPath = path.join(staging, `${fileName}.corrupt.${now}`);
     try {
       fs.renameSync(filePath, backupPath);
@@ -406,18 +386,18 @@ function loadOrRecoverJson(staging: string, fileName: 'quota.json' | 'index.json
         /* ignore */
       }
     }
-    writeJsonAtomic(filePath, {});
-    logExtAdmin({
-      ts: now,
-      agentId: 'system',
-      keyPrefix: '',
-      chatId: '',
-      action: 'media_recovery',
-      ok: true,
-      detail: `corrupt ${fileName} reset`,
-    });
-    return {};
   }
+  writeJsonAtomic(filePath, {});
+  logExtAdmin({
+    ts: now,
+    agentId: 'system',
+    keyPrefix: '',
+    chatId: '',
+    action: 'media_recovery',
+    ok: true,
+    detail: `corrupt ${fileName} reset`,
+  });
+  return {};
 }
 
 export function initExtMedia(): void {

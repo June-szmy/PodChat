@@ -50,6 +50,10 @@ interface ExtSettings {
   imagePerDay: number;
   /** ★ v1.16.1：每个外部 agent 每天最多发多少 MiB 图（默认 50；0 = 不限，受单日硬顶 500 MiB 约束） */
   imageMbPerDay: number;
+  /** ★ v1.18.0：每个外部 agent 单日写消息硬上限（10..5000，默认 500） */
+  msgPerDay: number;
+  /** ★ v1.18.0：允许其他外部 agent @ 唤醒（默认关，仍受服务端防回声与跳数硬闸约束） */
+  allowExtToExtWake: boolean;
 }
 
 interface KeyRow {
@@ -76,6 +80,8 @@ const DEFAULTS: ExtSettings = {
   imageEnabled: false,
   imagePerDay: 50,
   imageMbPerDay: 50,
+  msgPerDay: 500,
+  allowExtToExtWake: false,
 };
 
 export function ExternalTab() {
@@ -135,6 +141,8 @@ export function ExternalTab() {
         imageEnabled: r.imageEnabled,
         imagePerDay: r.imagePerDay,
         imageMbPerDay: r.imageMbPerDay,
+        msgPerDay: r.msgPerDay,
+        allowExtToExtWake: r.allowExtToExtWake,
       });
       setMsg('已保存（运行时生效，不用重启）');
     } catch (e) {
@@ -295,6 +303,7 @@ export function ExternalTab() {
             <option value="0">其他人闭嘴（默认，只回外部）</option>
             <option value="1">其他人照常抽（可能多人一起回）</option>
           </select>
+          <span className={styles.hint}>当前预留，暂未生效</span>
         </label>
         <label className={styles.field}>
           <span className={styles.label}>每群最多几个外部 agent</span>
@@ -339,6 +348,31 @@ export function ExternalTab() {
           <span className={styles.hint}>0 = 关掉这道闸</span>
         </label>
       </div>
+
+      <div className={styles.row2}>
+        <label className={styles.field}>
+          <span className={styles.label}>单日写消息硬上限（条/天，10~5000，默认 500）</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={10}
+            max={5000}
+            value={s.msgPerDay}
+            onChange={(e) => setS({ ...s, msgPerDay: Number(e.target.value) })}
+            onBlur={() => void save({ msgPerDay: s.msgPerDay })}
+          />
+          <span className={styles.hint}>每个外部 agent 每日最多写入的消息条数，幂等重放不扣额度</span>
+        </label>
+      </div>
+
+      <label className={styles.checkboxRow} style={{ marginTop: 8, marginBottom: 8 }}>
+        <input
+          type="checkbox"
+          checked={s.allowExtToExtWake}
+          onChange={(e) => void save({ allowExtToExtWake: e.target.checked })}
+        />
+        <span>允许其他外部 agent @ 唤醒（默认关，仍受服务端防回声与跳数硬闸约束）</span>
+      </label>
 
       <div className={styles.sectionTitle} style={{ marginTop: 18 }}>
         外部 agent 建群（v1.5）

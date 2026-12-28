@@ -65,9 +65,15 @@ import {
 import type { Agent, Chat, ChatRules, Message, MessageBody, PickMeta, Session, Usage } from './types.js';
 import { ulid } from './ulid.js';
 import { registerRound, touchRound, unregisterRound } from './roundreg.js';
+import { notifyExtMessageFinalized, notifyExtRoundSettled } from './ext-events.js';
 import { sendBackgroundTemperature } from './limits.js';
 import { estimateContinueTokens, realProducedText } from './continuepoint.js';
 import { adapterFor, providerConfig } from '../providers/index.js';
+
+function releaseRound(chatId: string, token?: string): void {
+  unregisterRound(chatId, token);
+  notifyExtRoundSettled(chatId);
+}
 
 // ---------------------------------------------------------------- ★ v1.11.0（R3a C13）群级刹车控制与活跃表
 
@@ -400,6 +406,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
   }
 
   emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(userMsg)! });
+  notifyExtMessageFinalized(userMsg.id);
 
   /**
    * ★ v0.12 刹车总开关：**消息照存，但谁都不叫**。
@@ -427,14 +434,14 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
   if (!safe.pick) {
     if (safe.note) void noteSystem(chat.id, session.id, roundToken, safe.note);
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-    unregisterRound(chat.id, regToken);
+    releaseRound(chat.id, regToken);
     return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
   }
 
   await runBeforeAdmitHook('sendUserMessage', chat.id);
   if (isChatBraked(chat.id, brakeEpoch)) {
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-    unregisterRound(chat.id, regToken);
+    releaseRound(chat.id, regToken);
     return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
   }
 
@@ -448,7 +455,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
     if (vRes.message) userMsg = vRes.message; // 后面选人/轮次用的是同一条，描述要带上
     if (vRes.braked) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-      unregisterRound(chat.id, regToken);
+      releaseRound(chat.id, regToken);
       return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
     }
   }
@@ -475,7 +482,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
       brakeEpoch,
     });
   } catch (e) {
-    unregisterRound(chat.id, regToken);
+    releaseRound(chat.id, regToken);
     throw e;
   }
 
@@ -517,12 +524,12 @@ export function startRoundFromMessage(args: {
   const spendGate = budgetGate(rules, sessionSpend(session.stats_json));
   if (isChatDeleting(chat.id)) {
     emit({ t: 'turn_end', chatId: chat.id, reason: 'chat_deleting' });
-    unregisterRound(chat.id, args.regToken);
+    releaseRound(chat.id, args.regToken);
     return { speakers: [], reason: 'chat_deleting', budget: spendGate };
   }
   if (isChatBraked(chat.id, args.brakeEpoch)) {
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-    unregisterRound(chat.id, args.regToken);
+    releaseRound(chat.id, args.regToken);
     return { speakers: [], reason: 'safe_mode', budget: spendGate };
   }
   // 选人
@@ -693,7 +700,7 @@ export function startRoundFromMessage(args: {
     // eslint-disable-next-line no-console
     console.error('[orchestrator] runRound failed', e);
     emit({ t: 'turn_end', chatId: chat.id, reason: 'error' });
-  }).finally(() => unregisterRound(chat.id, args.regToken));
+  }).finally(() => releaseRound(chat.id, args.regToken));
 
 
   return { speakers: pick.speakers, reason: pick.reason, budget: spendGate };
@@ -975,7 +982,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   if (isChatBraked(chat.id, ctx.brakeEpoch)) {
     removeFromChatSet(roundControllers, chat.id, roundCtrl);
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
-    unregisterRound(chat.id, ctx.regToken);
+    releaseRound(chat.id, ctx.regToken);
     return [];
   }
   ctx.roundSignal = roundCtrl.signal;
@@ -1090,7 +1097,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   } finally {
     removeFromChatSet(roundControllers, chat.id, roundCtrl);
     setQueue(chat.id, []);
-    unregisterRound(chat.id, ctx.regToken);
+    releaseRound(chat.id, ctx.regToken);
   }
 }
 
