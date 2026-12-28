@@ -7,7 +7,7 @@
 
 ## 一句话
 
-**交付零 Schema 改动的便携版二期（DESIGN §B v3.1 定稿，小克/小白/小嘎 3 轮评审 3/3「能」、阻塞项 0；零 DB schema 变更、零新增 npm 依赖）：落地 `POST /api/shutdown` 三重安全门与先排空 2s 落库后强停的 WAL checkpoint 优雅停机引擎、`launcher.mjs` 10s 停机超时梯度与 `portable.json` 数据目录引导、以及 Web 首次设密向导（`lock.needsSetup` 三键防误判），同步更新路由快照（148 → 149 条）与 `CONFIG.md`；新增 `scripts/accept-portable-shutdown.mjs` 34 项（连跑 3 轮 34/34 零抖动），全量 163 套 / 5097 项，`typecheck` 0 错，完成 v1.14.0 ~ v1.19.0 路线图 9/9 收官；桌面浏览器首启设密卡 UI 实机点验未手测；待本轮全量复验通过后直通打包签名与 GitHub Release。**
+**交付零 Schema 改动的便携版二期（DESIGN §B v3.1 定稿，小克/小白/小嘎 3 轮评审 3/3「能」、阻塞项 0；零 DB schema 变更、零新增 npm 依赖）：落地 `POST /api/shutdown` 三重安全门与先排空 2s 落库后强停的 WAL checkpoint 优雅停机引擎、`launcher.mjs` 10s 停机超时梯度与 `portable.json` 数据目录引导、以及 Web 首次设密向导（`lock.needsSetup` 三键防误判），同步更新路由快照（148 → 149 条）与 `CONFIG.md`；新增 `scripts/accept-portable-shutdown.mjs` 34 项（连跑 3 轮 34/34 零抖动），全量 163 套 / 5097 项，`typecheck` 0 错，完成 v1.14.0 ~ v1.19.0 路线图 9/9 收官；桌面浏览器首启设密卡 UI 实机点验未手测；`dist` 已重启至 `v1.19.0`（`pid=64872`）并解锁，已打包签名并发布 GitHub Release `v1.19.0`（只挂 zip，便携包 33/33）。**
 
 ---
 
@@ -68,4 +68,4 @@
 ## 三、升级提示与发版边界
 
 - **schema 不变 v15**：无 DDL、无迁移，老库直接启动；零新增 npm 依赖；无 `portable.json` 时自动沿用 `./data`。
-- **发布状态**：待本轮全量复验通过后直通打包签名与 GitHub Release（发布步骤完成后再补录发布信息）。
+- **发布状态**：全量 163 套 / 5097 项全绿（447.4s），`dist` 已重启至 `v1.19.0`（`pid=64872`）并解锁；发布目录 `backups\release\v1.19.0\`，zip `80,076,469 B`（`76.4 MB` / 3319 文件），sha256 `b5cc6cf1ce4e6f27326c8067af752e9d15861b86de464bd22fe0ac8c80f490e8`，签名 + 哈希校验通过，便携包验收 33/33，已发布 GitHub Release `v1.19.0`（只挂 zip）。
