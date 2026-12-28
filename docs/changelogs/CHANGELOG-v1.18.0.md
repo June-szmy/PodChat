@@ -7,7 +7,7 @@
 
 ## 一句话
 
-**按六月拍板落地 PodChat 喊一下就在 DSH 起会话 / DSH 唤醒插件 2.0（DESIGN v5.1 定稿，小克/小白/小嘎 3 轮评审 3/3「能」、阻塞项 0；零 DB schema 变更、零新增 npm 依赖）：服务端新增 `core/atomic-store.ts`、`core/ext-msg-quota.ts`（独立日写限 `data/ext-msg-quota.json` 默认 500 条/日）、`core/ext-events.ts`（进程内外部终态事件总线）、`core/ext-wake.ts`（A5 防回声 4 道硬门、自 `@` 恒压制、外部↔外部默认关双门禁、有锚点群跨轮外部开轮 6 轮硬顶）与跨群聚合长轮询 `GET /api/ext/events/wait`，并将单群 `/wait` 重构为事件驱动且接入 8 并发上限；前端设置页同步补齐 `msgPerDay` 与 `allowExtToExtWake` 控件并标注 `mentionPassthrough` 预留说明；配套独立插件仓 `dsh-podchat-ext` 升至 `2.0.0`（本地提交 `773abf8`，105/105 selftest 全绿）；PodChat 新增 `accept-ext-events-wait` 28 项，全量 162 套 / 5063 项全绿（468.1s），`dist` 已重启至 `v1.18.0 / schema 15`（`pid=88128`）；DSH 宿主未重启，真实 DSH 运行时 B4 单群联调与热重载卸载时序待六月手动重启 DSH 后手测；暂未打包与发布 GitHub Release。**
+**按六月拍板落地 PodChat 喊一下就在 DSH 起会话 / DSH 唤醒插件 2.0（DESIGN v5.1 定稿，小克/小白/小嘎 3 轮评审 3/3「能」、阻塞项 0；零 DB schema 变更、零新增 npm 依赖）：服务端新增 `core/atomic-store.ts`、`core/ext-msg-quota.ts`（独立日写限 `data/ext-msg-quota.json` 默认 500 条/日）、`core/ext-events.ts`（进程内外部终态事件总线）、`core/ext-wake.ts`（A5 防回声 4 道硬门、自 `@` 恒压制、外部↔外部默认关双门禁、有锚点群跨轮外部开轮 6 轮硬顶）与跨群聚合长轮询 `GET /api/ext/events/wait`，并将单群 `/wait` 重构为事件驱动且接入 8 并发上限；前端设置页同步补齐 `msgPerDay` 与 `allowExtToExtWake` 控件并标注 `mentionPassthrough` 预留说明；配套独立插件仓 `dsh-podchat-ext` 升至 `2.0.0`（已推送 `773abf8` / tag `v2.0.0`，105/105 selftest 全绿）；PodChat 新增 `accept-ext-events-wait` 28 项，全量 162 套 / 5063 项全绿（468.1s），`dist` 已重启至 `v1.18.0 / schema 15`（`pid=88128`）；已打包签名并发布 GitHub release `v1.18.0`（只挂 zip，便携包 33/33）；DSH 宿主未重启，真实 DSH 运行时 B4 单群联调与热重载卸载时序待六月手动重启 DSH 后手测。**
 
 ---
 
@@ -83,7 +83,7 @@
   - `D:\PodChat` 的 `dist` 已重启至 **`v1.18.0` / `schema 15`**（`pid=88128`，vault 已解锁，`msgPerDay=500` / `allowExtToExtWake=false` 跨命令冒烟通过）。
 - **未验证边界（不写成已验）**：
   - DSH 宿主未重启，真实 DSH 运行时 B4 单群联调与热重载卸载时序待六月手动重启 DSH 后手测。
-  - 暂未打包与发布 GitHub Release；未动 `D:\PodChat-remote`（六月指定远程版暂不做）。
+  - 已打包签名并发布 GitHub Release `v1.18.0`（只挂 zip，便携包 33/33，sha256 `cd5756269f98ac1094edc094cfc0192feb740a07b4e22eb0c82bc8acf2adc11f`）；未动 `D:\PodChat-remote`（六月指定远程版暂不做）。
 
 ---
 
@@ -91,4 +91,4 @@
 
 - **schema 不变 v15**：无 DDL、无迁移，老库直接启动；零新增 npm 依赖。
 - **默认安全关闭**：服务端 `external.allow_ext_to_ext_wake` 默认 `false`、`external.msg_per_day` 默认 `500`；插件侧 `wake.enabled` 与 `wake.agentMention.enabled` 默认全关，开启前需配置目标 `agentPreset` 与白名单群。
-- **发布状态**：仅本地更新与验证；暂未打包、未推远端、未发布 GitHub Release；待六月重启 DSH 完成 B4 单群联调后再决定发版。
+- **发布状态**：已推送 `D:\PodChat`（`main`）与 `dsh-podchat-ext`（`main` + `v2.0.0`），并完成 `v1.18.0` 便携包打包签名（`backups\release\v1.18.0\`，便携包验收 33/33）及 GitHub Release `v1.18.0` 发布（只挂 zip）；待六月手动重启 DSH 完成 B4 单群联调。
