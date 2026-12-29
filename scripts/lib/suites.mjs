@@ -252,6 +252,8 @@ export const SUITES = [
   { name: 'v1.18.0 外部聚合唤醒与防回声（cursors 强校验 / 初扫竞态 / 50群并发 / 8并发上限与零泄漏 / 35s半开 / 独立日写限 / ownProse 剥引用 / 说话人段计数 / 外部互@双闸 / 有锚点跨轮硬闸 / 60s频率闸）', file: 'scripts/accept-ext-events-wait.mjs', tsx: true },
   // ★ v1.19.0（便携版二期）：POST /api/shutdown 三重安全门 / 并发单飞 / 先排空2s落库后abort / 释长轮询 / WAL截断与busy告警 / launcher 10s梯度 / needsSetup三键判定与portable.json（by 知鱼）
   { name: 'v1.19.0 便携版二期（三重安全门与零泄露 / 并发单飞202 / 503与长轮询早退 / 2s排空落库 / WAL截断归零与busy告警 / launcher 10s梯度 / needsSetup三键与portable.json）', file: 'scripts/accept-portable-shutdown.mjs', tsx: true },
+  // ★ v1.20.0（多模型候选生图与按日预算硬闸）：OpenAI/Gemini/Imagen 双协议 / 外链四路SSRF与5MiB流式截断 / 多候选动态白名单model参数 / 四阶段事务与stickyDebt原子持久化 / 跨午夜假时钟与每跳重查 / /test零价绕闸门禁与前端UI（by 知鱼）
+  { name: 'v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁）', file: 'scripts/accept-image-gen.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

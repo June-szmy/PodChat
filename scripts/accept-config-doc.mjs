@@ -22,6 +22,8 @@ import { DEFAULT_AUTOLOCK_MINUTES } from '../apps/server/src/core/autolock.ts';
 import { DEFAULT_PREFS } from '../apps/server/src/core/prefs.ts';
 import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
 import { DEFAULT_VISION } from '../apps/server/src/core/vision.ts';
+import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
+import { DEFAULT_DAILY_BUDGET } from '../apps/server/src/core/daily-budget.ts';
 import { buildDoc } from './gen-config-doc.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -85,7 +87,7 @@ const docBuf = fs.readFileSync(DOC_PATH);
 const doc = docBuf.toString('utf8');
 const docLines = doc.split('\n');
 
-const show = (v) => (v === null ? 'null' : v === '' ? "''" : typeof v === 'string' ? v : String(v));
+const show = (v) => (v === null ? 'null' : v === '' ? "''" : typeof v === 'string' ? v : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 /** 从 `## <marker>` 那节取表格行（跳过表头与分隔行） */
 function sectionRows(marker) {
@@ -281,6 +283,8 @@ const envMap = byKey(envRows);
     ...Object.entries(DEFAULT_PREFS).map(([k, v]) => [`ui.prefs.${k}`, v]),
     ...Object.entries(DEFAULT_SEARCH).map(([k, v]) => [`search.config.${k}`, v]),
     ...Object.entries(DEFAULT_VISION).map(([k, v]) => [`vision.config.${k}`, v]),
+    ...Object.entries(DEFAULT_IMAGEGEN).map(([k, v]) => [`imagegen.config.${k}`, v]),
+    ...Object.entries(DEFAULT_DAILY_BUDGET).map(([k, v]) => [`budget.daily.${k}`, v]),
   ];
   const globalRows = sectionRows('②') ?? [];
   const errors = [];
