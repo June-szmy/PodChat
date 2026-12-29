@@ -171,5 +171,6 @@
 | v1.18.0 外部聚合唤醒与防回声（cursors 强校验 / 初扫竞态 / 50群并发 / 8并发上限与零泄漏 / 35s半开 / 独立日写限 / ownProse 剥引用 / 说话人段计数 / 外部互@双闸 / 有锚点跨轮硬闸 / 60s频率闸） | 28 | `scripts/accept-ext-events-wait.mjs` |
 | v1.19.0 便携版二期（三重安全门与零泄露 / 并发单飞202 / 503与长轮询早退 / 2s排空落库 / WAL截断归零与busy告警 / launcher 10s梯度 / needsSetup三键与portable.json） | 34 | `scripts/accept-portable-shutdown.mjs` |
 | v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁） | 32 | `scripts/accept-image-gen.mjs` |
+| v1.20.1 会话段交互精简与安全删除（三态resolveSendSessionId防串段 / preview与retry归档拦截 / DELETE事务清理与账本记忆留存 / seq_floor防回退与纯净maxSeq / 段级并发零误刹 / 纯函数行为实测与双入口接线） | 18 | `scripts/accept-session-ux-delete.mjs` |
 
-**合计：164 套 / 5129 项**
+**合计：165 套 / 5147 项**

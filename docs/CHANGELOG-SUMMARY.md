@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.20.0**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.20.1**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-29（沿用知理整理版）
+
+## v1.20.1 · 2026-12-29
+
+会话段交互精简、已归档段查看拦截与安全删除（by 知鱼；DESIGN v2 定稿，小白/小嘎/小咪 2 轮评审 3/3「能」、阻塞项 0，六月拍板「按默认开」4 条默认项全采纳；零 DB schema 变更维持 v15、零新增 npm 依赖）：前端 `store.ts` 彻底移除 `writeTarget`/`setWriteTarget`、新增 `sessionsReqSeq` 与 `refreshSessionsAndReconcile` 防乱序覆盖，`sendtarget.ts` 改为 3 态 `resolveSendSessionId`（`default`/`explicit`/`blocked`）并抽出 `reconcileSessionFilter`/`onSelectSessionItem`/`deleteConfirmTransition`，`send()` 遇 `blocked` 硬拦防串段；`SessionBar`/`Composer`/`ChatList` 撤除落点栏与顶部「新会话」按钮，改为顶部段切换器与左栏右键「新建会话段」并存，点击已归档段原地弹提示拦截查看（方案 A，全部时间线继续展示已归档段消息），取消归档后自动切入该段，新建 `DeleteSessionConfirmModal.tsx` 承接双入口删段二次确认，`api.ts` 增 `deleteSession`；后端新增 `DELETE /api/sessions/:id`（`routes-snapshot.json` 155 → 156）、`brake-control.ts` `deletingSessions` 锁（不误刹同群活跃段）、`repo.ts` 保持纯 `maxSeq` 并拆分 `readSeqFloor`/`seqWatermark` 与 `deleteChat` 清理 `chat.seq_floor.<chatId>`、单 `BEGIN IMMEDIATE` 事务 `deleteArchivedSession` 删 `messages_fts → messages → sessions` 并保留 `cost_ledger`/`memories`/`vision_cache`/`blobs`、`appendMessage` 会话存活校验、`summarize.ts` `isSessionDeleting` 复验、`orchestrator.ts` `runRound`/`runSubRound` 删段拦截与 `retry`/`continue` 对已归档段返 `409 SESSION_ARCHIVED`（`session_archived`），`types.ts` `session_changed.action` 新增 `deleted`。新增 `scripts/accept-session-ux-delete.mjs` **18 项**，同步 `accept-send-target`（69/69）、`accept-archive-delete-chat`（15/15）、`accept-image-gen`（32/32，F-01 路由数放宽为 `>= 155`），关键回归 `accept-timeline`（53/53）/`accept-v1131-fixes`（16/16）/`accept-route-split`（44/44）/`accept-sessions` 全绿；全量 **165 套 / 5147 项**全绿，`typecheck` 0 错、`build` 通过、`accept-count` 0 漂移、`check-promises` 0 违规；`dist` 已重启至 `v1.20.1`（`pid=68412`，已解锁，`DELETE /api/sessions/nonexistent` 返 404）；收尾断言通过后打包签名并发布 GitHub Release `v1.20.1`（只挂 zip）；未手测浏览器会话段菜单、归档拦截提示、取消归档自动切入与删段确认浮层视觉。
 
 ## v1.20.0 · 2026-12-29
 
