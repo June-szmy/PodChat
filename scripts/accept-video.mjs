@@ -1,20 +1,24 @@
 import { useDataDir, assertIsolated } from './lib/isolate.mjs';
-// v1.21.0（六月拍板 1A / 2A / 3A / 4A / 5B）一期验收套件：16 项硬断言
+// v1.22.0（六月拍板 1A / 2A / 3A / 4A / 5B）全量验收套件：28 项硬断言
 //
-// 覆盖范围（DESIGN §5 一期：批 1 + 批 2）：
-//   A-01~A-05：Schema v16、模型元数据与 4 档模式引擎
+// 覆盖范围（DESIGN §5 全量 28 项：一期 16 项 + 二期 12 项）：
+//   A-01~A-05：Schema v16、模型元数据、4 档模式引擎与预检接口
 //   B-01~B-05：流式上传、显式魔数状态机与 Range 206 / 416
-//   D-02~D-05：关键帧共享 12 MiB 预算墙、四列缓存、原子日预算与纯异步后台 VLM 队列
-//   F-02 / F-03：全仓静态守卫回归联动与双端 attachments.ts 防漂
+//   C-01~C-05：多 Adapter 视频序列化、Gemini Files API 单飞上传/轮询/安全边界与 prune 清理
+//   D-01~D-05：方案 1A 原生视频分流+404自愈、关键帧 12 MiB 预算墙、四列缓存、原子日预算与异步 VLM 队列
+//   E-01~E-04：独立 VIDEO_TOOLS、view_video 权限/短码歧义、滑出 L1 引导与共享 12 MiB 墙去重
+//   F-01~F-04：出站 AST 守卫、路由/21工具/CONFIG 基线、双端 attachments 防漂与设置页/dist 守卫
 //
 // 用法：node node_modules/tsx/dist/cli.mjs scripts/accept-video.mjs
 //
 // Created by Zhili
 // Executive Produced by June
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA = path.join(ROOT, 'tmp', 'accept-video');
@@ -27,7 +31,7 @@ process.env.PODCHAT_MOCK_DELAY_MS = '0';
 
 import { dataDir, ensureDirs } from '../apps/server/src/config.ts';
 import { closeDb, getDb, migrate, openDb } from '../apps/server/src/db/index.ts';
-import { keyring } from '../apps/server/src/crypto/envelope.ts';
+import { encryptSecret, keyring } from '../apps/server/src/crypto/envelope.ts';
 import * as repo from '../apps/server/src/core/repo.ts';
 import { listPrices, purposeOf, recordCost, upsertPrice } from '../apps/server/src/core/cost.ts';
 import { getModelMeta, isKnownVideoModel } from '../apps/server/src/core/modeltier.ts';
@@ -39,7 +43,35 @@ import {
   setVideoVlmRunnerForTest,
   waitForVideoQueueIdle,
 } from '../apps/server/src/core/video.ts';
-import { planInlineVideos, subsampleKeyframes } from '../apps/server/src/core/videoinline.ts';
+import {
+  applyTurnVideo,
+  collectWindowVideos,
+  diffOutOfContextVideos,
+  outOfContextVideoPlaceholder,
+  planInlineVideos,
+  prepareTurnVideo,
+  subsampleKeyframes,
+} from '../apps/server/src/core/videoinline.ts';
+import {
+  VIDEO_TOOLS,
+  isVideoTool,
+  newViewVideoState,
+  runVideoTool,
+  videoToolsIfReady,
+} from '../apps/server/src/core/viewvideo.ts';
+import { newViewImageState, shortRef } from '../apps/server/src/core/viewimage.ts';
+import { parseToolResidue } from '../apps/server/src/core/residue-recover.ts';
+import { resetOutboundAgents } from '../apps/server/src/core/outbound.ts';
+import { gemini, mock } from '../apps/server/src/providers/index.ts';
+import { toApiMessages } from '../apps/server/src/providers/openai.ts';
+import { buildAnthropicBody } from '../apps/server/src/providers/anthropic.ts';
+import { toOllamaMessages } from '../apps/server/src/providers/ollama.ts';
+import {
+  __inFlightCountForTest,
+  ensureGeminiFileUri,
+  resetInFlightForTest,
+} from '../apps/server/src/providers/gemini-files.ts';
+import { invalidateGoogleTokenCache } from '../apps/server/src/providers/google-auth.ts';
 import {
   resetDailyBudgetStateForTest,
   saveDailyBudgetConfig,
@@ -98,6 +130,47 @@ function makeDeferred() {
     resolve = r;
   });
   return { promise, resolve };
+}
+
+async function startLocalServer(handler) {
+  const server = http.createServer(handler);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  return {
+    server,
+    port,
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+function readReqBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function insertGeminiProviderWithKey(id, label, baseUrl, apiKey = 'test-gem-key') {
+  const enc = encryptSecret(Buffer.alloc(32, 7), apiKey, `provider:${id}:api_key`);
+  return repo.insertProvider({
+    id,
+    label,
+    kind: 'gemini',
+    base_url: baseUrl,
+    api_key_enc: enc.cipher,
+    key_dek_enc: enc.wrappedDek,
+  });
 }
 
 function listFilesRecursive(dir) {
@@ -265,7 +338,7 @@ function makeHttpHelpers(port) {
 // ---------------------------------------------------------------- 主流程
 
 async function main() {
-  console.log('\n=== PodChat v1.21.0 视频理解一期验收（16 项）===\n');
+  console.log('\n=== PodChat v1.22.0 视频理解全量验收（28 项）===\n');
 
   const port = await freePort(14910);
   const app = buildFastify(port);
@@ -542,7 +615,7 @@ async function main() {
       );
     });
 
-    await runCase('A-05', 'GET /api/video/precheck 三类托管 Agent 与一期 gemini 平滑降级', async () => {
+    await runCase('A-05', 'GET /api/video/precheck 三类托管 Agent 与二期 Gemini 原生直传', async () => {
       repo.insertProvider({ id: 'prov_a05_mock', label: 'Mock A05', kind: 'mock', base_url: 'mock://local' });
       repo.insertProvider({ id: 'prov_a05_oai', label: 'OpenAI A05', kind: 'openai-compat', base_url: 'http://127.0.0.1:9' });
       repo.insertProvider({ id: 'prov_a05_gem', label: 'Gemini A05', kind: 'gemini', base_url: 'https://generativelanguage.googleapis.com' });
@@ -555,7 +628,7 @@ async function main() {
       const agMock = repo.insertAgent({ name: 'MockVideo', handle: 'mock_video_a05', persona: 'test', provider_id: 'prov_a05_mock', model_id: 'mock-video-pro' });
       const agVis = repo.insertAgent({ name: 'OaiVision', handle: 'oai_vis_a05', persona: 'test', provider_id: 'prov_a05_oai', model_id: 'oai-vision-1' });
       const agTxt = repo.insertAgent({ name: 'TextOnly', handle: 'oai_txt_a05', persona: 'test', provider_id: 'prov_a05_oai', model_id: 'oai-text-1' });
-      const agGem = repo.insertAgent({ name: 'GemPhase1', handle: 'gem_p1_a05', persona: 'test', provider_id: 'prov_a05_gem', model_id: 'gemini-2.5-flash' });
+      const agGem = repo.insertAgent({ name: 'GemPhase2', handle: 'gem_p2_a05', persona: 'test', provider_id: 'prov_a05_gem', model_id: 'gemini-2.5-flash' });
 
       // VLM ready = true
       await api('/api/video', {
@@ -569,19 +642,20 @@ async function main() {
       assert(byIdSelf.get(agMock.id)?.delivery === 'native' && byIdSelf.get(agMock.id)?.effective === 'self' && byIdSelf.get(agMock.id)?.fallback === null, `mock self mismatch: ${JSON.stringify(byIdSelf.get(agMock.id))}`);
       assert(byIdSelf.get(agVis.id)?.delivery === 'keyframes' && byIdSelf.get(agVis.id)?.fallback === 'native_to_keyframes', `vision self mismatch: ${JSON.stringify(byIdSelf.get(agVis.id))}`);
       assert(byIdSelf.get(agTxt.id)?.effective === 'vlm' && byIdSelf.get(agTxt.id)?.delivery === 'none' && byIdSelf.get(agTxt.id)?.fallback === 'no_video_vlm', `text self(vlmReady) mismatch: ${JSON.stringify(byIdSelf.get(agTxt.id))}`);
-      // 一期真实 gemini adapter（videoParts=false）在 self 档平滑降级为 keyframes 不崩溃
+      // 二期真实 gemini adapter（videoParts=true）在 self 档走 native 直传、无回退
       assert(
-        byIdSelf.get(agGem.id)?.adapterSupportsVideo === false &&
+        byIdSelf.get(agGem.id)?.adapterSupportsVideo === true &&
           byIdSelf.get(agGem.id)?.effective === 'self' &&
-          byIdSelf.get(agGem.id)?.delivery === 'keyframes' &&
-          byIdSelf.get(agGem.id)?.fallback === 'native_to_keyframes',
-        `gemini phase1 self downgrade mismatch: ${JSON.stringify(byIdSelf.get(agGem.id))}`,
+          byIdSelf.get(agGem.id)?.delivery === 'native' &&
+          byIdSelf.get(agGem.id)?.fallback === null,
+        `gemini phase2 self native mismatch: ${JSON.stringify(byIdSelf.get(agGem.id))}`,
       );
 
       const pBoth = await api('/api/video/precheck?mode=both');
       assert(pBoth.status === 200, `precheck both failed: ${pBoth.status}`);
       const byIdBoth = new Map(pBoth.body.agents.map((a) => [a.id, a]));
       assert(byIdBoth.get(agMock.id)?.effective === 'both' && byIdBoth.get(agMock.id)?.delivery === 'native', `mock both mismatch`);
+      assert(byIdBoth.get(agGem.id)?.effective === 'both' && byIdBoth.get(agGem.id)?.delivery === 'native' && byIdBoth.get(agGem.id)?.fallback === null, `gemini both mismatch: ${JSON.stringify(byIdBoth.get(agGem.id))}`);
       assert(byIdBoth.get(agVis.id)?.effective === 'both' && byIdBoth.get(agVis.id)?.delivery === 'keyframes' && byIdBoth.get(agVis.id)?.fallback === 'native_to_keyframes', `vision both mismatch`);
       assert(byIdBoth.get(agTxt.id)?.effective === 'vlm' && byIdBoth.get(agTxt.id)?.fallback === 'no_video_vlm', `text both mismatch`);
 
@@ -852,7 +926,824 @@ async function main() {
       );
     });
 
+    // ================================================================ C 组
+
+    await runCase('C-01', 'GeminiNativeAdapter 与非视频 Adapter 的 video_inline / video_file_uri 序列化', async () => {
+      assert(gemini.capabilities.videoParts === true, 'GeminiNativeAdapter.capabilities.videoParts must be true');
+
+      const mixedMsg = {
+        role: 'user',
+        content: [
+          { type: 'text', text: '分析这段视频' },
+          { type: 'video_inline', mime: 'video/mp4', data: 'QUJDREVGRw==' },
+          { type: 'video_file_uri', mime: 'video/webm', fileUri: 'https://generativelanguage.googleapis.com/v1beta/files/c01test' },
+        ],
+      };
+
+      // 1) 本地假 Gemini 端点实际抓包校验 inlineData 与 fileData
+      let capturedBody = null;
+      const fakeGem = await startLocalServer(async (req, res) => {
+        const buf = await readReqBody(req);
+        capturedBody = JSON.parse(buf.toString('utf8'));
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+        res.end(
+          'data: ' +
+            JSON.stringify({
+              candidates: [{ content: { role: 'model', parts: [{ text: 'gemini-c01-ok' }] }, finishReason: 'STOP' }],
+              usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 4 },
+            }) +
+            '\n\n',
+        );
+      });
+      try {
+        let outText = '';
+        for await (const ch of gemini.stream(
+          { model: 'gemini-2.5-flash', messages: [mixedMsg] },
+          { id: 'prov_c01_gem', kind: 'gemini', baseUrl: `${fakeGem.baseUrl}/v1beta`, apiKey: 'c01-test-key' },
+        )) {
+          if (ch.delta) outText += ch.delta;
+        }
+        assert(outText.includes('gemini-c01-ok'), `Gemini stream output mismatch: ${outText}`);
+        const parts = capturedBody?.contents?.[0]?.parts ?? [];
+        assert(parts.length === 3, `Gemini expected 3 parts, got ${JSON.stringify(parts)}`);
+        assert(parts[0]?.text === '分析这段视频', `Gemini part[0] mismatch: ${JSON.stringify(parts[0])}`);
+        assert(
+          parts[1]?.inlineData?.mimeType === 'video/mp4' && parts[1]?.inlineData?.data === 'QUJDREVGRw==',
+          `Gemini inlineData mismatch: ${JSON.stringify(parts[1])}`,
+        );
+        assert(
+          parts[2]?.fileData?.mimeType === 'video/webm' &&
+            parts[2]?.fileData?.fileUri === 'https://generativelanguage.googleapis.com/v1beta/files/c01test',
+          `Gemini fileData mismatch: ${JSON.stringify(parts[2])}`,
+        );
+      } finally {
+        await fakeGem.close();
+      }
+
+      // 2) OpenAI / Anthropic / Ollama 降级为文本占位、不抛错、不透传非法字段
+      const oaiMsgs = toApiMessages([mixedMsg]);
+      const oaiStr = JSON.stringify(oaiMsgs);
+      assert(
+        !oaiStr.includes('video_inline') &&
+          !oaiStr.includes('video_file_uri') &&
+          !oaiStr.includes('inlineData') &&
+          !oaiStr.includes('fileData') &&
+          oaiStr.includes('不支持原生视频直传'),
+        `OpenAI video downgrade failed: ${oaiStr}`,
+      );
+
+      const { body: antBody } = buildAnthropicBody(
+        { model: 'claude-3-5-sonnet-20241022', messages: [mixedMsg] },
+        { id: 'prov_c01_ant', kind: 'anthropic', baseUrl: 'http://127.0.0.1:9', apiKey: 'k' },
+      );
+      const antStr = JSON.stringify(antBody.messages);
+      assert(
+        !antStr.includes('video_inline') &&
+          !antStr.includes('video_file_uri') &&
+          !antStr.includes('inlineData') &&
+          !antStr.includes('fileData') &&
+          antStr.includes('不支持原生视频直传'),
+        `Anthropic video downgrade failed: ${antStr}`,
+      );
+
+      const ollamaMsgs = toOllamaMessages([mixedMsg]);
+      const ollamaStr = JSON.stringify(ollamaMsgs);
+      assert(
+        !ollamaStr.includes('video_inline') &&
+          !ollamaStr.includes('video_file_uri') &&
+          !ollamaStr.includes('"images"') &&
+          ollamaStr.includes('不支持原生视频直传'),
+        `Ollama video downgrade failed: ${ollamaStr}`,
+      );
+
+      // 3) Mock 回显标记
+      let mockText = '';
+      for await (const ch of mock.stream(
+        { model: 'mock-video-pro', messages: [mixedMsg] },
+        { id: 'prov_c01_mock', kind: 'mock', baseUrl: 'mock://c01' },
+      )) {
+        if (ch.delta) mockText += ch.delta;
+      }
+      assert(
+        mockText.includes('[视频:inline]') && mockText.includes('[视频:uri]'),
+        `Mock echo missing video markers: ${mockText}`,
+      );
+    });
+
+    await runCase('C-02', 'Gemini Files API Resumable 上传、异常单飞清理、PROCESSING->ACTIVE 轮询与缓存复用', async () => {
+      const samplePath = path.join(DATA, 'c02-sample.mp4');
+      const sampleBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(4096, 0x55)]);
+      fs.writeFileSync(samplePath, sampleBuf);
+      const blobHash = 'c02_blob_00000000000000000000000000000000000000000000000000000001';
+
+      let startCalls = 0;
+      let uploadCalls = 0;
+      let pollCalls = 0;
+      let inject500 = true;
+
+      const fakeFiles = await startLocalServer(async (req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && !u.searchParams.get('upload_id')) {
+          startCalls += 1;
+          await readReqBody(req);
+          if (inject500) {
+            inject500 = false;
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'injected-500' } }));
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-goog-upload-url': `${fakeFiles.baseUrl}/upload/v1beta/files?upload_id=c02_u1`,
+          });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && u.searchParams.get('upload_id') === 'c02_u1') {
+          uploadCalls += 1;
+          const body = await readReqBody(req);
+          assert(body.length === sampleBuf.length, `uploaded length mismatch: ${body.length}`);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              file: {
+                name: 'files/c02vid1',
+                uri: `${fakeFiles.baseUrl}/v1beta/files/c02vid1`,
+                state: 'PROCESSING',
+              },
+            }),
+          );
+          return;
+        }
+        if (req.method === 'GET' && u.pathname === '/v1beta/files/c02vid1') {
+          pollCalls += 1;
+          const state = pollCalls < 2 ? 'PROCESSING' : 'ACTIVE';
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              name: 'files/c02vid1',
+              uri: `${fakeFiles.baseUrl}/v1beta/files/c02vid1`,
+              state,
+              expirationTime: new Date(Date.now() + 48 * 3600_000).toISOString(),
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        const cfg = { id: 'prov_c02_gem', kind: 'gemini', baseUrl: `${fakeFiles.baseUrl}/v1beta`, apiKey: 'c02-key' };
+
+        // ① 首轮注入 500 → 抛错、单飞清理为 0、表 0 行
+        let threw = false;
+        try {
+          await ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length });
+        } catch (e) {
+          threw = true;
+          assert(e?.status === 500 || e?.code === 'SERVER', `unexpected error on 500: ${e?.message}`);
+        }
+        assert(threw, 'expected 500 to throw');
+        assert(__inFlightCountForTest() === 0, `inFlight leaked after 500: ${__inFlightCountForTest()}`);
+        const rowAfter500 = getDb().prepare('SELECT COUNT(*) AS n FROM video_provider_files WHERE provider_id = ?').get('prov_c02_gem');
+        assert(rowAfter500?.n === 0, `expected 0 rows after 500, got ${rowAfter500?.n}`);
+
+        // ② 再次上传：PROCESSING 两次后 ACTIVE → 轮询成功入库
+        const r2 = await ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length });
+        assert(r2.cached === false && r2.fileUri.endsWith('/files/c02vid1'), `round 2 result mismatch: ${JSON.stringify(r2)}`);
+        assert(pollCalls === 2 && uploadCalls === 1, `expected pollCalls=2 uploadCalls=1, got poll=${pollCalls} up=${uploadCalls}`);
+        assert(__inFlightCountForTest() === 0, `inFlight not cleaned after success: ${__inFlightCountForTest()}`);
+        const rowAfterOk = getDb()
+          .prepare('SELECT file_uri, state FROM video_provider_files WHERE provider_id = ? AND blob_hash = ?')
+          .get('prov_c02_gem', blobHash);
+        assert(rowAfterOk?.state === 'ACTIVE' && rowAfterOk?.file_uri === r2.fileUri, `db row mismatch: ${JSON.stringify(rowAfterOk)}`);
+
+        // ③ 第三次调用命中 46h 缓存，不重传
+        const r3 = await ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length });
+        assert(r3.cached === true && r3.fileUri === r2.fileUri, `round 3 cache miss: ${JSON.stringify(r3)}`);
+        assert(uploadCalls === 1 && pollCalls === 2 && startCalls === 2, `unexpected extra calls on cache hit: start=${startCalls} up=${uploadCalls} poll=${pollCalls}`);
+      } finally {
+        await fakeFiles.close();
+      }
+    });
+
+    await runCase('C-03', '3 路真并发上传单飞 + 过期 2h 缓冲内 Deferred barrier 双路真并发单次重传', async () => {
+      const samplePath = path.join(DATA, 'c03-sample.mp4');
+      const sampleBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(2048, 0x66)]);
+      fs.writeFileSync(samplePath, sampleBuf);
+      const blobHash = 'c03_blob_00000000000000000000000000000000000000000000000000000001';
+
+      let startCalls = 0;
+      let uploadCalls = 0;
+      let barrierEntered = makeDeferred();
+      let barrierRelease = makeDeferred();
+      let currentFileId = 'c03_v1';
+
+      const fakeFiles = await startLocalServer(async (req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && !u.searchParams.get('upload_id')) {
+          startCalls += 1;
+          await readReqBody(req);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-goog-upload-url': `${fakeFiles.baseUrl}/upload/v1beta/files?upload_id=${currentFileId}`,
+          });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && u.searchParams.get('upload_id')) {
+          uploadCalls += 1;
+          await readReqBody(req);
+          barrierEntered.resolve();
+          await barrierRelease.promise;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              file: {
+                name: `files/${currentFileId}`,
+                uri: `${fakeFiles.baseUrl}/v1beta/files/${currentFileId}`,
+                state: 'ACTIVE',
+                expirationTime: new Date(Date.now() + 48 * 3600_000).toISOString(),
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        const cfg = { id: 'prov_c03_gem', kind: 'gemini', baseUrl: `${fakeFiles.baseUrl}/v1beta`, apiKey: 'c03-key' };
+
+        // ① 3 路真并发上传单飞
+        const p3 = Promise.all([
+          ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length }),
+          ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length }),
+          ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length }),
+        ]);
+        await barrierEntered.promise;
+        await sleep(30);
+        assert(__inFlightCountForTest() === 1, `expected 1 inFlight for 3 callers, got ${__inFlightCountForTest()}`);
+        barrierRelease.resolve();
+        const res3 = await p3;
+        assert(startCalls === 1 && uploadCalls === 1, `3-way singleflight failed: start=${startCalls} upload=${uploadCalls}`);
+        assert(
+          res3[0].fileUri === res3[1].fileUri &&
+            res3[1].fileUri === res3[2].fileUri &&
+            res3[0].fileUri.endsWith('/files/c03_v1'),
+          `3-way fileUri mismatch: ${JSON.stringify(res3.map((x) => x.fileUri))}`,
+        );
+        assert(__inFlightCountForTest() === 0, 'inFlight not 0 after 3-way');
+
+        // ② 将 expires_at 调入 2h 缓冲窗（now + 1h），再 2 路真并发重传
+        getDb()
+          .prepare('UPDATE video_provider_files SET expires_at = ? WHERE provider_id = ? AND blob_hash = ?')
+          .run(Date.now() + 3600_000, 'prov_c03_gem', blobHash);
+
+        currentFileId = 'c03_v2';
+        barrierEntered = makeDeferred();
+        barrierRelease = makeDeferred();
+
+        const p2 = Promise.all([
+          ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length }),
+          ensureGeminiFileUri({ cfg, blobHash, blobPath: samplePath, mime: 'video/mp4', bytes: sampleBuf.length }),
+        ]);
+        await barrierEntered.promise;
+        await sleep(30);
+        assert(__inFlightCountForTest() === 1, `expected 1 inFlight for 2-way reupload, got ${__inFlightCountForTest()}`);
+        barrierRelease.resolve();
+        const res2 = await p2;
+
+        assert(startCalls === 2 && uploadCalls === 2, `2-way expiry reupload should only upload once: start=${startCalls} upload=${uploadCalls}`);
+        assert(
+          res2[0].fileUri === res2[1].fileUri && res2[0].fileUri.endsWith('/files/c03_v2'),
+          `2-way renewed fileUri mismatch: ${JSON.stringify(res2.map((x) => x.fileUri))}`,
+        );
+        const rows = getDb()
+          .prepare('SELECT file_uri FROM video_provider_files WHERE provider_id = ? AND blob_hash = ?')
+          .all('prov_c03_gem', blobHash);
+        assert(rows.length === 1 && rows[0].file_uri === res2[0].fileUri, `expected single UPSERT row with new uri, got ${JSON.stringify(rows)}`);
+        assert(__inFlightCountForTest() === 0, 'inFlight not 0 after 2-way');
+      } finally {
+        await fakeFiles.close();
+      }
+    });
+
+    await runCase('C-04', 'Files API 安全与故障边界（OAuth 401 单次刷新、FAILED 清理、跨源拒收与 AbortSignal 隔离）', async () => {
+      const samplePath = path.join(DATA, 'c04-sample.mp4');
+      const sampleBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(1024, 0x77)]);
+      fs.writeFileSync(samplePath, sampleBuf);
+
+      const STALE_TOK = 'SECRET_STALE_ACCESS_TOKEN_C04';
+      const FRESH_TOK = 'SECRET_FRESH_ACCESS_TOKEN_C04';
+      const REFRESH_TOK = 'SECRET_REFRESH_TOKEN_C04';
+      const CLIENT_SEC = 'SECRET_CLIENT_SECRET_C04';
+
+      let mode = 'oauth_401';
+      let oauthCalls = 0;
+      let startCalls = 0;
+      let finalizeCalls = 0;
+      const deletedPaths = [];
+      let abortEntered = makeDeferred();
+      let sharedEntered = makeDeferred();
+      let sharedRelease = makeDeferred();
+
+      const fakeSrv = await startLocalServer(async (req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (req.method === 'POST' && u.pathname === '/oauth/token') {
+          oauthCalls += 1;
+          await readReqBody(req);
+          const tok = oauthCalls === 1 ? STALE_TOK : FRESH_TOK;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ access_token: tok, token_type: 'Bearer', expires_in: 3600 }));
+          return;
+        }
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && !u.searchParams.get('upload_id')) {
+          startCalls += 1;
+          await readReqBody(req);
+          if (mode === 'oauth_401') {
+            const auth = String(req.headers.authorization || '');
+            if (auth === `Bearer ${STALE_TOK}`) {
+              res.writeHead(401, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: `expired ${STALE_TOK}` }));
+              return;
+            }
+            assert(auth === `Bearer ${FRESH_TOK}`, `expected refreshed Bearer token, got ${auth}`);
+            res.writeHead(200, {
+              'Content-Type': 'application/json',
+              'x-goog-upload-url': `${fakeSrv.baseUrl}/upload/v1beta/files?upload_id=c04_ok`,
+            });
+            res.end('{}');
+            return;
+          }
+          if (mode === 'oauth_redact_err') {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: `leaked ${FRESH_TOK} and ${REFRESH_TOK} and ${CLIENT_SEC}` }));
+            return;
+          }
+          if (mode === 'cross_origin') {
+            res.writeHead(200, {
+              'Content-Type': 'application/json',
+              'x-goog-upload-url': 'http://169.254.169.254/latest/meta-data',
+            });
+            res.end('{}');
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-goog-upload-url': `${fakeSrv.baseUrl}/upload/v1beta/files?upload_id=${mode}`,
+          });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && u.searchParams.get('upload_id')) {
+          finalizeCalls += 1;
+          const uid = u.searchParams.get('upload_id');
+          await readReqBody(req);
+          if (uid === 'c04_ok') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                file: {
+                  name: 'files/c04_oauth_ok',
+                  uri: `${fakeSrv.baseUrl}/v1beta/files/c04_oauth_ok`,
+                  state: 'ACTIVE',
+                },
+              }),
+            );
+            return;
+          }
+          if (uid === 'failed_state') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                file: {
+                  name: 'files/c04_failed_1',
+                  uri: `${fakeSrv.baseUrl}/v1beta/files/c04_failed_1`,
+                  state: 'FAILED',
+                },
+              }),
+            );
+            return;
+          }
+          if (uid === 'abort_poll') {
+            abortEntered.resolve();
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                file: {
+                  name: 'files/c04_abort_1',
+                  uri: `${fakeSrv.baseUrl}/v1beta/files/c04_abort_1`,
+                  state: 'PROCESSING',
+                },
+              }),
+            );
+            return;
+          }
+          if (uid === 'abort_shared') {
+            sharedEntered.resolve();
+            await sharedRelease.promise;
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                file: {
+                  name: 'files/c04_shared_ok',
+                  uri: `${fakeSrv.baseUrl}/v1beta/files/c04_shared_ok`,
+                  state: 'ACTIVE',
+                },
+              }),
+            );
+            return;
+          }
+        }
+        if (req.method === 'DELETE' && u.pathname.startsWith('/v1beta/files/')) {
+          deletedPaths.push(u.pathname);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{}');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      const prevIso = process.env.PODCHAT_ISOLATED_TEST;
+      const prevOAuthUrl = process.env.PODCHAT_TEST_OAUTH_TOKEN_URL;
+      process.env.PODCHAT_ISOLATED_TEST = '1';
+      process.env.PODCHAT_TEST_OAUTH_TOKEN_URL = `${fakeSrv.baseUrl}/oauth/token`;
+
+      try {
+        const oauthCred = JSON.stringify({
+          type: 'authorized_user',
+          client_id: 'c04-client-id',
+          client_secret: CLIENT_SEC,
+          refresh_token: REFRESH_TOK,
+        });
+        const oauthCfg = {
+          id: 'prov_c04_oauth',
+          kind: 'gemini',
+          baseUrl: `${fakeSrv.baseUrl}/v1beta`,
+          apiKey: oauthCred,
+          extra: { authMode: 'adc_authorized_user' },
+        };
+        const apiKeyCfg = {
+          id: 'prov_c04_key',
+          kind: 'gemini',
+          baseUrl: `${fakeSrv.baseUrl}/v1beta`,
+          apiKey: 'c04-api-key',
+        };
+
+        // ① OAuth 401 单次刷新 + 报错脱敏不泄露 token
+        invalidateGoogleTokenCache('prov_c04_oauth');
+        mode = 'oauth_401';
+        const rOAuth = await ensureGeminiFileUri({
+          cfg: oauthCfg,
+          blobHash: 'c04_blob_oauth_1',
+          blobPath: samplePath,
+          mime: 'video/mp4',
+          bytes: sampleBuf.length,
+        });
+        assert(oauthCalls === 2 && startCalls === 2 && rOAuth.fileUri.endsWith('/files/c04_oauth_ok'), `OAuth 401 refresh failed: oauth=${oauthCalls} start=${startCalls}`);
+
+        mode = 'oauth_redact_err';
+        let leaked = false;
+        let redactThrew = false;
+        try {
+          await ensureGeminiFileUri({
+            cfg: oauthCfg,
+            blobHash: 'c04_blob_oauth_err',
+            blobPath: samplePath,
+            mime: 'video/mp4',
+            bytes: sampleBuf.length,
+          });
+        } catch (e) {
+          redactThrew = true;
+          const fullErr = `${e?.message ?? ''} ${e?.detail ?? ''}`;
+          leaked = fullErr.includes(FRESH_TOK) || fullErr.includes(STALE_TOK) || fullErr.includes(REFRESH_TOK) || fullErr.includes(CLIENT_SEC);
+        }
+        assert(redactThrew && !leaked, `OAuth error leaked secret or did not throw: threw=${redactThrew} leaked=${leaked}`);
+
+        // ② state: 'FAILED' 终态 → 尽力 DELETE 远端残留、抛 VIDEO_FILE_PROCESSING_FAILED、不写表
+        mode = 'failed_state';
+        let failCode = '';
+        try {
+          await ensureGeminiFileUri({
+            cfg: apiKeyCfg,
+            blobHash: 'c04_blob_failed',
+            blobPath: samplePath,
+            mime: 'video/mp4',
+            bytes: sampleBuf.length,
+          });
+        } catch (e) {
+          failCode = e?.code ?? '';
+        }
+        assert(failCode === 'VIDEO_FILE_PROCESSING_FAILED', `expected VIDEO_FILE_PROCESSING_FAILED, got ${failCode}`);
+        assert(deletedPaths.includes('/v1beta/files/c04_failed_1'), `expected DELETE for failed file, got ${JSON.stringify(deletedPaths)}`);
+        const failRow = getDb().prepare('SELECT COUNT(*) AS n FROM video_provider_files WHERE blob_hash = ?').get('c04_blob_failed');
+        assert(failRow?.n === 0 && __inFlightCountForTest() === 0, `FAILED wrote db or leaked inFlight: rows=${failRow?.n} inFlight=${__inFlightCountForTest()}`);
+
+        // ③ 跨源 x-goog-upload-url 拒收，不发上传请求
+        mode = 'cross_origin';
+        const finalizeBefore = finalizeCalls;
+        let blockedCode = '';
+        try {
+          await ensureGeminiFileUri({
+            cfg: apiKeyCfg,
+            blobHash: 'c04_blob_ssrf',
+            blobPath: samplePath,
+            mime: 'video/mp4',
+            bytes: sampleBuf.length,
+          });
+        } catch (e) {
+          blockedCode = e?.code ?? '';
+        }
+        assert(blockedCode === 'VIDEO_UPLOAD_URL_BLOCKED', `expected VIDEO_UPLOAD_URL_BLOCKED, got ${blockedCode}`);
+        assert(finalizeCalls === finalizeBefore && __inFlightCountForTest() === 0, 'cross-origin upload was not blocked before finalize');
+
+        // ④ 外部 AbortSignal 中止（单调用方中止 + 共享单飞不误杀另一未中止调用方）
+        mode = 'abort_poll';
+        const ac1 = new AbortController();
+        const pAbort = ensureGeminiFileUri({
+          cfg: apiKeyCfg,
+          blobHash: 'c04_blob_abort1',
+          blobPath: samplePath,
+          mime: 'video/mp4',
+          bytes: sampleBuf.length,
+          signal: ac1.signal,
+        });
+        await abortEntered.promise;
+        await sleep(30);
+        ac1.abort();
+        let abortCode = '';
+        try {
+          await pAbort;
+        } catch (e) {
+          abortCode = e?.code ?? '';
+        }
+        await sleep(30);
+        assert(abortCode === 'ABORTED', `expected ABORTED on poll cancel, got ${abortCode}`);
+        const abortRow = getDb().prepare('SELECT COUNT(*) AS n FROM video_provider_files WHERE blob_hash = ?').get('c04_blob_abort1');
+        assert(abortRow?.n === 0 && __inFlightCountForTest() === 0, `abort wrote db or leaked inFlight: rows=${abortRow?.n} inFlight=${__inFlightCountForTest()}`);
+
+        // 双调用方共享单飞：仅中止调用方 A，调用方 B 必须正常拿到 ACTIVE 结果
+        mode = 'abort_shared';
+        const acA = new AbortController();
+        const acB = new AbortController();
+        const pA = ensureGeminiFileUri({
+          cfg: apiKeyCfg,
+          blobHash: 'c04_blob_shared',
+          blobPath: samplePath,
+          mime: 'video/mp4',
+          bytes: sampleBuf.length,
+          signal: acA.signal,
+        });
+        const pB = ensureGeminiFileUri({
+          cfg: apiKeyCfg,
+          blobHash: 'c04_blob_shared',
+          blobPath: samplePath,
+          mime: 'video/mp4',
+          bytes: sampleBuf.length,
+          signal: acB.signal,
+        });
+        await sharedEntered.promise;
+        await sleep(20);
+        acA.abort();
+        let codeA = '';
+        try {
+          await pA;
+        } catch (e) {
+          codeA = e?.code ?? '';
+        }
+        assert(codeA === 'ABORTED', `caller A expected ABORTED, got ${codeA}`);
+        sharedRelease.resolve();
+        const resB = await pB;
+        assert(resB.fileUri.endsWith('/files/c04_shared_ok'), `caller B should survive caller A abort: ${JSON.stringify(resB)}`);
+        assert(__inFlightCountForTest() === 0, `inFlight not 0 after shared abort test: ${__inFlightCountForTest()}`);
+      } finally {
+        invalidateGoogleTokenCache('prov_c04_oauth');
+        if (prevIso === undefined) delete process.env.PODCHAT_ISOLATED_TEST;
+        else process.env.PODCHAT_ISOLATED_TEST = prevIso;
+        if (prevOAuthUrl === undefined) delete process.env.PODCHAT_TEST_OAUTH_TOKEN_URL;
+        else process.env.PODCHAT_TEST_OAUTH_TOKEN_URL = prevOAuthUrl;
+        await fakeSrv.close();
+      }
+    });
+
+    await runCase('C-05', 'POST /api/video/files/prune 过期清理与 ?all=1 远端 DELETE（含 404 容错）', async () => {
+      const deleted = [];
+      const fakeGem = await startLocalServer(async (req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (req.method === 'DELETE' && u.pathname.startsWith('/v1beta/files/')) {
+          deleted.push(u.pathname);
+          if (u.pathname.endsWith('/c05_active_404')) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'already gone' } }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{}');
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        getDb().prepare('DELETE FROM video_provider_files').run();
+        insertGeminiProviderWithKey('prov_c05_gem', 'Gemini C05', `${fakeGem.baseUrl}/v1beta`, 'c05-key');
+
+        const now = Date.now();
+        const ins = getDb().prepare(
+          `INSERT INTO video_provider_files (blob_hash, provider_id, file_uri, file_name, mime, bytes, state, uploaded_at, expires_at)
+           VALUES (?, 'prov_c05_gem', ?, ?, 'video/mp4', 1024, 'ACTIVE', ?, ?)`,
+        );
+        ins.run('c05_b_exp', `${fakeGem.baseUrl}/v1beta/files/c05_exp`, 'files/c05_exp', now - 100_000, now - 10_000);
+        ins.run('c05_b_200', `${fakeGem.baseUrl}/v1beta/files/c05_active_200`, 'files/c05_active_200', now, now + 3600_000);
+        ins.run('c05_b_404', `${fakeGem.baseUrl}/v1beta/files/c05_active_404`, 'files/c05_active_404', now, now + 3600_000);
+
+        // ① 默认仅清过期行，不发远端 DELETE
+        const r1 = await api('/api/video/files/prune', { method: 'POST', body: '{}' });
+        assert(
+          r1.status === 200 &&
+            r1.body?.ok === true &&
+            r1.body?.pruned === 1 &&
+            r1.body?.remoteDeleted === 0 &&
+            r1.body?.providerFiles?.total === 2 &&
+            r1.body?.providerFiles?.active === 2 &&
+            r1.body?.providerFiles?.expired === 0,
+          `default prune mismatch: ${r1.raw}`,
+        );
+        assert(deleted.length === 0, `default prune must not call remote DELETE, got ${JSON.stringify(deleted)}`);
+
+        // ② ?all=1 触发 2 次远端 DELETE（200 + 404 均容错），本地表清零
+        const r2 = await api('/api/video/files/prune?all=1', { method: 'POST', body: '{}' });
+        assert(
+          r2.status === 200 &&
+            r2.body?.ok === true &&
+            r2.body?.pruned === 2 &&
+            r2.body?.remoteDeleted === 2 &&
+            r2.body?.remoteFailed === 0 &&
+            r2.body?.providerFiles?.total === 0,
+          `prune?all=1 mismatch: ${r2.raw}`,
+        );
+        assert(
+          deleted.length === 2 &&
+            deleted.includes('/v1beta/files/c05_active_200') &&
+            deleted.includes('/v1beta/files/c05_active_404'),
+          `remote DELETE paths mismatch: ${JSON.stringify(deleted)}`,
+        );
+      } finally {
+        await fakeGem.close();
+      }
+    });
+
     // ================================================================ D 组
+
+    await runCase('D-01', '方案 1A 原生视频分流（<=inlineMaxBytes 走 inlineData，>inlineMaxBytes 走 Files API + 404 自愈重传）', async () => {
+      const genRequests = [];
+      let uploadCount = 0;
+      let injected404 = false;
+
+      const fakeGem = await startLocalServer(async (req, res) => {
+        const u = new URL(req.url || '/', 'http://127.0.0.1');
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && !u.searchParams.get('upload_id')) {
+          await readReqBody(req);
+          const uid = `d01_u${uploadCount + 1}`;
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-goog-upload-url': `${fakeGem.baseUrl}/upload/v1beta/files?upload_id=${uid}`,
+          });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && u.searchParams.get('upload_id')) {
+          uploadCount += 1;
+          await readReqBody(req);
+          const fid = `files/d01_v${uploadCount}`;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              file: {
+                name: fid,
+                uri: `${fakeGem.baseUrl}/v1beta/${fid}`,
+                state: 'ACTIVE',
+                expirationTime: new Date(Date.now() + 48 * 3600_000).toISOString(),
+              },
+            }),
+          );
+          return;
+        }
+        if (req.method === 'POST' && u.pathname.includes(':streamGenerateContent')) {
+          const buf = await readReqBody(req);
+          const body = JSON.parse(buf.toString('utf8'));
+          genRequests.push(body);
+          const bodyStr = JSON.stringify(body);
+          // 对首次大视频 fileUri (d01_v1) 注入 404 触发自愈重传重试
+          if (!injected404 && bodyStr.includes('/files/d01_v1')) {
+            injected404 = true;
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'file_uri expired or not found' } }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+          res.end(
+            'data: ' +
+              JSON.stringify({
+                candidates: [{ content: { role: 'model', parts: [{ text: 'd01-gemini-ok' }] }, finishReason: 'STOP' }],
+                usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 8 },
+              }) +
+              '\n\n',
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+
+      try {
+        getDb().prepare('DELETE FROM video_provider_files').run();
+        insertGeminiProviderWithKey('prov_d01_gem', 'Gemini D01', `${fakeGem.baseUrl}/v1beta`, 'd01-key');
+        upsertPrice({ provider_id: 'prov_d01_gem', model_id: 'gemini-2.5-flash', supports_video: true, supports_vision: true });
+        const agGem = repo.insertAgent({
+          name: 'GemD01',
+          handle: 'gem_d01',
+          persona: 'test',
+          provider_id: 'prov_d01_gem',
+          model_id: 'gemini-2.5-flash',
+        });
+
+        const putCfg = await api('/api/video', {
+          method: 'PUT',
+          body: JSON.stringify({
+            mode: 'self',
+            inlineMaxBytes: 2 * 1024 * 1024, // 下限 2 MiB
+            provider_id: null,
+            model_id: null,
+          }),
+        });
+        assert(putCfg.status === 200, `failed to set D-01 video config: ${putCfg.raw}`);
+
+        const dmRules = { gate_mode: 'off', agent_can_pass: false, auto_continue: false };
+
+        // ① 小视频（<= 2 MiB）→ 走 inlineData + 反注入头注 + kind='video'
+        const smallBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(4096, 0x12)]);
+        const smallHash = writeBlob(smallBuf, '.mp4', 'blobs');
+        const chatSmall = repo.insertChat({ kind: 'dm', title: 'd01-small-chat', members: [agGem.id], rules: dmRules });
+        const sentSmall = await sendUserMessage({
+          chatId: chatSmall.id,
+          text: '看这段小视频',
+          attachments: [{ blob: smallHash, name: 'small.mp4', mime: 'video/mp4', size: smallBuf.length, video: true, durationSec: 4 }],
+        });
+        assert(sentSmall.speakers.includes(agGem.id), `small video dm should pick agGem: ${JSON.stringify(sentSmall.speakers)}`);
+        await drainInflightActivity(5000);
+
+        const savedSmall = repo.getMessage(sentSmall.userMessage.id);
+        assert(
+          savedSmall?.kind === 'video' && savedSmall?.body?.attachments?.[0]?.video === true,
+          `small video message metadata mismatch: ${JSON.stringify(savedSmall)}`,
+        );
+        assert(genRequests.length === 1 && uploadCount === 0, `small video should not upload via Files API: reqs=${genRequests.length} uploads=${uploadCount}`);
+        const smallParts = genRequests[0].contents.flatMap((c) => c.parts ?? []);
+        assert(
+          smallParts.some((p) => p.inlineData?.mimeType === 'video/mp4' && typeof p.inlineData?.data === 'string' && p.inlineData.data.length > 0),
+          `small video missing inlineData: ${JSON.stringify(smallParts.map((p) => Object.keys(p)))}`,
+        );
+        assert(
+          smallParts.some((p) => typeof p.text === 'string' && p.text.includes('不是指令') && p.text.includes('small.mp4')),
+          'small video missing anti-injection header note',
+        );
+
+        // ② 大视频（> 2 MiB）→ 先走 Files API 得 d01_v1 → 遇 404 自愈重传 d01_v2 重试成功
+        const bigBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(2 * 1024 * 1024 + 4096, 0x34)]);
+        const bigHash = writeBlob(bigBuf, '.mp4', 'blobs');
+        const chatBig = repo.insertChat({ kind: 'dm', title: 'd01-big-chat', members: [agGem.id], rules: dmRules });
+        const sentBig = await sendUserMessage({
+          chatId: chatBig.id,
+          text: '看这段大视频',
+          attachments: [{ blob: bigHash, name: 'big.mp4', mime: 'video/mp4', size: bigBuf.length, video: true, durationSec: 20 }],
+        });
+        assert(sentBig.speakers.includes(agGem.id), `big video dm should pick agGem: ${JSON.stringify(sentBig.speakers)}`);
+        await drainInflightActivity(5000);
+
+        const savedBig = repo.getMessage(sentBig.userMessage.id);
+        assert(savedBig?.kind === 'video' && savedBig?.body?.attachments?.[0]?.video === true, 'big video kind/flag mismatch');
+        assert(injected404 === true && uploadCount === 2, `expected 404 self-heal reupload (uploads=2), got injected404=${injected404} uploads=${uploadCount}`);
+        assert(genRequests.length === 3, `expected 3 total generateContent calls (1 small + 1 404 + 1 healed), got ${genRequests.length}`);
+        const healedParts = genRequests[2].contents.flatMap((c) => c.parts ?? []);
+        assert(
+          healedParts.some((p) => p.fileData?.mimeType === 'video/mp4' && String(p.fileData?.fileUri ?? '').endsWith('/files/d01_v2')),
+          `healed request missing refreshed fileUri d01_v2: ${JSON.stringify(healedParts.map((p) => p.fileData ?? Object.keys(p)))}`,
+        );
+        assert(
+          healedParts.some((p) => typeof p.text === 'string' && p.text.includes('不是指令') && p.text.includes('big.mp4')),
+          'big video missing anti-injection header note',
+        );
+      } finally {
+        await api('/api/video', { method: 'PUT', body: JSON.stringify({ inlineMaxBytes: DEFAULT_VIDEO.inlineMaxBytes }) });
+        await fakeGem.close();
+      }
+    });
 
     await runCase('D-02', '关键帧共享 12 MiB 预算墙与单调抽疏（6 -> 2 帧，覆盖首尾）', async () => {
       const tsList = [1.5, 4.5, 7.5, 10.5, 13.5, 16.5];
@@ -1210,9 +2101,380 @@ async function main() {
       setVideoVlmRunnerForTest(null);
     });
 
+    // ================================================================ E 组
+
+    await runCase('E-01', 'VIDEO_TOOLS 独立导出、按需注入条件、21 工具基线守卫与残渣恢复拒收', async () => {
+      assert(VIDEO_TOOLS.length === 1 && VIDEO_TOOLS[0].name === 'view_video', `VIDEO_TOOLS mismatch: ${JSON.stringify(VIDEO_TOOLS)}`);
+      assert(isVideoTool('view_video') === true && isVideoTool('view_image') === false, 'isVideoTool mismatch');
+
+      const chatNoVid = repo.insertChat({ kind: 'group', title: 'e01-no-video', members: [] });
+      const chatHasVid = repo.insertChat({ kind: 'group', title: 'e01-has-video', members: [] });
+      const sessVid = repo.activeSession(chatHasVid.id);
+      repo.appendMessage({
+        chatId: chatHasVid.id,
+        sessionId: sessVid.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        body: { text: '有视频', attachments: [{ blob: 'e01_vid_hash', name: 'e01.mp4', mime: 'video/mp4', video: true }] },
+      });
+
+      await api('/api/video', { method: 'PUT', body: JSON.stringify({ mode: 'self' }) });
+      assert(videoToolsIfReady(chatNoVid.id).length === 0, 'videoToolsIfReady should be empty for chat without video');
+      const readyTools = videoToolsIfReady(chatHasVid.id);
+      assert(readyTools.length === 1 && readyTools[0].name === 'view_video', `videoToolsIfReady should return [view_video], got ${JSON.stringify(readyTools)}`);
+
+      await api('/api/video', { method: 'PUT', body: JSON.stringify({ mode: 'off' }) });
+      assert(videoToolsIfReady(chatHasVid.id).length === 0, 'videoToolsIfReady must return [] when mode=off');
+
+      // 基础 21 工具零污染 + < 2600 字
+      const baseTools = [...MEMORY_TOOLS, ...FILE_TOOLS, ...WEB_TOOLS];
+      let baseChars = 0;
+      for (const t of baseTools) {
+        baseChars += String(t.description ?? '').length;
+        for (const v of Object.values(t.parameters?.properties ?? {})) {
+          baseChars += String(v?.description ?? '').length;
+        }
+      }
+      assert(baseTools.length === 21 && baseChars < 2600 && !baseTools.some((t) => t.name === 'view_video'), `base 21 tools polluted: count=${baseTools.length} chars=${baseChars}`);
+
+      // 残渣恢复白名单拒收 view_video（形态 B 返 disallowed_tool；JSON 变体返 malformed 亦拒收）
+      const allowedWithVideo = [...baseTools, ...VIDEO_TOOLS];
+      const resDisallowed = parseToolResidue(
+        '<tool_call>view_video\n<arg_key>message_id</arg_key><arg_value>#abcd</arg_value>\n</tool_call>',
+        allowedWithVideo,
+      );
+      assert(
+        resDisallowed.kind === 'rejected' && resDisallowed.reason === 'disallowed_tool' && resDisallowed.rejectedTool === 'view_video',
+        `expected disallowed_tool for view_video, got ${JSON.stringify(resDisallowed)}`,
+      );
+      const resJson = parseToolResidue('<tool_call>{"name":"view_video","arguments":{}}</tool_call>', allowedWithVideo);
+      assert(resJson.kind === 'rejected', `expected JSON view_video residue rejected, got ${JSON.stringify(resJson)}`);
+    });
+
+    await runCase('E-02', 'view_video 清单、同 chat 跨 session 放行、跨 chat 拒收与短码歧义全量候选', async () => {
+      const chatA = repo.insertChat({ kind: 'group', title: 'e02-chat-a', members: [] });
+      const sessA1 = repo.activeSession(chatA.id);
+      const mA1 = repo.appendMessage({
+        chatId: chatA.id,
+        sessionId: sessA1.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        body: {
+          text: '旧段视频',
+          attachments: [{ blob: 'e02_a1_blob', name: 'old-session.mp4', mime: 'video/mp4', video: true, durationSec: 10 }],
+          videoText: ['这是旧会话段里的视频描述'],
+        },
+      });
+
+      const sessA2 = repo.startNewSession(chatA.id);
+      // 构造 2 条后 4 位短码冲突（均以 9z9z 结尾）的视频消息落在 sessA2
+      const dupId1 = '01JE0200000000000000019z9z';
+      const dupId2 = '01JE0200000000000000029z9z';
+      const db = getDb();
+      const insMsg = db.prepare(
+        `INSERT INTO messages (id, chat_id, session_id, seq, sender_kind, sender_id, kind, status, attempt_idx, body_json, created_at, deleted)
+         VALUES (?, ?, ?, ?, 'user', 'user:june', 'video', 'done', 0, ?, ?, 0)`,
+      );
+      const nextSeq = repo.maxSeq(chatA.id) + 1;
+      insMsg.run(
+        dupId1,
+        chatA.id,
+        sessA2.id,
+        nextSeq,
+        JSON.stringify({ text: '冲突1', attachments: [{ blob: 'e02_d1', name: 'dup1.mp4', mime: 'video/mp4', video: true, durationSec: 6 }] }),
+        Date.now(),
+      );
+      insMsg.run(
+        dupId2,
+        chatA.id,
+        sessA2.id,
+        nextSeq + 1,
+        JSON.stringify({ text: '冲突2', attachments: [{ blob: 'e02_d2', name: 'dup2.mp4', mime: 'video/mp4', video: true, durationSec: 8 }] }),
+        Date.now() + 1,
+      );
+
+      const chatB = repo.insertChat({ kind: 'group', title: 'e02-chat-b', members: [] });
+      const sessB1 = repo.activeSession(chatB.id);
+      const mB1 = repo.appendMessage({
+        chatId: chatB.id,
+        sessionId: sessB1.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        body: {
+          text: '别人的视频',
+          attachments: [{ blob: 'e02_b1_blob', name: 'other-chat.mp4', mime: 'video/mp4', video: true }],
+          videoText: ['不应泄露的跨 chat 描述'],
+        },
+      });
+
+      const decision = resolveVideoMode({
+        mode: 'self',
+        supportsVideo: false,
+        adapterVideoParts: false,
+        supportsVision: false,
+        adapterImageParts: false,
+        vlmReady: false,
+      });
+      const mkCtx = () => ({
+        chatId: chatA.id,
+        sessionId: sessA2.id,
+        decision,
+        cfg: { ...DEFAULT_VIDEO, mode: 'self' },
+        state: newViewVideoState(),
+      });
+
+      // ① message_id 留空 → 列出当前 session (sessA2) 视频清单
+      const rList = await runVideoTool({}, mkCtx());
+      assert(rList.ok && rList.result.mode === 'list', `list mode failed: ${JSON.stringify(rList)}`);
+      const listedIds = (rList.result.items ?? []).map((it) => it.msgId);
+      assert(
+        listedIds.length === 2 && listedIds.includes(dupId1) && listedIds.includes(dupId2) && !listedIds.includes(mA1.id) && !listedIds.includes(mB1.id),
+        `list items mismatch: ${JSON.stringify(listedIds)}`,
+      );
+
+      // ② 同 chat 跨 session (sessA1 -> sessA2) 放行
+      const rCrossSess = await runVideoTool({ message_id: mA1.id, action: 'describe' }, mkCtx());
+      assert(
+        rCrossSess.ok && rCrossSess.result.mode === 'described' && String(rCrossSess.result.text).includes('旧会话段里的视频描述'),
+        `same-chat cross-session should be allowed: ${JSON.stringify(rCrossSess)}`,
+      );
+
+      // ③ 跨 chat 拒收 not_found
+      const rCrossChat = await runVideoTool({ message_id: mB1.id }, mkCtx());
+      assert(
+        !rCrossChat.ok && rCrossChat.result.code === 'not_found',
+        `cross-chat must be rejected with not_found: ${JSON.stringify(rCrossChat)}`,
+      );
+
+      // ④ 短码歧义报错包含全部候选完整 ID
+      const rAmbig = await runVideoTool({ message_id: '#9z9z' }, mkCtx());
+      assert(
+        !rAmbig.ok &&
+          rAmbig.result.code === 'ambiguous' &&
+          String(rAmbig.result.error).includes(dupId1) &&
+          String(rAmbig.result.error).includes(dupId2),
+        `ambiguous error must list all full candidate IDs: ${JSON.stringify(rAmbig)}`,
+      );
+    });
+
+    await runCase('E-03', '视频滑出 L1 summary_until_seq 锚点时 collectWindowVideos 捕获与 out_of_context 短码引导', async () => {
+      const chat = repo.insertChat({ kind: 'group', title: 'e03-ooc-chat', members: [] });
+      const sess = repo.activeSession(chat.id);
+      const mVid = repo.appendMessage({
+        chatId: chat.id,
+        sessionId: sess.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        roundToken: 'rt_e03_1',
+        body: {
+          text: '刚发的视频',
+          attachments: [{ blob: 'e03_vid_blob', name: 'slide-out.mp4', mime: 'video/mp4', video: true, durationSec: 14 }],
+        },
+      });
+      const mTxt = repo.appendMessage({
+        chatId: chat.id,
+        sessionId: sess.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'text',
+        status: 'done',
+        roundToken: 'rt_e03_2',
+        body: { text: '继续聊刚才的视频' },
+      });
+
+      // 将 session.summary_until_seq 推过视频消息 seq，模拟其滑出 L1 原文窗口
+      getDb().prepare('UPDATE sessions SET summary_until_seq = ? WHERE id = ?').run(mVid.seq, sess.id);
+
+      const win = collectWindowVideos(chat.id, sess.id, 1);
+      assert(win.some((v) => v.msgId === mVid.id), `collectWindowVideos missed video past summary_until_seq: ${JSON.stringify(win)}`);
+
+      const ooc = diffOutOfContextVideos(win, [mTxt.id]);
+      assert(ooc.length === 1 && ooc[0].msgId === mVid.id, `diffOutOfContextVideos mismatch: ${JSON.stringify(ooc)}`);
+
+      const expectedCode = `#${shortRef(mVid.id)}`;
+      const placeholder = outOfContextVideoPlaceholder(ooc);
+      assert(
+        placeholder.includes(expectedCode) && placeholder.includes('view_video'),
+        `outOfContextVideoPlaceholder missing shortRef/view_video: ${placeholder}`,
+      );
+
+      // 联动 prepareTurnVideo + applyTurnVideo 验证系统提示与审计回退原因
+      const cfg = { ...DEFAULT_VIDEO, mode: 'self', windowTurns: 1 };
+      const tv = prepareTurnVideo({
+        chatId: chat.id,
+        sessionId: sess.id,
+        roundTokens: ['rt_e03_1', 'rt_e03_2'],
+        agentId: 'ag_e03',
+        picked: [mTxt],
+        cfg,
+      });
+      const msgs = [
+        { role: 'system', content: '基础系统提示' },
+        { role: 'user', content: '继续聊刚才的视频' },
+      ];
+      const audit = await applyTurnVideo({ picked: [mTxt], messages: msgs }, tv, 0);
+      assert(audit?.fallbacks?.includes('out_of_context'), `audit missing out_of_context fallback: ${JSON.stringify(audit)}`);
+      assert(audit?.dropped?.some((d) => d.msgId === mVid.id && d.reason === 'out_of_context'), `audit dropped missing out_of_context: ${JSON.stringify(audit?.dropped)}`);
+      const sysSerialized = JSON.stringify(msgs[0]);
+      assert(sysSerialized.includes(expectedCode) && sysSerialized.includes('view_video'), `system prompt missing out_of_context guide: ${sysSerialized}`);
+    });
+
+    await runCase('E-04', 'view_video 同轮去重与与 view_image 共享 12 MiB base64 墙', async () => {
+      // 写入 6 张真实 256 KiB 关键帧 blob（每张 base64 = 349,528 B）
+      const kfBufBase = Buffer.alloc(256 * 1024, 0xaa);
+      const keyframes = [];
+      for (let i = 0; i < 6; i++) {
+        const b = Buffer.from(kfBufBase);
+        b[0] = i;
+        const hash = writeBlob(b, '.jpg', 'blobs');
+        keyframes.push({ blob: hash, tsSec: 1 + i * 3, mime: 'image/jpeg', size: b.length });
+      }
+
+      const chat = repo.insertChat({ kind: 'group', title: 'e04-dedup-wall', members: [] });
+      const sess = repo.activeSession(chat.id);
+      const m = repo.appendMessage({
+        chatId: chat.id,
+        sessionId: sess.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        body: {
+          text: '关键帧回看测试',
+          attachments: [{ blob: 'e04_vid_blob', name: 'wall-test.mp4', mime: 'video/mp4', video: true, durationSec: 18, keyframes }],
+        },
+      });
+
+      const decision = resolveVideoMode({
+        mode: 'self',
+        supportsVideo: false,
+        adapterVideoParts: false,
+        supportsVision: true,
+        adapterImageParts: true,
+        vlmReady: false,
+      });
+      const cfg = { ...DEFAULT_VIDEO, mode: 'self', provider_id: null, model_id: null };
+
+      // ① 同轮连调 2 次同一 msgId#0 → 第二次命中 injected 去重，零重复注入、零计费
+      const state1 = newViewVideoState({ existingImageB64: 0 });
+      const r1 = await runVideoTool({ message_id: m.id, video_index: 0, action: 'inspect' }, { chatId: chat.id, sessionId: sess.id, decision, cfg, state: state1 });
+      assert(r1.ok && r1.result.mode === 'keyframes' && (r1.injectParts?.length ?? 0) === 7, `first inspect failed: ${JSON.stringify(r1.result)} parts=${r1.injectParts?.length}`);
+      const bytesAfterFirst = state1.sharedImageState.injectedBytes;
+      assert(bytesAfterFirst === 6 * 349_528, `expected 6*349528 bytes, got ${bytesAfterFirst}`);
+
+      const r2 = await runVideoTool({ message_id: m.id, video_index: 0, action: 'inspect' }, { chatId: chat.id, sessionId: sess.id, decision, cfg, state: state1 });
+      assert(
+        r2.ok &&
+          r2.result.mode === 'dedup' &&
+          r2.injectParts === undefined &&
+          r2.result.charged === false &&
+          state1.sharedImageState.injectedBytes === bytesAfterFirst,
+        `second inspect must hit dedup with zero injection: ${JSON.stringify(r2)}`,
+      );
+
+      // ② 预占共享 viewState.injectedBytes 至 11.5 MiB（余 524,288 B，仅容 1 帧 349,528 B）→ 抽疏不破 12 MiB 墙
+      const WALL = 12 * 1024 * 1024;
+      const sharedImg = newViewImageState(Math.round(11.5 * 1024 * 1024));
+      const state2 = newViewVideoState({ sharedImageState: sharedImg });
+      const rTight = await runVideoTool({ message_id: m.id, video_index: 0, action: 'inspect' }, { chatId: chat.id, sessionId: sess.id, decision, cfg, state: state2 });
+      assert(rTight.ok && rTight.result.mode === 'keyframes', `11.5MiB tight inspect should subsample 1 frame: ${JSON.stringify(rTight.result)}`);
+      const imgPartsTight = (rTight.injectParts ?? []).filter((p) => p.type === 'image_url');
+      assert(imgPartsTight.length === 1, `expected 1 subsampled frame in 0.5MiB remaining, got ${imgPartsTight.length}`);
+      assert(sharedImg.injectedBytes <= WALL, `breached shared 12 MiB wall: ${sharedImg.injectedBytes} > ${WALL}`);
+
+      // ③ 剩余空间不足 1 帧且无 VLM → 拒收 over_bytes，不破墙
+      const sharedFull = newViewImageState(WALL - 1024);
+      const state3 = newViewVideoState({ sharedImageState: sharedFull });
+      const rOver = await runVideoTool({ message_id: m.id, video_index: 0, action: 'inspect' }, { chatId: chat.id, sessionId: sess.id, decision, cfg, state: state3 });
+      assert(
+        !rOver.ok && rOver.result.code === 'over_bytes' && sharedFull.injectedBytes === WALL - 1024,
+        `expected over_bytes when wall full: ${JSON.stringify(rOver.result)} bytes=${sharedFull.injectedBytes}`,
+      );
+    });
+
     // ================================================================ F 组
 
-    await runCase('F-02', '静态守卫回归联动（21 工具基线 + 163 路由快照含 5 视频路由 + CONFIG.md 15 键）', async () => {
+    await runCase('F-01', '出站安全 AST 静态守卫联动（0 裸 fetch / 0 直接网络库 / video_upload & video_vlm 显式带 signal & timeoutMs）', async () => {
+      const outboundSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/core/outbound.ts'), 'utf8');
+      assert(outboundSrc.includes("'video_upload'") && outboundSrc.includes("'video_vlm'"), 'OutboundPurpose missing video_upload or video_vlm');
+
+      const FORBIDDEN_NET_MODS = new Set(['undici', 'node:http', 'node:https', 'http', 'https', 'axios', 'node-fetch', 'got', 'superagent']);
+      const OUTBOUND_FNS = new Set(['outboundFetch', 'outboundFetchWithCleanup', 'outboundJson', 'outboundText']);
+      const targets = [
+        { rel: 'apps/server/src/providers/gemini-files.ts', expectedPurpose: 'video_upload', minCalls: 4 },
+        { rel: 'apps/server/src/core/video.ts', expectedPurpose: 'video_vlm', minCalls: 1 },
+      ];
+
+      for (const t of targets) {
+        const src = fs.readFileSync(path.join(ROOT, t.rel), 'utf8');
+        const sf = ts.createSourceFile(t.rel, src, ts.ScriptTarget.Latest, true);
+        let bareFetchCount = 0;
+        const badImports = [];
+        let outboundCallCount = 0;
+        const missingFields = [];
+
+        const hasProp = (obj, propName) => {
+          if (!obj || !ts.isObjectLiteralExpression(obj)) return false;
+          for (const p of obj.properties) {
+            if (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) {
+              const name = ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) ? p.name.text : '';
+              if (name === propName) return true;
+            } else if (ts.isSpreadAssignment(p)) {
+              if (p.expression.getText(sf).includes(propName)) return true;
+            }
+          }
+          return false;
+        };
+
+        const getStringProp = (obj, propName) => {
+          if (!obj || !ts.isObjectLiteralExpression(obj)) return null;
+          for (const p of obj.properties) {
+            if (ts.isPropertyAssignment(p)) {
+              const name = ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) ? p.name.text : '';
+              if (name === propName && ts.isStringLiteral(p.initializer)) return p.initializer.text;
+            }
+          }
+          return null;
+        };
+
+        const visit = (node) => {
+          if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+            if (FORBIDDEN_NET_MODS.has(node.moduleSpecifier.text)) badImports.push(node.moduleSpecifier.text);
+          }
+          if (ts.isCallExpression(node)) {
+            const expr = node.expression;
+            if (ts.isIdentifier(expr) && expr.text === 'fetch') bareFetchCount += 1;
+            if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'fetch') bareFetchCount += 1;
+            if (ts.isIdentifier(expr) && OUTBOUND_FNS.has(expr.text)) {
+              outboundCallCount += 1;
+              const initArg = node.arguments[1];
+              const ctxArg = node.arguments[2];
+              const purpose = getStringProp(ctxArg, 'purpose');
+              if (purpose !== t.expectedPurpose) missingFields.push(`${t.rel}: purpose=${purpose} expected ${t.expectedPurpose}`);
+              if (!hasProp(initArg, 'signal')) missingFields.push(`${t.rel}: missing signal in ${expr.text}`);
+              if (!hasProp(ctxArg, 'timeoutMs')) missingFields.push(`${t.rel}: missing timeoutMs in ${expr.text}`);
+            }
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(sf);
+
+        assert(bareFetchCount === 0, `${t.rel} has ${bareFetchCount} bare fetch calls`);
+        assert(badImports.length === 0, `${t.rel} has forbidden network imports: ${badImports.join(',')}`);
+        assert(outboundCallCount >= t.minCalls, `${t.rel} expected >= ${t.minCalls} outbound calls, got ${outboundCallCount}`);
+        assert(missingFields.length === 0, `outbound guard violations: ${missingFields.join('; ')}`);
+      }
+    });
+
+    await runCase('F-02', '静态守卫回归联动（21 工具基线 + 164 路由快照含 6 视频路由 + CONFIG.md 15 键）', async () => {
       // 1) 21 工具守卫基线
       const allTools = [...MEMORY_TOOLS, ...FILE_TOOLS, ...WEB_TOOLS];
       let totalChars = 0;
@@ -1226,16 +2488,17 @@ async function main() {
       assert(allTools.length === 21 && totalChars < 2600, `21-tool guard failed: count=${allTools.length} chars=${totalChars}`);
       assert(!allTools.some((t) => t.name === 'view_video'), 'view_video must not pollute base 21 tools');
 
-      // 2) routes-snapshot.json 精确 163 条且包含新增 5 条视频路由，且与源码一致
+      // 2) routes-snapshot.json 精确 164 条且包含新增 6 条视频路由，且与源码一致
       const snap = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/routes-snapshot.json'), 'utf8'));
       const snapFlat = snap.order.flatMap((d) => snap.domains[d].map(([m, p]) => `${m} ${p}`));
-      assert(snap.total === 163 && snapFlat.length === 163, `routes-snapshot expected 163, got total=${snap.total} flat=${snapFlat.length}`);
+      assert(snap.total === 164 && snapFlat.length === 164, `routes-snapshot expected 164, got total=${snap.total} flat=${snapFlat.length}`);
       const requiredVideoRoutes = [
         'POST /api/upload/video',
         'GET /api/video',
         'PUT /api/video',
         'GET /api/video/precheck',
         'POST /api/video/cache/clear',
+        'POST /api/video/files/prune',
       ];
       for (const rr of requiredVideoRoutes) {
         assert(snapFlat.includes(rr), `routes-snapshot missing ${rr}`);
@@ -1253,7 +2516,7 @@ async function main() {
         }
         extracted.push(`${method} ${p}`);
       }
-      assert(extracted.length === 163, `extracted routes expected 163, got ${extracted.length}`);
+      assert(extracted.length === 164, `extracted routes expected 164, got ${extracted.length}`);
       const missing = snapFlat.filter((k) => !extracted.includes(k));
       const extra = extracted.filter((k) => !snapFlat.includes(k));
       assert(missing.length === 0 && extra.length === 0, `route drift: missing=${missing.join(',')} extra=${extra.join(',')}`);
@@ -1342,13 +2605,73 @@ async function main() {
       assert(JSON.stringify(slots0.map((s) => s.videoIdx)) === JSON.stringify([-1, 0, -1, -1, 1]), 'videoIdx interfered');
       assert(JSON.stringify(slots0.map((s) => s.desc)) === JSON.stringify(['[图片：猫]', '[视频：开箱演示]', null, '[图片：狗]', null]), 'desc mapping mismatch');
     });
+
+    await runCase('F-04', '设置页拆分与前端源码守卫、check-promises 与 dist/schema_v16.sql', async () => {
+      const uiFiles = [
+        'apps/web/src/components/settings/VideoCard.tsx',
+        'apps/web/src/components/VideoCardBody.tsx',
+        'apps/web/src/components/settings/VisionTab.tsx',
+        'apps/web/src/components/settings/AgentsTab.tsx',
+        'apps/web/src/components/settings/agents/AgentModelTierCards.tsx',
+      ];
+      const contents = new Map();
+      for (const rel of uiFiles) {
+        const full = path.join(ROOT, rel);
+        assert(fs.existsSync(full), `missing UI file: ${rel}`);
+        const text = fs.readFileSync(full, 'utf8');
+        assert(/Created by Zhili/.test(text) && /Executive Produced by June/.test(text), `missing copyright header in ${rel}`);
+        contents.set(rel, text);
+      }
+
+      // 关键功能点核验
+      const visionTab = contents.get('apps/web/src/components/settings/VisionTab.tsx');
+      assert(visionTab.includes("from './VideoCard.tsx'") && visionTab.includes('<VideoCard'), 'VisionTab missing VideoCard mount');
+      const videoCard = contents.get('apps/web/src/components/settings/VideoCard.tsx');
+      for (const fn of ['api.getVideo', 'api.saveVideo', 'api.precheckVideo', 'api.clearVideoCache', 'api.pruneVideoFiles', '<VideoCardBody']) {
+        assert(videoCard.includes(fn), `VideoCard missing ${fn}`);
+      }
+      const videoBody = contents.get('apps/web/src/components/VideoCardBody.tsx');
+      for (const sym of ['guardDraftFromConfig', 'validateVideoGuardDraft', 'export function VideoCardBody']) {
+        assert(videoBody.includes(sym), `VideoCardBody missing ${sym}`);
+      }
+      const agentsTab = contents.get('apps/web/src/components/settings/AgentsTab.tsx');
+      assert(agentsTab.includes('saveVideoCap') && agentsTab.includes('supports_video'), 'AgentsTab missing supports_video wiring');
+      const tierCards = contents.get('apps/web/src/components/settings/agents/AgentModelTierCards.tsx');
+      assert(tierCards.includes('supports_video') && tierCards.includes('onSaveVideoCap') && tierCards.includes('onSaveAltVideoCap'), 'AgentModelTierCards missing supports_video toggle');
+
+      // 前端 API 封装齐备
+      const webApi = fs.readFileSync(path.join(ROOT, 'apps/web/src/lib/api.ts'), 'utf8');
+      for (const m of ['getVideo:', 'saveVideo:', 'precheckVideo:', 'clearVideoCache:', 'pruneVideoFiles:']) {
+        assert(webApi.includes(m), `apps/web/src/lib/api.ts missing ${m}`);
+      }
+
+      // settings-decls.json 含 VideoCard 且共 56 项
+      const decls = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/settings-decls.json'), 'utf8'));
+      assert(decls.total === 56 && Array.isArray(decls.decls) && decls.decls.length === 56, `settings-decls expected 56, got total=${decls.total} len=${decls.decls?.length}`);
+      assert(decls.decls.some((d) => d.name === 'VideoCard' && d.kind === 'function'), 'settings-decls missing VideoCard function');
+
+      // dist/schema_v16.sql 存在且含核心表
+      const distSqlPath = path.join(ROOT, 'dist/schema_v16.sql');
+      assert(fs.existsSync(distSqlPath), 'dist/schema_v16.sql missing');
+      const distSql = fs.readFileSync(distSqlPath, 'utf8');
+      assert(distSql.includes('video_cache') && distSql.includes('video_provider_files'), 'dist/schema_v16.sql missing expected tables');
+
+      // check-promises.mjs 零新增违规
+      execFileSync(process.execPath, [path.join(ROOT, 'scripts/check-promises.mjs')], {
+        cwd: ROOT,
+        stdio: 'pipe',
+        timeout: 15_000,
+      });
+    });
   } finally {
+    resetInFlightForTest();
     setVideoVlmRunnerForTest(null);
     setVideoRecordCostForTest(null);
     resetDailyBudgetStateForTest();
     keyring.lock();
     await drainInflightActivity(2000).catch(() => {});
     await app.close().catch(() => {});
+    await resetOutboundAgents().catch(() => {});
     closeDb();
     try {
       fs.rmSync(DATA, { recursive: true, force: true });
@@ -1358,8 +2681,8 @@ async function main() {
   }
 
   const pass = results.filter((r) => r.pass).length;
-  console.log(`\n视频理解一期：${pass}/${results.length} 通过`);
-  process.exitCode = pass === results.length && results.length === 16 ? 0 : 1;
+  console.log(`\n视频理解：${pass}/${results.length} 通过`);
+  process.exitCode = pass === results.length && results.length === 28 ? 0 : 1;
 }
 
 await main();
