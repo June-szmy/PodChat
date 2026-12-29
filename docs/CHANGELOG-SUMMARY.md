@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.20.2**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.20.3**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-29（沿用知理整理版）
+
+## v1.20.3 · 2026-12-29
+
+多跳工具循环防抽风熔断、收尾跳禁工具与 `openai-compat` 同轮思考回传（by 知鱼；PLAN v3 定稿，小白 `@GPT` / 小嘎 `@glm` / 小咪 `@kimi` 3 轮评审 3/3 全员「能」、阻塞项 0，D1–D6 均按默认 A 落地；零 DB schema 变更维持 v15、零新增 npm 依赖，路由 158 / 设置声明 55 / 工具基线 21 不变）：针对小咪（`kimi-k3.2-flash-eco` / `open-design`）第 2 跳出结论 + `memory_insert` 后第 3–24 跳失控复读并连调 24 次随机工具（26 跳、`tokens_in=769,459`、`tokens_out=7,812`、`157.4s`），新建纯函数模块 `core/loop-guard.ts`（正文归一化、同参工具签名、出站投影 `projectMessagesForHop`、4 个正交 400/422 分类器）；`turn/tool-loop.ts` 在工具执行前拦断紧邻重复正文（`>= 24` 字）+ 调工具（`repeat_spoken_with_tools`，零副作用）与连续 3 次同参调用（`repeat_identical_tool_calls`，无正文时走单次 `toolChoice:'none'` 收尾跳），终态无工具跳重复正文去重（`dedup_final_text`）并守住 `spoken_breaks` / `tools_after_segment` 与 `splitByBreaks` 对齐，`core/types.ts` / `turn/types.ts` / `turn.ts`（1,495 行 <= 1,500）透传 `body.loop_guard`；`providers/types.ts` `StreamRequest` 增 `toolChoice?: 'auto' | 'none' | 'omit'` 并完成 4 家精确映射（`openai` `none`/`omit`/`auto`、`anthropic` `{type:'none'}` 与 `thinking` 共存、`gemini` `mode='NONE'`、`ollama` 省略 `tools`），`tool-loop.ts` 用单跳瞬态标志 `nextHopNoTools` / `isForcedNoToolsHop` 消除粘滞并在降级重试期间保持入口防偷调硬闸，修补 `budgetNoticeSent` 在 `useNativeToolRole` 下缺失前跳正文上下文；`ChatMessage` 增内存可选字段 `reasoningContent`（不落库），`stream-hop.ts` 单跳 4,096 字 / `tool-loop.ts` 整轮 12,000 字上限（不受落库 `REASONING_KEEP_CHARS=2000` 截断），`ctx.messages` 只追加不改写原对象，400/422 降级经 `projectMessagesForHop` 浅拷贝过滤与双单调粘滞开关（单拒/同次双拒 1 次重试、分步双拒正反双序 2 次重试、耗尽抛错），上下文超长 400 禁降级、跨 Anthropic/Gemini/Ollama 零泄漏、`openai.ts:345` 零改动。新增 `scripts/accept-tool-loop-guard.mjs` **24 项**（`A(4)+B(4)+C(2)+D(7)+E(7)`）并登记 `suites.mjs`，同步重生成 `CONFIG.md`（10/10）与 `SUITES.md`；全量并发回归 **167/167 套 / 5191/5191 项**全绿（450.4s，对账 0），`typecheck` 0 错、`build` 通过；`dist` 已重启至 `v1.20.3 / schema v15 / locked=false`；真实上游推理模型活体收敛率待线上对话复测。
 
 ## v1.20.2 · 2026-12-29
 
