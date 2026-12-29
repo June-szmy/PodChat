@@ -625,7 +625,7 @@ export type WsEvent =
    */
   | { t: 'stickers_changed' }
   | { t: 'message_updated'; chatId: string; msg: import('./dto.js').MessageDto }
-  | { t: 'session_changed'; chatId: string; sessionId: string; action: 'created' | 'forked' | 'archived' | 'unarchived' | 'reflected' }
+  | { t: 'session_changed'; chatId: string; sessionId: string; action: 'created' | 'forked' | 'archived' | 'unarchived' | 'reflected' | 'deleted' }
   | { t: 'agents_changed' }
   /** ★ v0.12 刹车总开关：所有人立刻点亮/熄灭红按钮，不等轮询 */
   | { t: 'safe_mode'; chatId: string; on: boolean }

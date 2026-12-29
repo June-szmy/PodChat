@@ -18,6 +18,7 @@ import {
   chatFlags,
   countMessages,
   deleteAgent,
+  deleteArchivedSession,
   deleteChat,
   deleteProvider,
   ExternalMemberLimitError,
@@ -70,8 +71,11 @@ import {
 import {
   bumpBrakeEpoch,
   isChatDeleting,
+  isSessionDeleting,
   markChatDeleting,
+  markSessionDeleting,
   unmarkChatDeleting,
+  unmarkSessionDeleting,
 } from '../../core/brake-control.js';
 import { abortTurn } from '../../core/turn.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../../core/dto.js';
@@ -585,7 +589,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     const r = await retryMessage(req.params.id);
     if (r.reason === 'not_found') reply.code(404);
     else if (r.reason === 'not_retryable') reply.code(400);
-    else if (r.reason === 'safe_mode') reply.code(409);
+    else if (r.reason === 'safe_mode' || r.reason === 'session_archived') reply.code(409);
     else if (r.reason === 'attempt_limit') reply.code(429);
     return r;
   });
@@ -609,7 +613,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     const r = await continueMessage(req.params.id);
     if (r.reason === 'not_found') reply.code(404);
     else if (r.reason === 'not_continuable') reply.code(400);
-    else if (r.reason === 'safe_mode') reply.code(409);
+    else if (r.reason === 'safe_mode' || r.reason === 'session_archived') reply.code(409);
     else if (r.reason === 'attempt_limit') reply.code(429);
     return r;
   });
@@ -843,6 +847,40 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       })
       .catch(() => undefined);
     return { ok: true, reflectScheduled: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/sessions/:id', async (req, reply) => {
+    const s = getSession(req.params.id);
+    if (!s) {
+      reply.code(404);
+      return { error: 'NOT_FOUND', message: '会话段不存在' };
+    }
+    if (isChatDeleting(s.chat_id) || isSessionDeleting(s.id)) {
+      reply.code(409);
+      return { error: 'DELETE_IN_PROGRESS', message: '会话或会话段正在删除中' };
+    }
+    if (s.status !== 'archived') {
+      reply.code(409);
+      return { error: 'SESSION_NOT_ARCHIVED', message: '只能删除已归档的会话段' };
+    }
+    markSessionDeleting(s.id);
+    let res: ReturnType<typeof deleteArchivedSession>;
+    try {
+      res = deleteArchivedSession(s.id);
+    } finally {
+      unmarkSessionDeleting(s.id);
+    }
+    if (!res.ok) {
+      if (res.reason === 'not_found') {
+        reply.code(404);
+        return { error: 'NOT_FOUND', message: '会话段不存在' };
+      }
+      reply.code(409);
+      return { error: 'SESSION_NOT_ARCHIVED', message: '只能删除已归档的会话段' };
+    }
+    const { broadcast } = await import('../../api/ws.js');
+    broadcast({ t: 'session_changed', chatId: res.chatId, sessionId: res.id, action: 'deleted' });
+    return { ok: true, id: res.id, chatId: res.chatId, deleted: res.deleted, seqFloor: res.seqFloor };
   });
 
 

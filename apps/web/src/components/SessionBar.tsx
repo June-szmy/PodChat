@@ -9,8 +9,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../lib/store.ts';
 import { api } from '../lib/api.ts';
 import { filterSessionId, resolveAutoFilter } from '../lib/timeline.ts';
-import { newestActiveId, resolveWriteSessionId } from '../lib/sendtarget.ts';
+import {
+  deleteConfirmTransition,
+  INITIAL_DELETE_CONFIRM_STATE,
+  newestActiveId,
+  onSelectSessionItem,
+} from '../lib/sendtarget.ts';
 import type { SessionMeta } from '../lib/timeline.ts';
+import { DeleteSessionConfirmModal } from './DeleteSessionConfirmModal.tsx';
 import styles from './SessionBar.module.css';
 
 function hhmm(ts: number): string {
@@ -21,7 +27,7 @@ function hhmm(ts: number): string {
 
 /**
  * ★ 2026-12-02（六月手机端）：`inline` 模式给手机底部「会话段」抽屉用。
- *   同一份列表、同一套「全部 / 切段 / 继续写」，只是不渲染顶部 trigger，菜单也不绝对定位。
+ *   同一份列表、同一套「全部 / 切段 / 归档与删除」，只是不渲染顶部 trigger，菜单也不绝对定位。
  *   `onPick` 让手机抽屉在选定后自己收起。
  */
 export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPick?: () => void } = {}) {
@@ -29,68 +35,13 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
   const filter = useStore((s) => s.sessionFilter);
   const setFilter = useStore((s) => s.setSessionFilter);
   const messages = useStore((s) => s.messages);
-  const writeTarget = useStore((s) => s.writeTarget);
-  const activeChatIdNow = useStore((s) => s.activeChatId);
-  const setWriteTarget = useStore((s) => s.setWriteTarget);
   const [open, setOpen] = useState(inline);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [menuNotice, setMenuNotice] = useState('');
+  const [deleteState, setDeleteState] = useState(INITIAL_DELETE_CONFIRM_STATE);
   const boxRef = useRef<HTMLDivElement>(null);
-  /** 当前写目标段（不属于本 chat 时自然为 null） */
-  const writeId = resolveWriteSessionId(writeTarget, activeChatIdNow);
-  /** 最新 active 段 = 默认落点。★ 它不显示「继续」：这样 `writeTarget !== null` 就等价于「非最新段」 */
+  /** 最新 active 段 = 「全部」视图下的默认落点 */
   const newestId = useMemo(() => newestActiveId(sessions), [sessions]);
-
-  /**
-   * 归档 / 取消归档一段（v0.14.11）。
-   * ★ 只改状态位，消息一条不动；归档还会触发一次反思（服务端做的）。
-   * ★ 调完顺手重拉列表，别等 WS——断线时 WS 收不到，用户会以为按钮没生效。
-   * ★★ v0.21.16：**归档掉写目标段时要立刻清写目标**（猫猫第 2 轮）——
-   *   不能只等 WS 那条 `session_changed`，断线时等不到，界面会一直写着「将发到 X」。
-   */
-  async function toggleArchive(s: SessionMeta) {
-    const chatId = useStore.getState().activeChatId;
-    if (!chatId) return;
-    setBusyId(s.id);
-    try {
-      await api.archiveSession(s.id, s.status === 'active');
-      const list = await api.sessions(chatId).catch(() => null);
-      if (list) useStore.setState({ sessions: list });
-      if (s.status === 'active' && writeId === s.id) setWriteTarget(null);
-    } catch {
-      /* 失败保持原样；WS 也会推一份新列表 */
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  /**
-   * ★★ v0.21.16：**「在这段里继续」= 设写目标**。
-   *
-   *   · active 段：只设目标，不动归档状态。
-   *   · archived 段：**先 unarchive 成功**，再设目标（不许乐观先设 —— unarchive 失败时
-   *     界面会写着「将发到 X」而库里那段还是 archived，一发生就是 409 死循环）。
-   *   ★ 视图切换与「这段已摘要」提示都在 `store.setWriteTarget()` 里做，
-   *     这里只负责把状态改对。
-   */
-  async function continueHere(s: SessionMeta) {
-    const chatId = useStore.getState().activeChatId;
-    if (!chatId) return;
-    if (s.status !== 'active') {
-      setBusyId(s.id);
-      try {
-        await api.archiveSession(s.id, false);
-        const list = await api.sessions(chatId).catch(() => null);
-        if (list) useStore.setState({ sessions: list });
-      } catch (e) {
-        useStore.getState().setError(`取消归档失败：${(e as Error).message}`);
-        return;
-      } finally {
-        setBusyId(null);
-      }
-    }
-    setWriteTarget(s.id);
-    onPick?.();
-  }
 
   // 每段有几条消息（下拉里标出来，免得点进一个空段）
   const counts = useMemo(() => {
@@ -108,14 +59,68 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
     return act.reduce((a, b) => (b.started_at > a.started_at ? b : a)).id;
   }, [sessions]);
 
+  const closeMenu = () => {
+    setMenuNotice('');
+    if (!inline) setOpen(false);
+    onPick?.();
+  };
+
+  /**
+   * 归档 / 取消归档一段（v1.20.1）：
+   *   - 归档：走统一 refreshSessionsAndReconcile（若归档当前查看段立刻回落，菜单保持展开）；
+   *   - 取消归档：成功后自动切入该段（setSessionFilter(s.id)）、刷新 sessions、清提示并收起菜单。
+   */
+  async function toggleArchive(s: SessionMeta) {
+    const chatId = useStore.getState().activeChatId;
+    if (!chatId) return;
+    const archiving = s.status === 'active';
+    setBusyId(s.id);
+    try {
+      await api.archiveSession(s.id, archiving);
+      await useStore.getState().refreshSessionsAndReconcile(chatId);
+      if (!archiving) {
+        setMenuNotice('');
+        setFilter(s.id);
+        closeMenu();
+      }
+    } catch (e) {
+      useStore.getState().setError(`${archiving ? '归档' : '取消归档'}失败：${(e as Error).message}`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function confirmDeleteSession() {
+    const target = deleteState.target;
+    const chatId = useStore.getState().activeChatId;
+    if (!target || deleteState.busy) return;
+    setDeleteState((st) => deleteConfirmTransition(st, { type: 'submit' }));
+    try {
+      await api.deleteSession(target.sessionId);
+      setDeleteState((st) => deleteConfirmTransition(st, { type: 'success' }));
+      setMenuNotice('');
+      if (chatId) {
+        await useStore.getState().refreshSessionsAndReconcile(chatId, { action: 'deleted' });
+      }
+    } catch (e) {
+      setDeleteState((st) =>
+        deleteConfirmTransition(st, { type: 'fail', error: `删除失败：${(e as Error).message}` }),
+      );
+    }
+  }
+
   useEffect(() => {
     if (!open || inline) return;
     const onDoc = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+      if (deleteState.target) return;
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setMenuNotice('');
+        setOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
-  }, [open]);
+  }, [open, inline, deleteState.target]);
 
   if (sessions.length <= 1) return null;
 
@@ -127,16 +132,19 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
   const filterId = filterSessionId(filter === 'auto' ? resolveAutoFilter(sessions) : filter);
   const current = filterId ? sessions.find((s) => s.id === filterId) : null;
   const totalAll = sessions.reduce((sum, s) => sum + (s.message_count ?? 0), 0) || messages.length;
-
-  const closeMenu = () => {
-    if (!inline) setOpen(false);
-    onPick?.();
-  };
+  const deletingSessionId = deleteState.busy ? deleteState.target?.sessionId ?? null : null;
 
   return (
     <div className={`${styles.wrap} ${inline ? styles.wrapInline : ''}`} ref={boxRef}>
       {!inline && (
-        <button className={styles.trigger} onClick={() => setOpen((v) => !v)} title="按会话段筛选 / 跳转">
+        <button
+          className={styles.trigger}
+          onClick={() => {
+            setMenuNotice('');
+            setOpen((v) => !v);
+          }}
+          title="按会话段筛选 / 跳转"
+        >
           <span className={styles.triggerText}>
             {current
               ? `${current.title}（${current.message_count ?? counts.get(current.id) ?? 0} 条）`
@@ -147,10 +155,16 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
       )}
       {(inline || open) && (
         <div className={`${styles.menu} ${inline ? styles.menuInline : ''}`}>
+          {menuNotice && (
+            <div className={styles.notice} role="status">
+              {menuNotice}
+            </div>
+          )}
           <button
             className={`${styles.item} ${!filterId ? styles.itemActive : ''}`}
             onClick={() => {
               // ★ v0.21.11：`null` 走 store 的三态映射 → `'all'`，不会被自动填回最新段
+              setMenuNotice('');
               setFilter(null);
               closeMenu();
             }}
@@ -168,8 +182,8 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
               const isActive = s.id === activeId;
               const cnt = s.message_count ?? counts.get(s.id) ?? 0;
               const archiving = busyId === s.id;
+              const rowBusy = archiving || deletingSessionId === s.id;
               const isNewest = s.id === newestId;
-              const isWrite = s.id === writeId;
               return (
                 <div
                   key={s.id}
@@ -178,10 +192,16 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
                 >
                   <button
                     style={{ all: 'unset', cursor: 'pointer', flex: 1, minWidth: 0 }}
-                    title={s.status === 'active' ? '切到这一段看看（只看不写）' : '已归档，切过去只读浏览'}
+                    title={s.status === 'active' ? '切到这一段并在此段发送消息' : '已归档，请取消归档后查看'}
                     onClick={() => {
+                      const decision = onSelectSessionItem(s, filter);
+                      if (!decision.allowSwitch) {
+                        setMenuNotice(decision.notice);
+                        return;
+                      }
+                      setMenuNotice('');
                       setFilter(s.id);
-                      closeMenu();
+                      if (decision.closeMenu) closeMenu();
                     }}
                   >
                     <span className={styles.itemName}>
@@ -189,63 +209,69 @@ export function SessionBar({ inline = false, onPick }: { inline?: boolean; onPic
                       {s.title}
                       {s.forked_from && <span className={styles.tag}>分叉</span>}
                       {s.status !== 'active' && <span className={styles.tagDim}>已归档</span>}
-                      {/* ★ v0.21.16：写目标段要一眼看得出来 */}
-                      {isWrite && <span className={styles.tagWrite}>正在写</span>}
                     </span>
                     <span className={styles.itemMeta}>
                       {hhmm(s.started_at)} · {cnt} 条
                     </span>
                   </button>
-                  {/*
-                    ★★ v0.21.16：双入口 —— 这一段是「继续写」的入口。
-                    · 归档段：「取消归档并继续」（一次点击 = 复活 + 设写目标）
-                    · 最新 active 段：**不给按钮**，标「默认」（它本来就是默认落点）
-                    · 其它 active 段：「在这段里继续」
-                    · 已是写目标：点了 = 取消
-                  */}
-                  {s.status !== 'active' ? (
-                    <button
-                      style={{ border: 0, background: 'transparent', cursor: archiving ? 'default' : 'pointer', fontSize: 12, opacity: archiving ? 0.4 : 0.9, whiteSpace: 'nowrap', color: 'var(--accent)' }}
-                      disabled={archiving}
-                      title="取消归档，并且新消息写到这一段（消息不删）"
-                      onClick={() => void continueHere(s)}
-                    >
-                      {archiving ? '…' : '取消归档并继续'}
-                    </button>
-                  ) : isWrite ? (
-                    <button
-                      style={{ border: 0, background: 'transparent', cursor: 'pointer', fontSize: 12, opacity: 0.9, whiteSpace: 'nowrap', color: 'var(--accent)' }}
-                      title="正在往这一段写；点一下取消，回到最新段"
-                      onClick={() => setWriteTarget(null)}
-                    >
-                      正在往这段写
-                    </button>
-                  ) : isNewest ? (
-                    <span style={{ fontSize: 11, opacity: 0.6, whiteSpace: 'nowrap' }} title="默认落点：不设写目标时消息就发到这一段">
+                  {s.status === 'active' && isNewest && (
+                    <span style={{ fontSize: 11, opacity: 0.6, whiteSpace: 'nowrap' }} title="「全部」视图下的默认落点">
                       默认
                     </span>
-                  ) : (
-                    <button
-                      style={{ border: 0, background: 'transparent', cursor: 'pointer', fontSize: 12, opacity: 0.85, whiteSpace: 'nowrap' }}
-                      title="新消息写到这一段（只看历史用左边那半，不会改发送去向）"
-                      onClick={() => void continueHere(s)}
-                    >
-                      在这段里继续
-                    </button>
                   )}
                   <button
-                    style={{ border: 0, background: 'transparent', cursor: archiving ? 'default' : 'pointer', fontSize: 12, opacity: archiving ? 0.4 : 0.8, whiteSpace: 'nowrap' }}
-                    disabled={archiving}
-                    title={s.status === 'active' ? '归档这一段（消息不删，之后能取消归档）' : '取消归档，接回时间线'}
+                    style={{
+                      border: 0,
+                      background: 'transparent',
+                      cursor: rowBusy ? 'default' : 'pointer',
+                      fontSize: 12,
+                      opacity: rowBusy ? 0.4 : 0.85,
+                      whiteSpace: 'nowrap',
+                      ...(s.status !== 'active' ? { color: 'var(--accent)' } : {}),
+                    }}
+                    disabled={rowBusy}
+                    title={s.status === 'active' ? '归档这一段（消息不删，之后能取消归档）' : '取消归档并切入这一段'}
                     onClick={() => void toggleArchive(s)}
                   >
                     {archiving ? '…' : s.status === 'active' ? '归档' : '取消归档'}
                   </button>
+                  {s.status !== 'active' && (
+                    <button
+                      style={{
+                        border: 0,
+                        background: 'transparent',
+                        cursor: rowBusy ? 'default' : 'pointer',
+                        fontSize: 12,
+                        opacity: rowBusy ? 0.4 : 0.85,
+                        whiteSpace: 'nowrap',
+                        color: 'var(--danger, #d93025)',
+                      }}
+                      disabled={rowBusy}
+                      title="永久删除已归档会话段（需二次确认）"
+                      onClick={() =>
+                        setDeleteState((st) =>
+                          deleteConfirmTransition(st, {
+                            type: 'open',
+                            target: { sessionId: s.id, title: s.title, messageCount: cnt },
+                          }),
+                        )
+                      }
+                    >
+                      删除
+                    </button>
+                  )}
                 </div>
               );
             })}
         </div>
       )}
+      <DeleteSessionConfirmModal
+        target={deleteState.target}
+        busy={deleteState.busy}
+        error={deleteState.error}
+        onConfirm={confirmDeleteSession}
+        onCancel={() => setDeleteState((st) => deleteConfirmTransition(st, { type: 'cancel' }))}
+      />
     </div>
   );
 }

@@ -867,6 +867,7 @@ export function deleteChat(id: string): { messages: number; sessions: number; gr
     // ★ v0.21.12 补上：反思状态也是按 chat 存的，不删就是孤儿
     db.prepare('DELETE FROM reflect_state WHERE chat_id = ?').run(id);
     db.prepare('DELETE FROM chats WHERE id = ?').run(id);
+    db.prepare('DELETE FROM settings WHERE key = ?').run(`chat.seq_floor.${id}`);
     db.exec('COMMIT');
     return {
       messages: Number(delMsgs.changes ?? 0),
@@ -1034,6 +1035,62 @@ export function archiveSession(sessionId: string): void {
   getDb().prepare("UPDATE sessions SET status='archived', ended_at=? WHERE id=?").run(now(), sessionId);
 }
 
+export type DeleteArchivedSessionResult =
+  | { ok: true; id: string; chatId: string; deleted: { messages: number }; seqFloor: number }
+  | { ok: false; reason: 'not_found' | 'not_archived' };
+
+/**
+ * 永久删除一个已归档 session（v1.20.1）：
+ * 事务内复核 archived → 原子抬高 chat.seq_floor.<chatId> → 先删 messages_fts → 再删 messages → 最后删 sessions。
+ * 明确保留 cost_ledger、memories（含 fts/revisions/vectors）、vision_cache、磁盘 blobs、chats/chat_members/cursors/reflect_state。
+ */
+export function deleteArchivedSession(sessionId: string): DeleteArchivedSessionResult {
+  const db = getDb();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const s = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId) as unknown as Session | undefined;
+    if (!s) {
+      db.exec('ROLLBACK');
+      return { ok: false, reason: 'not_found' };
+    }
+    if (s.status !== 'archived') {
+      db.exec('ROLLBACK');
+      return { ok: false, reason: 'not_archived' };
+    }
+
+    const maxRow = db
+      .prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE chat_id = ? AND session_id = ?')
+      .get(s.chat_id, s.id) as { m: number };
+    const deletedMaxSeq = Number(maxRow?.m ?? 0);
+    const oldFloor = readSeqFloor(s.chat_id);
+    const nextFloor = Math.max(oldFloor, deletedMaxSeq);
+    if (nextFloor > oldFloor) {
+      db.prepare(
+        'INSERT INTO settings (key,value_plain,value_enc) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value_plain=excluded.value_plain, value_enc=excluded.value_enc',
+      ).run(`chat.seq_floor.${s.chat_id}`, String(nextFloor), null);
+    }
+
+    db.prepare('DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM messages WHERE chat_id = ? AND session_id = ?)').run(
+      s.chat_id,
+      s.id,
+    );
+    const delMsgs = db.prepare('DELETE FROM messages WHERE chat_id = ? AND session_id = ?').run(s.chat_id, s.id);
+    db.prepare('DELETE FROM sessions WHERE id = ? AND chat_id = ?').run(s.id, s.chat_id);
+
+    db.exec('COMMIT');
+    return {
+      ok: true,
+      id: s.id,
+      chatId: s.chat_id,
+      deleted: { messages: Number(delMsgs.changes ?? 0) },
+      seqFloor: nextFloor,
+    };
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
 /** 这个 chat 里最晚开始的 session 的 started_at（分叉排 time 用） */
 function latestStartedAt(chatId: string): number | null {
   const row = getDb().prepare('SELECT MAX(started_at) AS t FROM sessions WHERE chat_id = ?').get(chatId) as { t: number | null } | undefined;
@@ -1194,9 +1251,22 @@ export function patchSessionStats(sessionId: string, patch: Record<string, unkno
 
 // ---------------------------------------------------------------- messages
 
+function readSeqFloor(chatId: string): number {
+  const raw = getSetting(`chat.seq_floor.${chatId}`)?.plain;
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return 0;
+  const n = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+}
+
+/** 历史高水位（现存最大 seq 与已删段 seq_floor 的较大值），专供 nextSeq 防回退 */
+export function seqWatermark(chatId: string): number {
+  return Math.max(maxSeq(chatId), readSeqFloor(chatId));
+}
+
 export function nextSeq(chatId: string): number {
-  const row = getDb().prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE chat_id = ?').get(chatId) as { n: number };
-  return row.n;
+  return seqWatermark(chatId) + 1;
 }
 
 /**
@@ -1297,6 +1367,12 @@ export function appendMessage(input: {
     const chatRow = db.prepare('SELECT id FROM chats WHERE id=?').get(input.chatId) as { id: string } | undefined;
     if (!chatRow) {
       throw new ChatGoneError('CHAT_GONE', `会话已不存在（chat_id=${input.chatId}）`);
+    }
+    const sessRow = db
+      .prepare('SELECT id FROM sessions WHERE id = ? AND chat_id = ?')
+      .get(input.sessionId, input.chatId) as { id: string } | undefined;
+    if (!sessRow) {
+      throw new ChatGoneError('CHAT_GONE', `会话段已不存在（session_id=${input.sessionId}，chat_id=${input.chatId}）`);
     }
     /**
      * ★★ v0.21.12（小白抓的洞）：**chat 还在也不够** —— `deleteAgent()` 删的是

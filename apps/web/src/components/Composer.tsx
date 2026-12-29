@@ -9,7 +9,12 @@ import { api } from '../lib/api.ts';
 import { filesFromClipboard } from '../lib/image.ts';
 import { useStore } from '../lib/store.ts';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draft.ts';
-import { resolveWriteSessionId, writeTargetLabel } from '../lib/sendtarget.ts';
+import {
+  blockedSendReasonText,
+  newestActiveId,
+  resolveSendSessionId,
+  writeTargetLabel,
+} from '../lib/sendtarget.ts';
 import { enterAction, isCoarsePointer } from '../lib/enterkey.ts';
 import type { Attachment } from '../lib/types.ts';
 import styles from './Composer.module.css';
@@ -38,18 +43,17 @@ export function Composer() {
   const messages = useStore((s) => s.messages);
   /** ★ v0.18.1：工作区抽屉里点「插入」——把路径塞进输入框 */
   const composerInject = useStore((s) => s.composerInject);
-  /**
-   * ★★ v0.21.16：写目标。
-   *   那个 `×` 是**显式退出**的唯一入口 —— 发完一条不会自动清（不然连聊两句第二句就飞回最新段）。
-   */
   const sessions = useStore((s) => s.sessions);
-  const writeTarget = useStore((s) => s.writeTarget);
-  const setWriteTarget = useStore((s) => s.setWriteTarget);
+  const sessionFilter = useStore((s) => s.sessionFilter);
+  const setSessionFilter = useStore((s) => s.setSessionFilter);
   const anchorHint = useStore((s) => s.anchorHint);
   const clearAnchorHint = useStore((s) => s.clearAnchorHint);
-  const writeSessionId = resolveWriteSessionId(writeTarget, activeChatId);
-  const writeLine = writeSessionId
-    ? writeTargetLabel({ sessionId: writeSessionId, title: sessions.find((s) => s.id === writeSessionId)?.title })
+  const newestId = useMemo(() => newestActiveId(sessions), [sessions]);
+  const sendTarget = useMemo(() => resolveSendSessionId(sessionFilter, sessions), [sessionFilter, sessions]);
+  const explicitSessionId = sendTarget.kind === 'explicit' ? sendTarget.sessionId : null;
+  const isNonNewestExplicit = Boolean(explicitSessionId && newestId && explicitSessionId !== newestId);
+  const currentSessionLabel = isNonNewestExplicit && explicitSessionId
+    ? writeTargetLabel({ sessionId: explicitSessionId, title: sessions.find((s) => s.id === explicitSessionId)?.title })
     : '';
 
   const [text, setText] = useState('');
@@ -319,32 +323,27 @@ export function Composer() {
     requestAnimationFrame(autoGrow);
   }
 
-  // 提示：本轮会叫到谁（group 才需要）
+  // 提示：本轮会叫到谁（group 才需要）；目标段 blocked 时不发预览请求直接提示
   useEffect(() => {
     let cancelled = false;
+    if (sendTarget.kind === 'blocked') {
+      setHint(`⚠ ${blockedSendReasonText(sendTarget.reason)}`);
+      return;
+    }
     if (!activeChatId || !chat || chat.kind !== 'group' || !text.trim()) {
       setHint('');
       return;
     }
     const timer = setTimeout(() => {
       api
-        /**
-         * ★ v0.21.16：第 4 参传写目标 —— 预览和真实轮次必须按**同一段**算预算，
-         *   否则「预览说会叫 3 个人、真跑只回 1 个」（那正是两套口径）。
-         */
-        .previewRound(activeChatId, text, undefined, writeSessionId ?? undefined)
+        .previewRound(activeChatId, text, undefined, explicitSessionId ?? undefined)
         .then((r) => {
           if (cancelled) return;
-          /**
-           * ★★ v0.21.16：目标段不可用（归档 / 不属于本 chat）。
-           *   ★ 必须**单独画出来**：它这时 `speakers` 是空的，走下面任何分支都会显示成
-           *     「这轮没人被 @ 也不会抽人」—— 那是把「发不出去」说成「没人回」，真误导。
-           */
           if (r.sessionError) {
             setHint(
               r.sessionError === 'session_archived'
-                ? '⚠ 这段已归档，发不出去：先点「取消归档并继续」'
-                : '⚠ 目标段不在了（可能被删或不属于这个会话），回最新段再发',
+                ? `⚠ ${blockedSendReasonText('archived')}`
+                : `⚠ ${blockedSendReasonText('missing')}`,
             );
             return;
           }
@@ -393,7 +392,7 @@ export function Composer() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [text, activeChatId, chat, writeSessionId]);
+  }, [text, activeChatId, chat, sendTarget, explicitSessionId]);
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (mentionOpen) {
@@ -526,6 +525,11 @@ export function Composer() {
   async function doSend() {
     const v = text.trim();
     if ((!v && attachments.length === 0) || sending) return;
+    if (sendTarget.kind === 'blocked') {
+      useStore.getState().setError(blockedSendReasonText(sendTarget.reason));
+      if (activeChatId) void useStore.getState().refreshSessionsAndReconcile(activeChatId);
+      return;
+    }
     setSending(true);
     /**
      * ★★ v0.21.6：**先别清输入框**。
@@ -602,24 +606,19 @@ export function Composer() {
           </button>
         </div>
       )}
-      {/*
-        ★★ v0.21.16：「将发到」那一行。
-        ★ 只在设了写目标时出现（默认落最新段时不显示）—— 常驻会让人以为每句话都要选段。
-        ★ `×` 是显式退出，必须放在明处、别藏 hover（三人评审都点了这条）。
-      */}
-      {writeLine && (
+      {isNonNewestExplicit && currentSessionLabel && newestId && (
         <div className={styles.sendTargetBar}>
-          <span className={styles.sendTargetLabel}>将发到</span>
-          <span className={styles.sendTargetName} title={writeLine}>
-            {writeLine}
+          <span className={styles.sendTargetLabel}>当前会话段：</span>
+          <span className={styles.sendTargetName} title={currentSessionLabel}>
+            {currentSessionLabel}
           </span>
           <button
             className={styles.sendTargetClose}
-            onClick={() => setWriteTarget(null)}
-            title="取消写目标（之后的消息回到最新段）"
-            aria-label="取消写目标"
+            onClick={() => setSessionFilter(newestId)}
+            title="切回最新活跃会话段"
+            aria-label="回最新段"
           >
-            回到最新段 ×
+            回最新段
           </button>
         </div>
       )}
@@ -778,7 +777,7 @@ export function Composer() {
         <button
           className={styles.sendButton}
           onClick={() => void doSend()}
-          disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0}
+          disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0 || sendTarget.kind === 'blocked'}
         >
           发送
         </button>

@@ -13,6 +13,7 @@ import {
   dropBrakeEpoch,
   isChatBraked,
   isChatDeleting,
+  isSessionDeleting,
   type BrakeEpoch,
 } from './brake-control.js';
 import { BUDGET_DEFAULTS, readToolBudget, worstCaseRounds } from './budgets.js';
@@ -52,6 +53,7 @@ import {
   getAgent,
   getChat,
   getMessage,
+  getSession,
   listAgents,
   listMembers,
   lastN,
@@ -1045,9 +1047,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   // ★ v1.11.0（R3a C13）：Dekker 先注册后校验（零 await）
   const roundCtrl = new AbortController();
   addToChatSet(roundControllers, chat.id, roundCtrl);
-  if (isChatBraked(chat.id, ctx.brakeEpoch)) {
+  if (isChatBraked(chat.id, ctx.brakeEpoch) || isSessionDeleting(ctx.sessionId)) {
+    const reason = isSessionDeleting(ctx.sessionId) ? 'chat_gone' : 'safe_mode';
     removeFromChatSet(roundControllers, chat.id, roundCtrl);
-    emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
+    emit({ t: 'turn_end', chatId: chat.id, reason });
     releaseRound(chat.id, ctx.regToken);
     return [];
   }
@@ -1069,6 +1072,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'shutting_down' });
       break;
     }
+    if (isSessionDeleting(ctx.sessionId)) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'chat_gone' });
+      break;
+    }
     if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
       if (subRound > 0) {
@@ -1084,6 +1091,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
 
     if (orchestratorShuttingDown) {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'shutting_down' });
+      break;
+    }
+    if (isSessionDeleting(ctx.sessionId)) {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'chat_gone' });
       break;
     }
     if (roundCtrl.signal.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
@@ -1204,14 +1215,14 @@ async function runSubRound(
   const queueItems: { msgId: string; agentId: string; state: string }[] = [];
 
   await runBeforeAdmitHook('dequeue', chat.id);
-  if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) {
+  if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch) || isSessionDeleting(ctx.sessionId)) {
     return { results, agentMentionedAnother };
   }
 
   // 先给所有 speaker 各挂一条 queued 占位（排队即显示）
   const placeholders: { agent: Agent; msgId: string }[] = [];
   for (const agentId of speakerIds) {
-    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch)) break;
+    if (ctx.roundSignal?.aborted || isChatBraked(chat.id, ctx.brakeEpoch) || isSessionDeleting(ctx.sessionId)) break;
     const agent = getAgent(agentId);
     if (!agent) continue;
     const msgId = ulid();
@@ -1864,13 +1875,18 @@ export const MAX_ATTEMPTS_PER_ROUND = 3;
  */
 export async function retryMessage(
   msgId: string,
-): Promise<{ ok: boolean; newMsgId?: string; error?: string; code?: string; reason?: 'not_found' | 'not_retryable' | 'attempt_limit' | 'chat_gone' | 'safe_mode' }> {
+): Promise<{ ok: boolean; newMsgId?: string; error?: string; code?: string; reason?: 'not_found' | 'not_retryable' | 'attempt_limit' | 'chat_gone' | 'safe_mode' | 'session_archived' }> {
   const msg = getMessage(msgId);
   if (!msg) return { ok: false, reason: 'not_found', error: '消息不存在' };
   if (msg.sender_kind !== 'agent' || !msg.sender_id) return { ok: false, reason: 'not_retryable', error: '只能重试 agent 消息' };
   const chat = getChat(msg.chat_id);
   const agent = getAgent(msg.sender_id);
   if (!chat || !agent) return { ok: false, reason: 'not_found', error: 'chat/agent 不存在' };
+  const sess = getSession(msg.session_id);
+  if (!sess) return { ok: false, reason: 'not_found', error: '会话段不存在' };
+  if (sess.status !== 'active') {
+    return { ok: false, reason: 'session_archived', code: 'SESSION_ARCHIVED', error: '这段会话已归档，请取消归档后再试' };
+  }
 
   // ★ v1.11.0（R3a C13）：在建占位或入队前同步校验刹车并捕获唯一 BrakeEpoch
   if (safeModeActive(chatRules(chat))) {
@@ -1953,13 +1969,18 @@ export async function retryMessage(
  */
 export async function continueMessage(
   msgId: string,
-): Promise<{ ok: boolean; newMsgId?: string; est_tokens?: number; error?: string; code?: string; reason?: 'not_found' | 'not_continuable' | 'attempt_limit' | 'chat_gone' | 'safe_mode' }> {
+): Promise<{ ok: boolean; newMsgId?: string; est_tokens?: number; error?: string; code?: string; reason?: 'not_found' | 'not_continuable' | 'attempt_limit' | 'chat_gone' | 'safe_mode' | 'session_archived' }> {
   const msg = getMessage(msgId);
   if (!msg) return { ok: false, reason: 'not_found', error: '消息不存在' };
   if (msg.sender_kind !== 'agent' || !msg.sender_id) return { ok: false, reason: 'not_continuable', error: '只能续写 agent 消息' };
   const chat = getChat(msg.chat_id);
   const agent = getAgent(msg.sender_id);
   if (!chat || !agent) return { ok: false, reason: 'not_found', error: 'chat/agent 不存在' };
+  const sess = getSession(msg.session_id);
+  if (!sess) return { ok: false, reason: 'not_found', error: '会话段不存在' };
+  if (sess.status !== 'active') {
+    return { ok: false, reason: 'session_archived', code: 'SESSION_ARCHIVED', error: '这段会话已归档，请取消归档后再试' };
+  }
 
   // ★ v1.11.0（R3a C13）：在建占位、改原消息指针或入队前同步校验刹车并捕获唯一 BrakeEpoch
   if (safeModeActive(chatRules(chat))) {

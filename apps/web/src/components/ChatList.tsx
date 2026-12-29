@@ -5,8 +5,10 @@
 import { useMemo, useState } from 'react';
 import { Avatar } from './Avatar.tsx';
 import { ContextMenu } from './ContextMenu.tsx';
+import { DeleteSessionConfirmModal } from './DeleteSessionConfirmModal.tsx';
 import { api } from '../lib/api.ts';
 import { useStore } from '../lib/store.ts';
+import { deleteConfirmTransition, INITIAL_DELETE_CONFIRM_STATE } from '../lib/sendtarget.ts';
 import { buildChatList, initialCollapsed, sortChats, toChatItems } from '../lib/chatgroups.ts';
 import { chatDisplayName, dmPartner } from '../lib/chatname.ts';
 import { badgeTone, chatActions } from '../lib/chatActions.ts';
@@ -66,18 +68,22 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archived, setArchived] = useState<Chat[]>([]);
   /** ★ v0.21.8：各 chat 下已归档的段（status='archived'） */
-  const [archivedSessions, setArchivedSessions] = useState<{ chatId: string; chat: string; id: string; title: string; started_at: number }[]>([]);
+  const [archivedSessions, setArchivedSessions] = useState<
+    { chatId: string; chat: string; id: string; title: string; started_at: number; message_count: number }[]
+  >([]);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveMsg, setArchiveMsg] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Chat | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState('');
+  const [deleteSessionState, setDeleteSessionState] = useState(INITIAL_DELETE_CONFIRM_STATE);
 
   function closeArchive() {
     setArchiveOpen(false);
     setDeleteTarget(null);
     setDeletingId(null);
     setDeleteError('');
+    setDeleteSessionState(INITIAL_DELETE_CONFIRM_STATE);
   }
 
   async function openArchive() {
@@ -87,18 +93,28 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
     setDeleteTarget(null);
     setDeletingId(null);
     setDeleteError('');
+    setDeleteSessionState(INITIAL_DELETE_CONFIRM_STATE);
     try {
       const list = await api.chats(true);
       setArchived(list);
       // 段：只对「还在左栏」的会话拉一次（归档整个 chat 的那些已经在上面那块了）
       const live = await api.chats(false);
-      const all: { chatId: string; chat: string; id: string; title: string; started_at: number }[] = [];
+      const all: { chatId: string; chat: string; id: string; title: string; started_at: number; message_count: number }[] = [];
       for (const c of [...live, ...list]) {
         try {
           const r = await api.sessions(c.id);
           // ★ 注意：`api.sessions()` 直接 resolve 一个**数组**，不是 `{sessions: [...]}`
           for (const s of r ?? []) {
-            if (s.status === 'archived') all.push({ chatId: c.id, chat: chatDisplayName(c, agents), id: s.id, title: s.title, started_at: s.started_at });
+            if (s.status === 'archived') {
+              all.push({
+                chatId: c.id,
+                chat: chatDisplayName(c, agents),
+                id: s.id,
+                title: s.title,
+                started_at: s.started_at,
+                message_count: s.message_count ?? 0,
+              });
+            }
           }
         } catch {
           /* 某个会话拉不到段不该让整个文件夹打不开 */
@@ -146,6 +162,26 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
       setDeleteError(`删除失败：${(e as Error).message}`);
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function confirmDeleteArchivedSession() {
+    const target = deleteSessionState.target;
+    if (!target || deleteSessionState.busy) return;
+    const hit = archivedSessions.find((s) => s.id === target.sessionId);
+    setDeleteSessionState((st) => deleteConfirmTransition(st, { type: 'submit' }));
+    try {
+      await api.deleteSession(target.sessionId);
+      setArchivedSessions((prev) => prev.filter((s) => s.id !== target.sessionId));
+      setDeleteSessionState((st) => deleteConfirmTransition(st, { type: 'success' }));
+      setArchiveMsg('已永久删除该已归档会话段');
+      if (hit && useStore.getState().activeChatId === hit.chatId) {
+        await useStore.getState().refreshSessionsAndReconcile(hit.chatId, { action: 'deleted' });
+      }
+    } catch (e) {
+      setDeleteSessionState((st) =>
+        deleteConfirmTransition(st, { type: 'fail', error: `删除失败：${(e as Error).message}` }),
+      );
     }
   }
 
@@ -535,16 +571,35 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
             {archivedSessions.length > 0 && (
               <>
                 <div className={styles.archiveSection}>已归档的会话段（{archivedSessions.length}）· 新会话留下的旧段，消息还在时间线上</div>
-                <p className={styles.modalNote}>单个归档段不支持单独删除</p>
                 <div className={styles.archiveList}>
                   {archivedSessions.slice(0, 40).map((s) => (
                     <div key={s.id} className={styles.archiveRow}>
                       <div className={styles.archiveMeta}>
                         <div className={styles.archiveName}>{s.title}</div>
                         <div className={styles.archiveSub}>
-                          {s.chat} · {new Date(s.started_at).toLocaleString()}
+                          {s.chat} · {s.message_count} 条 · {new Date(s.started_at).toLocaleString()}
                         </div>
                       </div>
+                      <button
+                        className={styles.archiveRestore}
+                        style={{ color: 'var(--danger, #d93025)', borderColor: 'var(--danger, #d93025)' }}
+                        onClick={() =>
+                          setDeleteSessionState((st) =>
+                            deleteConfirmTransition(st, {
+                              type: 'open',
+                              target: {
+                                sessionId: s.id,
+                                title: s.title,
+                                messageCount: s.message_count,
+                                chatTitle: s.chat,
+                              },
+                            }),
+                          )
+                        }
+                        disabled={archiveBusy || deletingId !== null || deleteSessionState.busy}
+                      >
+                        删除
+                      </button>
                     </div>
                   ))}
                   {archivedSessions.length > 40 && (
@@ -624,6 +679,15 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
             </div>
           </div>
         </div>
+      )}
+      {archiveOpen && (
+        <DeleteSessionConfirmModal
+          target={deleteSessionState.target}
+          busy={deleteSessionState.busy}
+          error={deleteSessionState.error}
+          onConfirm={confirmDeleteArchivedSession}
+          onCancel={() => setDeleteSessionState((st) => deleteConfirmTransition(st, { type: 'cancel' }))}
+        />
       )}
       {/**
        * ★★ v0.21.13：会话右键菜单（与气泡共用 `ContextMenu`）。

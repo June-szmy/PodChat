@@ -15,7 +15,7 @@
 import { adapterFor, providerConfig } from '../providers/index.js';
 import { getAgent, getChat, getSession, listMembers, patchSessionStats, touchChat, visibleMessages, chatRules } from './repo.js';
 import { formatAgentDisplayName } from './dto.js';
-import { isChatDeleting } from './brake-control.js';
+import { isChatDeleting, isSessionDeleting } from './brake-control.js';
 import { readTurnTimeoutMs, sendBackgroundTemperature } from './limits.js';
 import { summaryEnabled } from './summaryswitch.js';
 import { resolveModel } from './modeltier.js';
@@ -557,7 +557,7 @@ async function summarizeSessionInner(
   try {
     const chatAlive = db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chat.id);
     const sessAlive = db.prepare('SELECT 1 FROM sessions WHERE id = ? AND chat_id = ?').get(sessionId, chat.id);
-    if (!chatAlive || !sessAlive || isChatDeleting(chat.id)) {
+    if (!chatAlive || !sessAlive || isChatDeleting(chat.id) || isSessionDeleting(sessionId)) {
       db.exec('ROLLBACK');
       chatGone = true;
     } else {

@@ -6,8 +6,13 @@ import { create } from 'zustand';
 import { api, connectWs } from './api.ts';
 import { activeSessionIdOf, assembleView, filterSessionId, resolveAutoFilter } from './timeline.ts';
 import type { SessionFilter, SessionMeta } from './timeline.ts';
-import { anchorTailHint, newestActiveId, resolveWriteSessionId, shouldWarnAnchorTail } from './sendtarget.ts';
-import type { WriteTarget } from './sendtarget.ts';
+import {
+  anchorTailHint,
+  blockedSendReasonText,
+  reconcileSessionFilter,
+  resolveSendSessionId,
+  shouldWarnAnchorTail,
+} from './sendtarget.ts';
 import type { Agent, Attachment, Chat, Message, Prefs, Provider } from './types.ts';
 import { previewOfMessage } from './chatpreview.ts';
 import { applyTheme } from './theme.ts';
@@ -73,17 +78,6 @@ interface State {
   sessionFilter: SessionFilter;
   /** 点完「新会话」/「分叉」后要滚过去的那一段 */
   focusSessionId: string | null;
-  /**
-   * ★★ v0.21.16：**写目标** —— 「下一条消息发进哪一段」。
-   *
-   *   `null` = 默认（落最新 active 段，也就是今天的行为）。
-   *   非 null 时业务上**必然指向非最新段**（最新段不显示「继续」按钮），
-   *   所以「要不要弹二次确认」只看这一个判断，不用再算一次谁最新。
-   *
-   *   ★ 和 `sessionFilter` 是**两个独立状态**：看哪段 ≠ 写哪段。
-   *   ★ 不持久化（不写 localStorage）：刷新一律回默认，默认值最安全。
-   */
-  writeTarget: WriteTarget;
   /** 已经提醒过「这段已摘要」的段 id（进程内，每段只提醒一次） */
   anchorWarned: Set<string>;
   /** 当前挂着的「这段已摘要」提示文案（发完一条就清） */
@@ -161,7 +155,7 @@ interface State {
    *
    *   以前这个活是 `boot()` 干的，于是「开关刹车 / 保存设置 / 归档恢复 / 存记忆」这些
    *   只想刷新配置的动作，每次都重走一遍 `boot()`：新建一条 WebSocket（旧的不关，
-   *   每个事件被喂两遍、流式期间气泡文字翻倍）+ 无条件 `selectChat()`（把 `writeTarget`、
+   *   每个事件被喂两遍、流式期间气泡文字翻倍）+ 无条件 `selectChat()`（把
    *   `sessionFilter`、`replyTo` 全清掉，下一条消息悄悄落回最新段）。
    *
    *   ★ 这里**绝不能碰 `ws`**：`store.ts` 的 WS 事件（`safe_mode`）也会调它，
@@ -173,12 +167,8 @@ interface State {
   loadMoreMessages: () => Promise<void>;
   /** 顶部切换器：选 null = 全部 */
   setSessionFilter: (sessionId: string | null) => void;
-  /**
-   * ★★ v0.21.16：设/清写目标。
-   *   `null` = 回到默认（落最新段）。设的时候顺手把「这段已摘要」提示挂上（每段只挂一次）。
-   *   ★ 只改**写**的目标，不动 `sessionFilter` —— 两个状态各管各的。
-   */
-  setWriteTarget: (sessionId: string | null) => void;
+  /** 刷新 sessions 并统一做视图对账（带 sessionsReqSeq 防乱序，供 HTTP 降级与 WS session_changed 共用） */
+  refreshSessionsAndReconcile: (chatId: string, opts?: { action?: string }) => Promise<void>;
   /** 关掉「这段已摘要」那条提示（用户点 × 或发送成功后） */
   clearAnchorHint: () => void;
   /**
@@ -248,7 +238,7 @@ export interface ReconcileActiveChatResult {
   messages?: Message[];
   sessions?: SessionMeta[];
   activeSessionId?: null;
-  writeTarget?: null;
+  sessionFilter?: SessionFilter;
   replyTo?: null;
   streaming?: Record<string, string>;
   queue?: State['queue'];
@@ -273,7 +263,7 @@ export function reconcileActiveChatOnBootstrap(
     messages: [],
     sessions: [],
     activeSessionId: null,
-    writeTarget: null,
+    sessionFilter: 'auto',
     replyTo: null,
     streaming: {},
     queue: [],
@@ -283,6 +273,7 @@ export function reconcileActiveChatOnBootstrap(
 
 let booting = false;
 let messagesReqId = 0;
+const sessionsReqSeq = new Map<string, number>();
 let inFlightWsMsgs = new Map<string, Message>();
 const countedWsMsgIds = new Set<string>();
 
@@ -298,8 +289,10 @@ export const useStore = create<State>((set, get) => {
     try {
       let sessions = get().sessions;
       if (targetFilter === 'auto' || opts?.refreshSessions) {
+        const sessSeq = (sessionsReqSeq.get(chatId) ?? 0) + 1;
+        sessionsReqSeq.set(chatId, sessSeq);
         const fetched = await api.sessions(chatId).catch(() => null);
-        if (fetched) {
+        if (fetched && sessionsReqSeq.get(chatId) === sessSeq) {
           sessions = fetched;
           countedWsMsgIds.clear();
         }
@@ -359,8 +352,6 @@ export const useStore = create<State>((set, get) => {
   sessionFilter: 'auto',
   chatLayout: 'grouped',
   focusSessionId: null,
-  /** ★ v0.21.16：默认没有写目标 = 落最新 active 段（今天的行为） */
-  writeTarget: null,
   anchorWarned: new Set<string>(),
   anchorHint: '',
   streaming: {},
@@ -521,9 +512,8 @@ export const useStore = create<State>((set, get) => {
           messagesHasMore: false,
           loadingMore: false,
           sessions: reconciled.sessions ?? [],
-          sessionFilter: 'auto',
+          sessionFilter: reconciled.sessionFilter ?? 'auto',
           focusSessionId: null,
-          writeTarget: reconciled.writeTarget ?? null,
           anchorHint: '',
           replyTo: reconciled.replyTo ?? null,
           streaming: reconciled.streaming ?? {},
@@ -562,8 +552,6 @@ export const useStore = create<State>((set, get) => {
        */
       sessionFilter: 'auto',
       focusSessionId: null,
-      /** ★ v0.21.16：写目标按 chat 存，换会话一律清（连带那条摘要提示） */
-      writeTarget: null,
       anchorHint: '',
       streaming: {},
       reasoning: {},
@@ -620,47 +608,46 @@ export const useStore = create<State>((set, get) => {
   setSessionFilter(sessionId) {
     // ★ 三态：`'all'` = 用户明确要看全部（之后不会被自动填回去）；`null` 也当「全部」
     const chatId = get().activeChatId;
-    set({ sessionFilter: sessionId ? { sessionId } : 'all', messagesHasMore: false, loading: Boolean(chatId) });
+    const { sessions, anchorWarned } = get();
+    const meta = sessionId ? sessions.find((s) => s.id === sessionId) : null;
+    const needWarn = Boolean(
+      sessionId && meta && meta.status === 'active' && shouldWarnAnchorTail(meta) && !anchorWarned.has(sessionId),
+    );
+    const nextWarned = needWarn && sessionId ? new Set(anchorWarned).add(sessionId) : anchorWarned;
+    set((s) => ({
+      sessionFilter: sessionId ? { sessionId } : 'all',
+      focusSessionId: sessionId ?? null,
+      messagesHasMore: false,
+      loading: Boolean(chatId),
+      anchorWarned: nextWarned,
+      anchorHint: needWarn && meta ? anchorTailHint(meta) : sessionId ? s.anchorHint : '',
+    }));
     if (chatId) void fetchMessagesForView(chatId, sessionId ? { sessionId } : 'all');
   },
 
-  /**
-   * ★★ v0.21.16：设/清写目标。
-   *
-   *   ★ **不动 `sessionFilter`** —— 但如果目标段不是当前正在看的那段，就把视图切过去：
-   *     用户点的是「在这段里继续」，视线却还在别处的话，Composer 顶上那行「将发到」他根本看不见
-   *     （千问第 2 轮点的，否则「立刻可见」是假的）。
-   *   ★ 提示只在**第一次**设到某一段时挂上，且只挂一段文案；`anchorWarned` 每段记一次。
-   */
-  setWriteTarget(sessionId) {
-    const { activeChatId, sessions } = get();
-    if (!activeChatId) return;
-    if (!sessionId) {
-      set({ writeTarget: null, anchorHint: '' });
-      return;
+  async refreshSessionsAndReconcile(chatId, opts) {
+    if (!chatId) return;
+    const seq = (sessionsReqSeq.get(chatId) ?? 0) + 1;
+    sessionsReqSeq.set(chatId, seq);
+    const list = await api.sessions(chatId).catch(() => null);
+    if (!list) return;
+    // 丢弃过期乱序响应或已切换会话的响应
+    if (get().activeChatId !== chatId || sessionsReqSeq.get(chatId) !== seq) return;
+    countedWsMsgIds.clear();
+    const rec = reconcileSessionFilter(get().sessionFilter, list);
+    set((s) => {
+      if (s.activeChatId !== chatId || sessionsReqSeq.get(chatId) !== seq) return {};
+      return {
+        sessions: list,
+        ...(rec.changed ? { sessionFilter: rec.nextFilter, messagesHasMore: false } : {}),
+        ...(rec.clearAnchorHint ? { anchorHint: '' } : {}),
+      };
+    });
+    if (rec.changed) {
+      await fetchMessagesForView(chatId, rec.nextFilter);
+    } else if (opts?.action === 'deleted' && get().sessionFilter === 'all') {
+      await fetchMessagesForView(chatId, 'all');
     }
-    const meta = sessions.find((s) => s.id === sessionId);
-    /**
-     * ★ 目标段必须是 active。归档段要先走「取消归档并继续」（SessionBar 负责 unarchive 再调这里），
-     *   这里再兜一层：拿不到 meta 或者是 archived，就当没设 —— 免得界面写着「将发到 X」而发送时吃 409。
-     */
-    if (meta && meta.status !== 'active') {
-      set({ error: '这段已经归档了，先点「取消归档并继续」', errorAt: Date.now() });
-      return;
-    }
-    const warned = get().anchorWarned;
-    const needWarn = meta ? shouldWarnAnchorTail(meta) && !warned.has(sessionId) : false;
-    const nextWarned = needWarn ? new Set(warned).add(sessionId) : warned;
-    set((s) => ({
-      writeTarget: { chatId: activeChatId, sessionId },
-      anchorWarned: nextWarned,
-      anchorHint: needWarn && meta ? anchorTailHint(meta) : s.anchorHint,
-      // 切过去看那一段（写目标必然是非最新段，不切就看不见）
-      sessionFilter: { sessionId },
-      focusSessionId: sessionId,
-      messagesHasMore: false,
-    }));
-    void fetchMessagesForView(activeChatId, { sessionId });
   },
 
   clearAnchorHint() {
@@ -706,8 +693,6 @@ export const useStore = create<State>((set, get) => {
       set({
         sessionFilter: { sessionId: r.session.id },
         focusSessionId: r.session.id,
-        /** ★ v0.21.16：新会话 = 重新开始，写目标清掉（原目标此刻已被全归档规则归档了） */
-        writeTarget: null,
         anchorHint: '',
         messagesHasMore: false,
       });
@@ -723,19 +708,25 @@ export const useStore = create<State>((set, get) => {
     if (!chatId) return;
     // ★ 引用回复：调用方没显式给就取 store 里选中的那条，发完清掉
     const replyTo = opts?.replyTo ?? get().replyTo ?? undefined;
-    /**
-     * ★★ v0.21.16：写目标 → `sessionId`。
-     *   `resolveWriteSessionId` 只在目标属于当前 chat 时返回 id，否则 null（= 落最新段）。
-     */
-    const sessionId = resolveWriteSessionId(get().writeTarget, chatId);
+    const res = resolveSendSessionId(get().sessionFilter, get().sessions);
+    if (res.kind === 'blocked') {
+      get().setError(blockedSendReasonText(res.reason));
+      set({ anchorHint: '' });
+      void get().refreshSessionsAndReconcile(chatId);
+      return;
+    }
+    const sessionId = res.kind === 'explicit' ? res.sessionId : null;
     try {
       const r = await api.send(chatId, text, { replyTo, attachments: opts?.attachments, ...(sessionId ? { sessionId } : {}) });
       const landed = (r as { sessionId?: string }).sessionId;
       let needFetchLanded = false;
+      let needRefreshSessions = false;
       set((s) => {
         const curFilterId = filterSessionId(s.sessionFilter);
         const landedHere = Boolean(sessionId && landed && landed === sessionId);
-        const switchToLanded = Boolean(!sessionId && curFilterId && landed && landed !== curFilterId);
+        const isNewLanded = Boolean(landed && !s.sessions.some((x) => x.id === landed));
+        if (isNewLanded) needRefreshSessions = true;
+        const switchToLanded = Boolean(!sessionId && landed && (curFilterId ? landed !== curFilterId : isNewLanded));
         if (switchToLanded && landed) {
           needFetchLanded = true;
           return {
@@ -756,11 +747,25 @@ export const useStore = create<State>((set, get) => {
         };
       });
       if (needFetchLanded && landed) {
-        void fetchMessagesForView(chatId, { sessionId: landed });
+        void fetchMessagesForView(chatId, { sessionId: landed }, { refreshSessions: needRefreshSessions });
         inFlightWsMsgs.set(r.userMessage.id, r.userMessage);
+      } else if (needRefreshSessions) {
+        void get().refreshSessionsAndReconcile(chatId);
       }
     } catch (e) {
-      get().setError((e as Error).message);
+      const err = e as Error & { body?: { code?: string } };
+      const code = err.body?.code;
+      if (code === 'session_archived') {
+        get().setError(blockedSendReasonText('archived'));
+        set({ anchorHint: '' });
+        void get().refreshSessionsAndReconcile(chatId);
+      } else if (code === 'session_not_found') {
+        get().setError(blockedSendReasonText('missing'));
+        set({ anchorHint: '' });
+        void get().refreshSessionsAndReconcile(chatId);
+      } else {
+        get().setError(err.message);
+      }
     }
   },
 
@@ -822,7 +827,6 @@ export const useStore = create<State>((set, get) => {
       set({
         sessionFilter: { sessionId: r.session.id },
         focusSessionId: r.session.id,
-        writeTarget: null,
         anchorHint: '',
         messagesHasMore: false,
       });
@@ -1202,26 +1206,12 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
       break;
     }
     case 'session_changed': {
-      // 后端开了新会话/分叉/归档：重拉 sessions，别让切换器显示过期列表
+      // 后端开了新会话/分叉/归档/删除：经 sessionsReqSeq + reconcileSessionFilter 统一刷新对账
       if (!sameChat) break;
-      void api
-        .sessions(chatId ?? active ?? '')
-        .then((list) => {
-          const sessions = list ?? [];
-          countedWsMsgIds.clear();
-          set((s) => {
-            /**
-             * ★★ v0.21.16：目标段被归档（本端或别端）→ **就地清**，别等发送时吃 409。
-             *   ★ 只在「目标不在 active 列表里」时才清 —— **不能收到 `session_changed` 就清**：
-             *     「取消归档并继续」刚设完目标时，WS 可能先推一条更早的归档事件（小克点的竞态）。
-             */
-            const want = resolveWriteSessionId(s.writeTarget, s.activeChatId);
-            const stillActive = want ? sessions.some((x) => x.id === want && x.status === 'active') : false;
-            const drop = !!want && !stillActive;
-            return { sessions, ...(drop ? { writeTarget: null, anchorHint: '' } : {}) };
-          });
-        })
-        .catch(() => undefined);
+      const targetChatId = chatId ?? active ?? '';
+      if (!targetChatId) break;
+      const action = typeof ev.action === 'string' ? ev.action : undefined;
+      void get().refreshSessionsAndReconcile(targetChatId, { action });
       break;
     }
     case 'unread': {

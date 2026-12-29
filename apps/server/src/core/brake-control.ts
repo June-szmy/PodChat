@@ -19,6 +19,7 @@ export type BrakeEpoch = number & { readonly __brand: 'BrakeEpoch' };
 
 const chatBrakeEpoch = new Map<string, number>();
 const deletingChats = new Set<string>();
+const deletingSessions = new Set<string>();
 
 export function markChatDeleting(chatId: string): void {
   deletingChats.add(chatId);
@@ -30,6 +31,18 @@ export function unmarkChatDeleting(chatId: string): void {
 
 export function isChatDeleting(chatId: string): boolean {
   return deletingChats.has(chatId);
+}
+
+export function markSessionDeleting(sessionId: string): void {
+  deletingSessions.add(sessionId);
+}
+
+export function unmarkSessionDeleting(sessionId: string): void {
+  deletingSessions.delete(sessionId);
+}
+
+export function isSessionDeleting(sessionId: string): boolean {
+  return deletingSessions.has(sessionId);
 }
 
 export interface BrakeControlTestHooks {

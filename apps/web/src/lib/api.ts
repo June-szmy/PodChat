@@ -1065,6 +1065,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ archived }),
     }),
+  /** 永久删除已归档会话段（v1.20.1）：仅限 archived 段，清理关联消息与 FTS，保留账本与长期记忆 */
+  deleteSession: (sessionId: string) =>
+    req<{ ok: boolean; id: string; chatId: string; deleted: { messages: number }; seqFloor: number }>(
+      `/api/sessions/${sessionId}`,
+      { method: 'DELETE' },
+    ),
   newSession: (chatId: string) =>
     req<{ session: { id: string; title: string; status: string } }>(`/api/chats/${chatId}/sessions`, { method: 'POST', body: '{}' }),
   summarize: (sessionId: string) => req<Record<string, unknown>>(`/api/sessions/${sessionId}/summarize`, { method: 'POST', body: '{}' }),
