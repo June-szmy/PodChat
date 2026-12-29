@@ -14,7 +14,7 @@ export type DB = DatabaseSync;
 let db: DB | null = null;
 
 /** 本程序认识的 schema 版本。`meta.ts` 要靠它判「库比程序新」，所以导出。 */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 /**
  * 设计版本（跟 DESIGN.md 的标题对齐）。
@@ -159,6 +159,19 @@ function schemaV8Sql(): string {
     return readSql('schema_v8.sql');
   } catch (e) {
     console.warn(`[db] schema_v8.sql 没找到（表情库建不出来，表情功能会不可用）：${(e as Error).message}`);
+    return '';
+  }
+}
+
+/**
+ * v16（v1.21.0）：视频理解 —— `video_cache`（四列主键）+ `video_provider_files`。
+ * ★ `models.supports_video` 走下面的 ensureColumn，不写在 SQL 里。
+ */
+function schemaV16Sql(): string {
+  try {
+    return readSql('schema_v16.sql');
+  } catch (e) {
+    console.warn(`[db] schema_v16.sql 没找到（视频理解缓存与远端文件句柄表会缺失）：${(e as Error).message}`);
     return '';
   }
 }
@@ -445,6 +458,14 @@ export function migrate(instance: DB = getDb()): void {
   ensureColumn(instance, 'models', 'price_currency', 'TEXT');
   ensureColumn(instance, 'cost_ledger', 'entry_amount', 'REAL');
   ensureColumn(instance, 'cost_ledger', 'entry_currency', 'TEXT');
+
+  /**
+   * ★ v16（v1.21.0）：视频理解 —— 严格接在 v15 之后、schema_version 4+1 守卫之前。
+   *   建 `video_cache` / `video_provider_files` 两张表，并幂等补列 `models.supports_video`。
+   */
+  const v16 = schemaV16Sql();
+  if (v16) instance.exec(v16);
+  ensureColumn(instance, 'models', 'supports_video', 'INTEGER NOT NULL DEFAULT 0');
 
   /**
    * ★★ v0.21.13：**库版本比程序新时不再静默改小版本号**。

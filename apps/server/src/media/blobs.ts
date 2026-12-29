@@ -42,6 +42,10 @@ const MIME: Record<string, string> = {
   '.ps1': 'text/plain; charset=utf-8',
   '.toml': 'text/plain; charset=utf-8',
   '.css': 'text/plain; charset=utf-8',
+  // ★ v1.21.0：视频理解首版白名单（MP4 / MOV / WebM）
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
 };
 
 export interface BlobFile {
@@ -66,7 +70,9 @@ export function resolveBlob(hash: string, size: 'thumb' | 'full'): BlobFile | nu
       ? ['.thumb.webp', '.sm.webp', '.webp', '.png', '.jpg']
       : ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.orig.png', '.orig.webp', '.txt', '.md', '.json', '.csv', '.pdf', '.zip',
          // ★ v1.9.0：文本/代码后缀（`.html/.htm/.svg/.xml` 不在此列，见上面 MIME 注释）
-         '.py', '.js', '.mjs', '.ts', '.tsx', '.sh', '.log', '.sql', '.yml', '.yaml', '.ps1', '.toml', '.css'];
+         '.py', '.js', '.mjs', '.ts', '.tsx', '.sh', '.log', '.sql', '.yml', '.yaml', '.ps1', '.toml', '.css',
+         // ★ v1.21.0：视频理解白名单
+         '.mp4', '.mov', '.webm'];
   const shard = safe.slice(0, 2);
   for (const dir of [dirs.blobs, dirs.avatars]) {
     // 分片路径优先（writeBlob 写的就在这里），再回落到平铺（兼容旧数据）

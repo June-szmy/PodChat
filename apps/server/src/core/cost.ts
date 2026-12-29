@@ -99,6 +99,7 @@ export interface PriceRow {
   max_output: number | null;
   supports_tools: number | null;
   supports_vision: number | null;
+  supports_video?: number | null;
   price_in: number | null;
   price_out: number | null;
   /** 缓存命中价（元/百万 token）。NULL = 该模型没有单独的缓存价，按 price_in 算 */
@@ -457,7 +458,7 @@ export function listPrices(filter: { providerId?: string; modelId?: string } = {
     where.push('model_id = ?');
     args.push(filter.modelId);
   }
-  const sql = `SELECT id, provider_id, model_id, display_name, context_window, max_output, supports_tools, supports_vision,
+  const sql = `SELECT id, provider_id, model_id, display_name, context_window, max_output, supports_tools, supports_vision, supports_video,
                       price_in, price_out, price_cached, price_cache_write, price_currency
                FROM models ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY provider_id, model_id`;
   const rows = getDb().prepare(sql).all(...(args as never[])) as unknown as (PriceRow & { id: string })[];
@@ -482,6 +483,7 @@ export function upsertPrice(input: {
   max_output?: number | null;
   supports_tools?: boolean | null;
   supports_vision?: boolean | null;
+  supports_video?: boolean | null;
   price_in?: number | null;
   price_out?: number | null;
   price_cached?: number | null;
@@ -522,6 +524,9 @@ export function upsertPrice(input: {
     if (input.supports_vision !== undefined) {
       db.prepare('UPDATE models SET supports_vision=? WHERE id=?').run(input.supports_vision == null ? null : input.supports_vision ? 1 : 0, id);
     }
+    if (input.supports_video !== undefined) {
+      db.prepare('UPDATE models SET supports_video=? WHERE id=?').run(input.supports_video ? 1 : 0, id);
+    }
     // ★ 缓存价单独一条 SQL：`COALESCE(?, col)` 会把「显式传 null（= 清空）」也当成「不动」，
     //   实测踩到——想清空缓存价却毫无效果。所以只有**真的给了**这个字段才更新，
     //   给了 null 就是清成 NULL（= 该模型没有单独缓存价，按输入价算）。
@@ -537,8 +542,8 @@ export function upsertPrice(input: {
     }
   } else {
     db.prepare(
-      `INSERT INTO models (id,provider_id,model_id,display_name,context_window,max_output,supports_tools,supports_vision,price_in,price_out,price_cached,price_cache_write,price_currency)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO models (id,provider_id,model_id,display_name,context_window,max_output,supports_tools,supports_vision,supports_video,price_in,price_out,price_cached,price_cache_write,price_currency)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       id,
       input.provider_id,
@@ -548,6 +553,7 @@ export function upsertPrice(input: {
       input.max_output ?? null,
       input.supports_tools == null ? null : input.supports_tools ? 1 : 0,
       input.supports_vision == null ? null : input.supports_vision ? 1 : 0,
+      input.supports_video ? 1 : 0,
       input.price_in ?? null,
       input.price_out ?? null,
       input.price_cached ?? null,
@@ -755,6 +761,7 @@ export function purposeOf(kind: string, detail: string | null): string {
   // ★ v0.21.9：人工补充单独一类 —— 判 `kind`，**不判 detail 前缀**（那是把结构化数据塞进自由文本）
   if (kind === 'manual') return 'manual';
   if (kind === 'other' && d.startsWith('image_gen:')) return 'image_gen';
+  if (kind === 'other' && d.startsWith('video_vlm:')) return 'video_vlm';
   if (kind === 'chat') return d.includes('gate') ? 'gate' : 'chat';
   if (kind === 'summary') return d.includes('（2 次）') || d.includes('（3 次）') ? 'summary_heal' : 'summary';
   return kind;

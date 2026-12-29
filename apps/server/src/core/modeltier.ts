@@ -104,15 +104,33 @@ export function getModelMeta(providerId: string, modelId: string): {
   context_window: number | null;
   supports_tools: number | null;
   supports_vision: number | null;
+  supports_video: number | null;
 } | null {
   try {
     const r = getDb()
-      .prepare('SELECT context_window, supports_tools, supports_vision FROM models WHERE provider_id = ? AND model_id = ?')
-      .get(providerId, modelId) as { context_window: number | null; supports_tools: number | null; supports_vision: number | null } | undefined;
+      .prepare('SELECT context_window, supports_tools, supports_vision, supports_video FROM models WHERE provider_id = ? AND model_id = ?')
+      .get(providerId, modelId) as
+      | { context_window: number | null; supports_tools: number | null; supports_vision: number | null; supports_video: number | null }
+      | undefined;
     return r ?? null;
   } catch {
     return null;
   }
+}
+
+/**
+ * ★ v1.21.0：已知原生视频模型默认提示纯函数（仅用于 UI 提示或首次自动填充建议，不覆盖用户手勾的 0/1）。
+ *   识别主流 Gemini 1.5 / 2.x / 2.5 / 3.x / 4.x 原生视频模型，排除 imagen* / embedding* / tts* / veo*。
+ */
+export function isKnownVideoModel(providerKind: string, modelId: string): boolean {
+  if (String(providerKind ?? '').trim().toLowerCase() !== 'gemini') return false;
+  const normalized = String(modelId ?? '')
+    .trim()
+    .replace(/^models\//i, '')
+    .toLowerCase();
+  if (!normalized) return false;
+  if (/(?:^|[-_/])(imagen|embedding|tts|veo)(?:[-_/.]|$)/i.test(normalized)) return false;
+  return /^gemini-(?:1\.5|2\.|3\.|4\.)/i.test(normalized);
 }
 
 /**

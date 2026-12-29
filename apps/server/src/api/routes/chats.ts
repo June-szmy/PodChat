@@ -78,6 +78,7 @@ import {
   unmarkSessionDeleting,
 } from '../../core/brake-control.js';
 import { abortTurn } from '../../core/turn.js';
+import { abortVideoTasksForSession } from '../../core/video.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../../core/dto.js';
 import { canRecall } from '../../core/recall.js';
 import { safeModeActive, safeModeRemaining, setSafeMode } from '../../core/safe.js';
@@ -864,6 +865,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       return { error: 'SESSION_NOT_ARCHIVED', message: '只能删除已归档的会话段' };
     }
     markSessionDeleting(s.id);
+    abortVideoTasksForSession(s.id);
     let res: ReturnType<typeof deleteArchivedSession>;
     try {
       res = deleteArchivedSession(s.id);

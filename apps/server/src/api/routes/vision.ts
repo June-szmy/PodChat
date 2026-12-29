@@ -227,4 +227,70 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
     if (r.httpStatus !== 200) reply.code(r.httpStatus);
     return r.body;
   });
+
+  // ------------------------------------------------------------ 视频理解（v1.21.0 批 2A-1）
+
+  app.get('/api/video', async () => {
+    const { getVideoStatus } = await import('../../core/video.js');
+    return getVideoStatus();
+  });
+
+  app.put<{ Body: Record<string, unknown> }>('/api/video', async (req, reply) => {
+    const { saveVideoConfig, getVideoStatus } = await import('../../core/video.js');
+    const r = saveVideoConfig(req.body ?? {});
+    if (!r.ok) {
+      reply.code(400);
+      return { error: r.error };
+    }
+    return { ok: true, ...getVideoStatus() };
+  });
+
+  app.get<{ Querystring: { mode?: string; nativeInSelf?: string } }>('/api/video/precheck', async (req) => {
+    const { readVideoConfig, videoVlmStatus } = await import('../../core/video.js');
+    const { resolveVideoMode, isVideoMode } = await import('../../core/videomode.js');
+    const { adapterSupportsImage, adapterSupportsVideo } = await import('../../providers/index.js');
+    const { getModelMeta } = await import('../../core/modeltier.js');
+    const cfg = readVideoConfig();
+    const mode = isVideoMode(req.query.mode) ? req.query.mode : cfg.mode;
+    const nativeInSelf = req.query.nativeInSelf === 'false' || req.query.nativeInSelf === '0' ? false : true;
+    const st = videoVlmStatus(cfg);
+    const vlmReady = st.ready;
+    const agents = listAgents().map((a) => {
+      const prov = a.provider_id ? getProvider(a.provider_id) : null;
+      const meta = a.provider_id ? getModelMeta(a.provider_id, a.model_id ?? '') : null;
+      const supportsVideo = meta?.supports_video === 1;
+      const supportsVision = meta?.supports_vision === 1;
+      const adapterVideoParts = prov ? adapterSupportsVideo(prov.kind, a.model_id) : false;
+      const adapterImageParts = prov ? adapterSupportsImage(prov.kind, a.model_id) : false;
+      const d = resolveVideoMode({
+        mode,
+        supportsVideo,
+        adapterVideoParts,
+        supportsVision,
+        adapterImageParts,
+        vlmReady,
+        nativeInSelf,
+      });
+      return {
+        id: a.id,
+        name: a.name,
+        provider_id: a.provider_id,
+        model_id: a.model_id,
+        modelSupportsVideo: supportsVideo,
+        adapterSupportsVideo: adapterVideoParts,
+        modelSupportsVision: supportsVision,
+        adapterSupportsImage: adapterImageParts,
+        effective: d.effective,
+        delivery: d.delivery,
+        fallback: d.fallback,
+        willFallback: d.fallback !== null,
+      };
+    });
+    return { mode, nativeInSelf, vlmReady, vaultLocked: st.vaultLocked, agents };
+  });
+
+  app.post('/api/video/cache/clear', async () => {
+    const { clearVideoCache, videoCacheStats } = await import('../../core/video.js');
+    return { ok: true, cleared: clearVideoCache(), cache: videoCacheStats() };
+  });
 }

@@ -37,6 +37,7 @@ import { abortBeforeStream, isChatBraked } from './brake-control.js';
 import { newViewImageState } from './viewimage.js';
 import { resolveVisionMode, type VisionDecision } from './visionmode.js';
 import { attachVisionParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
+import { applyTurnVideo, prepareTurnVideo } from './videoinline.js';
 import { describeStreamDebug } from './turn/stream-hop.js';
 import { EXTRA_CLOSE, EXTRA_OPEN, runToolLoop, SHARED_CLOSE, SHARED_OPEN, startsWithPass, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, wrapExtra, wrapShared, wrapUntrusted } from './turn/tool-loop.js';
 import { REASONING_KEEP_CHARS, type HopUsage, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
@@ -313,7 +314,8 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *   于是「为了告诉你图滑走了，反而让图滑走」（猫猫点的）。
    */
   const placeholderReserve = windowHasImages && visionCfg.mode !== 'off' ? OUT_OF_CONTEXT_RESERVE_TOKENS : 0;
-  const reserveTokens = (shipsImages ? Math.min(visionCfg.inlinePerTurn, upperCount) * 1200 : 0) + placeholderReserve;
+  const turnVideo = prepareTurnVideo({ chatId: chat.id, sessionId, roundTokens, agentId: agent.id, providerId: agent.provider_id, modelId: model });
+  const reserveTokens = (shipsImages ? Math.min(visionCfg.inlinePerTurn, upperCount) * 1200 : 0) + placeholderReserve + turnVideo.reserveTokens;
 
   const buildCtx = (visionStatus?: Map<string, unknown>, outOfContext?: { msgId: string; imageIndex: number; name?: string }[]) =>
     assemble({
@@ -399,6 +401,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     }
     outOfContext = ooc;
   }
+  const videoAudit = applyTurnVideo(ctx, turnVideo, visionPlan?.base64Bytes ?? 0);
   /**
    * 这一轮「真的带上了候选」—— **软闸与 `memory_rethink` 用的还是它**，语义一个字都不改。
    * ★ 别把 `out_of_context` 混进来：那会让「图早就滑出上下文、这轮只留了个占位」的轮次
@@ -416,7 +419,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *     就等于两套口径，加起来照样能超 12 MiB）。
    *   · `reviewed`：给审计和 `body.vision.reviewed[]` 用的流水（动作，不是降级原因）。
    */
-  const viewState = newViewImageState(visionPlan?.base64Bytes ?? 0);
+  const viewState = newViewImageState(visionPlan?.base64Bytes ? visionPlan.base64Bytes + turnVideo.base64Bytes : turnVideo.base64Bytes);
   const inContextImages = new Set<string>((visionPlan?.images ?? []).map((x) => `${x.msgId}#${x.imageIndex}`));
   const reviewed: { msgId: string; imageIndex: number; mode: string; charged: boolean; at: number }[] = [];
 
@@ -1166,6 +1169,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     (base as Record<string, unknown>).reviewed = reviewed.slice(0, 10);
     turnMetaBody.vision = base;
   }
+  if (videoAudit) turnMetaBody.video = videoAudit;
   if (outcome) turnMetaBody.turn_outcome = outcome;
   if (forcedPass) {
     turnMetaBody.pass_forced = true;

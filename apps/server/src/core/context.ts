@@ -9,7 +9,7 @@ import { formatAgentDisplayName } from './dto.js';
 import { readCoreBlocks, retrieve } from './memory.js';
 import { readUserProfile } from './user.js';
 import { stickerCatalogForAgent, listStickers } from './stickers.js';
-import { judgeAttachments, leftoverDescs } from './attachments.js';
+import { judgeAttachments, leftoverDescs, leftoverVideoDescs } from './attachments.js';
 import { readWindow, epochSnapshot, selectWindowParts, type StickerEpochSnapshot } from './stickerwindow.js';
 import { TEXT_AUTHORITATIVE_KINDS } from './repo.js';
 import { publishDirOf } from './publish.js';
@@ -205,6 +205,7 @@ export function renderMessageText(m: Message, visionStatus?: (ImageSlotStatus | 
    */
   const authoritative = TEXT_AUTHORITATIVE_KINDS.has(m.kind);
   const descs = authoritative ? [] : Array.isArray(m.body.imageText) ? m.body.imageText : [];
+  const videoDescs = authoritative ? [] : Array.isArray(m.body.videoText) ? m.body.videoText : [];
   /**
    * ★ v0.14：文件消息（`send_file` 发出来的）在 L1 里要能「接着读」。
    *   只给一句 `[文件 xxx.md]` 的话，下一轮模型知道有这个文件、却不知道能打开它 ——
@@ -228,7 +229,7 @@ export function renderMessageText(m: Message, visionStatus?: (ImageSlotStatus | 
    *   agent 会以为「我只有个名字，得问用户这图是什么」，而其实描述就在手上。
    */
   if (authoritative) return text;
-  if (!atts.length) return descs.length ? [text, ...descs].filter(Boolean).join('\n') : text;
+  if (!atts.length) return descs.length || videoDescs.length ? [text, ...descs, ...videoDescs].filter(Boolean).join('\n') : text;
   /**
    * ★★ v0.13.4（千问第八轮第 4 条）：判据下沉到**附件级**。
    *
@@ -261,11 +262,26 @@ export function renderMessageText(m: Message, visionStatus?: (ImageSlotStatus | 
    *   ★ 不把短码拼进 `visionPlaceholder()` 自己：那是**纯函数**、拿不到 msgId，
    *     而且导出/摘要也在用它（那两处是**没有 agent 视角**的共享产物，不该出现工具名）。
    */
-  const slots = judgeAttachments(atts, descs);
+  const slots = judgeAttachments(atts, descs, videoDescs);
   const imageTotal = slots.filter((x) => x.kind === 'image').length;
   /** 占位统一后缀：告诉模型「能调什么 + 调哪一张」 */
   const placeholderTag = (imageIdx: number) => `（原图这次没带过来；要看用 view_image，${imageRef(m.id, imageIdx, imageTotal)}）`;
+  const formatVideoLabel = (name: string, att: (typeof atts)[number] | undefined) => {
+    const meta: string[] = [];
+    if (typeof att?.durationSec === 'number' && Number.isFinite(att.durationSec) && att.durationSec >= 0) {
+      const total = Math.round(att.durationSec);
+      meta.push(`${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`);
+    }
+    if (typeof att?.width === 'number' && att.width > 0 && typeof att?.height === 'number' && att.height > 0) {
+      meta.push(`${att.width}×${att.height}`);
+    }
+    return `[视频 ${name}${meta.length ? `，${meta.join(' · ')}` : ''}]`;
+  };
   const parts = slots.map((s) => {
+    if (s.kind === 'video') {
+      const label = formatVideoLabel(s.name, atts[s.index]);
+      return s.desc ? `${label} ${s.desc}` : `${label}（暂无视频转述，待分析或未启用视频理解）`;
+    }
     if (s.kind !== 'image') return `[文件 ${s.name}]（内容你读不到，需要的话请让用户贴出关键内容）`;
     const st = visionStatus?.[s.imageIdx];
     /**
@@ -282,7 +298,7 @@ export function renderMessageText(m: Message, visionStatus?: (ImageSlotStatus | 
     if (st.attached) return ATTACHED_IMAGE_TEXT;
     return `${visionPlaceholder(st.reason)}${placeholderTag(s.imageIdx)}`;
   });
-  const leftovers = leftoverDescs(atts, descs);
+  const leftovers = [...leftoverDescs(atts, descs), ...leftoverVideoDescs(atts, videoDescs)];
   return [text, ...parts, ...leftovers].filter(Boolean).join('\n');
 }
 

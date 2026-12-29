@@ -127,6 +127,7 @@ export function registerCostRoutes(app: FastifyInstance, deps: ServerDeps): void
        *   ★ 用 undefined 区分「没传」和「显式设成 null（未知）」：只改价的调用不能把已勾的视觉清掉。
        */
       supports_vision?: boolean | null;
+      supports_video?: boolean | null;
       supports_tools?: boolean | null;
       max_output?: number | null;
       /** ★ v0.21.9：这个单价录入时用的币种（`CNY`/`USD`）；不传 = 不改 */
@@ -173,6 +174,7 @@ export function registerCostRoutes(app: FastifyInstance, deps: ServerDeps): void
       ...(num(b.price_cached) === undefined ? {} : { price_cached: num(b.price_cached) }),
       ...(num(b.price_cache_write) === undefined ? {} : { price_cache_write: num(b.price_cache_write) }),
       ...(flag(b.supports_vision) === undefined ? {} : { supports_vision: flag(b.supports_vision) }),
+      ...(flag(b.supports_video) === undefined ? {} : { supports_video: flag(b.supports_video) }),
       ...(flag(b.supports_tools) === undefined ? {} : { supports_tools: flag(b.supports_tools) }),
       ...(num(b.max_output) === undefined ? {} : { max_output: num(b.max_output) }),
       /**

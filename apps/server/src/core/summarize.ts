@@ -23,7 +23,7 @@ import { pickUtility, markUtilityFailure } from './utility.js';
 import { checkBackgroundBudget } from './daily-budget.js';
 import { getDb } from '../db/index.js';
 import { userName } from './user.js';
-import { judgeAttachments, leftoverDescs } from './attachments.js';
+import { judgeAttachments, leftoverDescs, leftoverVideoDescs } from './attachments.js';
 import type { Agent, Chat, Message } from './types.js';
 
 export interface SummaryResult {
@@ -178,16 +178,22 @@ export function checkSummaryDates(text: string, sourceDates?: Set<string>): Date
  */
 export function renderLine(m: Message, nameOf: (id: string | null) => string): string {
   const descs = Array.isArray(m.body.imageText) ? m.body.imageText.filter(Boolean) : [];
+  const videoDescs = Array.isArray(m.body.videoText) ? m.body.videoText.filter(Boolean) : [];
+  const atts = m.body.attachments ?? [];
   /**
    * ★ v0.13.4：附件按**每个附件**交代（同 `context.renderMessageText` / `exporter.exportBody`）。
    *   以前是「kind === 'image' 就整条渲染成 [图片] + 全部描述」——
    *   一条消息里两张图只识别了一张时，摘要会以为两张都有描述。
    */
-  const slots = judgeAttachments(m.body.attachments ?? [], descs);
+  const slots = judgeAttachments(atts, descs, videoDescs);
   const attLines = slots.map((s) =>
-    s.kind === 'image' ? `[图片] ${s.desc ?? '（未识别）'}` : `[文件] ${s.name}（内容未解析）`,
+    s.kind === 'image'
+      ? `[图片] ${s.desc ?? '（未识别）'}`
+      : s.kind === 'video'
+        ? `[视频 ${s.name}] ${s.desc ?? '（未识别）'}`
+        : `[文件] ${s.name}（内容未解析）`,
   );
-  const leftovers = leftoverDescs(m.body.attachments ?? [], descs);
+  const leftovers = [...leftoverDescs(atts, descs), ...leftoverVideoDescs(atts, videoDescs)];
   const body =
     slots.length || leftovers.length
       ? [m.body.text.slice(0, 240), ...attLines, ...leftovers].filter(Boolean).join(' ')

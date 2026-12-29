@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS models (
   max_output INTEGER,
   supports_tools INTEGER DEFAULT 0,
   supports_vision INTEGER DEFAULT 0,
+  supports_video INTEGER NOT NULL DEFAULT 0,
   price_in REAL, price_out REAL,
   UNIQUE(provider_id, model_id)
 );

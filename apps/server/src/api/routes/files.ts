@@ -10,6 +10,8 @@ import type { ServerDeps } from './shared.js';
 import { previewRateLimited, isInternalName, fileErrStatus, rawBodyToBuffer, extraList, HIGH_RISK_EXT, localOnlyReason, absOfVirtual, spawnDetached } from './shared.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { ensureDirs } from '../../config.js';
 import {
   addMember,
   activeSession,
@@ -28,6 +30,7 @@ import {
   getMessage,
   getProvider,
   getSession,
+  getSetting,
   insertAgent,
   insertChat,
   insertProvider,
@@ -64,6 +67,9 @@ import { sharedUsage } from '../../core/shared.js';
 import { pdfCacheStats, clearPdfCache } from '../../core/pdftext.js';
 
 export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): void {
+  // ★ v1.21.0：独立封装作用域注册流式视频上传（清空继承 parser，避开 32 MiB buffer bodyLimit）
+  app.register(registerVideoUploadPlugin);
+
   app.post<{ Querystring: { name?: string; kind?: string; mime?: string }; Body: unknown }>('/api/upload', async (req, reply) => {
     const { classifyUpload, writeBlob, MAX_IMAGE_BYTES, MAX_FILE_BYTES } = await import('../../media/upload.js');
     const raw = req.body as Buffer | string | Record<string, unknown> | undefined;
@@ -551,6 +557,28 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
     }
     reply.header('Content-Type', file.mime);
     reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    if (wantThumb) {
+      return fs.createReadStream(file.path);
+    }
+    const { parseByteRange } = await import('../../media/upload.js');
+    const total = fs.statSync(file.path).size;
+    reply.header('Accept-Ranges', 'bytes');
+    const rangeHeader = req.headers.range;
+    if (typeof rangeHeader === 'string' && rangeHeader.trim()) {
+      const parsed = parseByteRange(rangeHeader, total);
+      if (parsed.kind === 'unsatisfiable') {
+        reply.code(416);
+        reply.header('Content-Range', `bytes */${total}`);
+        return reply.send();
+      }
+      if (parsed.kind === 'range') {
+        reply.code(206);
+        reply.header('Content-Range', `bytes ${parsed.start}-${parsed.end}/${total}`);
+        reply.header('Content-Length', String(parsed.end - parsed.start + 1));
+        return fs.createReadStream(file.path, { start: parsed.start, end: parsed.end });
+      }
+    }
+    reply.header('Content-Length', String(total));
     return fs.createReadStream(file.path);
   });
 
@@ -657,5 +685,272 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
       return r;
     }
     return r;
+  });
+}
+
+const VIDEO_UPLOAD_DEFAULT_BYTES = 50 * 1024 * 1024;
+const VIDEO_UPLOAD_MIN_BYTES = 10 * 1024 * 1024;
+const VIDEO_UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
+
+function readVideoMaxUploadBytes(): number {
+  const row = getSetting('video.config');
+  if (!row?.plain) return VIDEO_UPLOAD_DEFAULT_BYTES;
+  try {
+    const parsed = JSON.parse(row.plain) as { maxUploadBytes?: unknown };
+    const n = Number(parsed?.maxUploadBytes);
+    if (!Number.isFinite(n)) return VIDEO_UPLOAD_DEFAULT_BYTES;
+    return Math.min(VIDEO_UPLOAD_MAX_BYTES, Math.max(VIDEO_UPLOAD_MIN_BYTES, Math.floor(n)));
+  } catch {
+    return VIDEO_UPLOAD_DEFAULT_BYTES;
+  }
+}
+
+type DestroyableStream = NodeJS.ReadableStream & {
+  destroyed?: boolean;
+  destroy?: () => void;
+  pause?: () => void;
+  resume?: () => void;
+};
+
+function drainAndDestroyStream(stream: DestroyableStream | undefined, maxBytes = 256 * 1024, maxMs = 1000): Promise<void> {
+  if (!stream || stream.destroyed || typeof stream.on !== 'function') return Promise.resolve();
+  return new Promise((resolve) => {
+    let drained = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      stream.removeListener('data', onData);
+      stream.removeListener('end', finish);
+      stream.removeListener('error', finish);
+      stream.removeListener('close', finish);
+      if (!stream.destroyed) stream.destroy?.();
+      resolve();
+    };
+    const onData = (chunk: Buffer | Uint8Array | string) => {
+      drained += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length;
+      if (drained >= maxBytes) finish();
+    };
+    const timer = setTimeout(finish, maxMs);
+    timer.unref?.();
+    stream.on('data', onData);
+    stream.once('end', finish);
+    stream.once('error', finish);
+    stream.once('close', finish);
+    stream.resume?.();
+  });
+}
+
+/**
+ * ★ v1.21.0：流式视频上传独立封装子插件。
+ *   1) 先 removeAllContentTypeParsers() 清空从父实例继承的 octet-stream 等 buffer parser；
+ *   2) 再注册 '*' 透传流 parser，零内存整块缓冲；
+ *   3) 路由注册保持 2 格缩进，满足 scripts/accept-route-split.mjs 静态扫描守卫。
+ */
+async function registerVideoUploadPlugin(app: FastifyInstance): Promise<void> {
+  app.removeAllContentTypeParsers();
+  app.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
+
+  app.post<{ Querystring: { name?: string }; Body: unknown }>('/api/upload/video', async (req, reply) => {
+    const { feedVideoSniff, closeWriteStream, VIDEO_SNIFF_MAX_BYTES } = await import('../../media/upload.js');
+    type VideoSniffRes = ReturnType<typeof feedVideoSniff>;
+    const maxBytes = readVideoMaxUploadBytes();
+    const payload = req.body as DestroyableStream | undefined;
+
+    const clRaw = req.headers['content-length'];
+    if (clRaw !== undefined) {
+      const cl = Number(Array.isArray(clRaw) ? clRaw[0] : clRaw);
+      if (Number.isFinite(cl) && cl > maxBytes) {
+        reply.header('Connection', 'close');
+        reply.code(413);
+        void drainAndDestroyStream(payload);
+        return { error: 'VIDEO_TOO_LARGE', maxBytes, limit: maxBytes };
+      }
+    }
+
+    if (!payload || typeof payload.on !== 'function') {
+      reply.code(400);
+      return { error: 'EMPTY_VIDEO' };
+    }
+
+    const dirs = ensureDirs();
+    const tmpPath = path.join(dirs.blobsTmp, `${crypto.randomUUID()}.part`);
+    const ws = fs.createWriteStream(tmpPath);
+    const hash = crypto.createHash('sha256');
+    const sniffChunks: Buffer[] = [];
+    let sniffBytes = 0;
+    let sniffResult: VideoSniffRes = { state: 'sniffing' };
+    let totalBytes = 0;
+    let finalized = false;
+    let aborted = false;
+    let cleanupPromise: Promise<void> | null = null;
+
+    const cleanupPart = (abort = true): Promise<void> => {
+      if (!cleanupPromise) {
+        cleanupPromise = (async () => {
+          await closeWriteStream(ws, abort);
+          await fs.promises.unlink(tmpPath).catch(() => {});
+        })();
+      }
+      return cleanupPromise;
+    };
+
+    try {
+      const streamResult = await new Promise<
+        | { kind: 'ok'; totalBytes: number; digest: string; mime: 'video/mp4' | 'video/quicktime' | 'video/webm'; ext: '.mp4' | '.mov' | '.webm' }
+        | { kind: 'too_large' }
+        | { kind: 'unsupported'; reason: string }
+        | { kind: 'empty' }
+        | { kind: 'aborted' }
+      >((resolve, reject) => {
+        let settled = false;
+        const finish = (
+          res:
+            | { kind: 'ok'; totalBytes: number; digest: string; mime: 'video/mp4' | 'video/quicktime' | 'video/webm'; ext: '.mp4' | '.mov' | '.webm' }
+            | { kind: 'too_large' }
+            | { kind: 'unsupported'; reason: string }
+            | { kind: 'empty' }
+            | { kind: 'aborted' },
+        ) => {
+          if (settled) return;
+          settled = true;
+          resolve(res);
+        };
+        const fail = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        };
+
+        const onAbort = () => {
+          aborted = true;
+          void cleanupPart(true);
+          finish({ kind: 'aborted' });
+        };
+        req.raw.on('aborted', onAbort);
+        req.raw.on('close', () => {
+          if (!req.raw.complete && !finalized) onAbort();
+        });
+
+        ws.on('error', (err) => fail(err));
+        payload.on('error', (err: Error) => {
+          if (aborted) finish({ kind: 'aborted' });
+          else fail(err);
+        });
+
+        payload.on('data', (rawChunk: Buffer | Uint8Array | string) => {
+          if (settled) return;
+          const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+          totalBytes += chunk.length;
+          if (totalBytes > maxBytes) {
+            payload.pause?.();
+            finish({ kind: 'too_large' });
+            return;
+          }
+          if (sniffResult.state === 'sniffing') {
+            if (sniffBytes < VIDEO_SNIFF_MAX_BYTES) {
+              const take = Math.min(chunk.length, VIDEO_SNIFF_MAX_BYTES - sniffBytes);
+              sniffChunks.push(take === chunk.length ? chunk : chunk.subarray(0, take));
+              sniffBytes += take;
+            }
+            sniffResult = feedVideoSniff(Buffer.concat(sniffChunks, sniffBytes), false);
+            if (sniffResult.state === 'rejected') {
+              payload.pause?.();
+              finish({ kind: 'unsupported', reason: sniffResult.reason });
+              return;
+            }
+          }
+          hash.update(chunk);
+          if (!ws.write(chunk)) {
+            payload.pause?.();
+            ws.once('drain', () => {
+              if (!settled) payload.resume?.();
+            });
+          }
+        });
+
+        payload.on('end', () => {
+          if (settled) return;
+          if (totalBytes === 0) {
+            finish({ kind: 'empty' });
+            return;
+          }
+          if (sniffResult.state === 'sniffing') {
+            sniffResult = feedVideoSniff(Buffer.concat(sniffChunks, sniffBytes), true);
+          }
+          if (sniffResult.state !== 'confirmed') {
+            finish({
+              kind: 'unsupported',
+              reason: sniffResult.state === 'rejected' ? sniffResult.reason : 'unconfirmed',
+            });
+            return;
+          }
+          finish({
+            kind: 'ok',
+            totalBytes,
+            digest: hash.digest('hex'),
+            mime: sniffResult.mime,
+            ext: sniffResult.ext,
+          });
+        });
+      });
+
+      if (streamResult.kind === 'aborted') {
+        await cleanupPart(true);
+        return;
+      }
+      if (streamResult.kind === 'empty') {
+        await cleanupPart(true);
+        reply.code(400);
+        return { error: 'EMPTY_VIDEO' };
+      }
+      if (streamResult.kind === 'too_large') {
+        await cleanupPart(true);
+        reply.header('Connection', 'close');
+        reply.code(413);
+        void drainAndDestroyStream(payload);
+        return { error: 'VIDEO_TOO_LARGE', maxBytes, limit: maxBytes };
+      }
+      if (streamResult.kind === 'unsupported') {
+        await cleanupPart(true);
+        reply.header('Connection', 'close');
+        reply.code(415);
+        void drainAndDestroyStream(payload);
+        return { error: 'UNSUPPORTED_VIDEO_FORMAT', reason: streamResult.reason };
+      }
+
+      // 正常结束：先等写句柄完全关闭（Windows 安全），再原子转正 / 去重
+      await closeWriteStream(ws, false);
+      const shardDir = path.join(dirs.blobs, streamResult.digest.slice(0, 2));
+      fs.mkdirSync(shardDir, { recursive: true });
+      const destPath = path.join(shardDir, `${streamResult.digest}${streamResult.ext}`);
+      if (fs.existsSync(destPath)) {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+      } else {
+        await fs.promises.rename(tmpPath, destPath);
+      }
+      finalized = true;
+
+      const name = String(req.query.name ?? `video${streamResult.ext}`);
+      return {
+        ok: true,
+        blob: streamResult.digest,
+        url: `/api/blobs/${streamResult.digest}`,
+        ext: streamResult.ext,
+        mime: streamResult.mime,
+        size: streamResult.totalBytes,
+        name,
+        video: true,
+      };
+    } catch (err) {
+      await cleanupPart(true);
+      if (aborted) return;
+      throw err;
+    } finally {
+      if (!finalized) {
+        await cleanupPart(true);
+      }
+    }
   });
 }

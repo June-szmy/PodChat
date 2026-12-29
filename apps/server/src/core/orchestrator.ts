@@ -37,6 +37,7 @@ import { bumpStickerUse, findStickerRefsInText, getSticker, listStickers, readSt
 import { ensureWindow } from './stickerwindow.js';
 import { userName } from './user.js';
 import { describeAttachments, readVisionConfig } from './vision.js';
+import { abortVideoTasksForChat, enqueueVideoDescribe, readVideoConfig } from './video.js';
 import { checkBackgroundBudget, checkGlobalDailyBudgetFast } from './daily-budget.js';
 import { resolveModel, type ResolvedModel } from './modeltier.js';
 import { pickUtility, markUtilityFailure } from './utility.js';
@@ -232,6 +233,7 @@ function removeFromChatSet<T>(map: Map<string, Set<T>>, chatId: string, item: T)
 export function abortChatActivity(chatId: string): { turns: number; gates: number; queued: number } {
   // ★ 先中止 activeTurns 并计数，再中止 roundControllers，避免 parent roundSignal 级联抢先 abort 导致 turns 计数归零
   const abortedTurnIds = abortTurnsForChat(chatId);
+  abortVideoTasksForChat(chatId);
   const rounds = roundControllers.get(chatId);
   if (rounds) {
     for (const ctrl of rounds) {
@@ -420,7 +422,8 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
    */
   const sticker = input.stickerId ? getSticker(input.stickerId) : null;
   if (input.stickerId && !sticker) throw new Error('表情不存在（可能刚被删了）');
-  const msgKind = sticker ? ('sticker' as const) : ('text' as const);
+  const hasVideo = !sticker && (input.attachments ?? []).some((a) => (a.mime ?? '').startsWith('video/') || a.video === true);
+  const msgKind = sticker ? ('sticker' as const) : hasVideo ? ('video' as const) : ('text' as const);
   const msgText = sticker ? sticker.label : input.text;
   const msgAtts = sticker
     ? [{ blob: sticker.thumb || sticker.blob, name: `${sticker.label}.webp`, mime: 'image/webp' }]
@@ -453,7 +456,7 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
    *   ★ 只认全局表情（私有表情在用户消息上根本不渲染，记了就是两套口径）。
    *   ★ 记账跟着**新消息落库**走：重试/续写都是新行，天然不会重复计。
    */
-  if (!sticker && msgKind === 'text' && String(msgText ?? '').trim()) {
+  if (!sticker && (msgKind === 'text' || msgKind === 'video') && String(msgText ?? '').trim()) {
     try {
       for (const ref of findStickerRefsInText(msgText, undefined, { globalOnly: true })) bumpStickerUse(ref.id);
     } catch {
@@ -514,6 +517,23 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
       releaseRound(chat.id, regToken);
       return { userMessage: userMsg, roundToken, speakers: [], reason: 'safe_mode', sessionId: session.id, budget: spendGate };
     }
+  }
+
+  // ★ v1.21.0：视频后台 VLM 纯异步入队（绝不 await 阻塞首轮开轮；刹车/删段时跳过）
+  const videoMode = readVideoConfig().mode;
+  if (
+    hasVideo &&
+    (videoMode === 'vlm' || videoMode === 'both') &&
+    !isChatBraked(chat.id, brakeEpoch) &&
+    !isSessionDeleting(session.id)
+  ) {
+    enqueueVideoDescribe({
+      chatId: chat.id,
+      sessionId: session.id,
+      messageId: userMsg.id,
+      brakeEpoch,
+      broadcast: (ev) => emit(ev),
+    });
   }
 
   /**

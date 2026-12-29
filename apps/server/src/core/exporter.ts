@@ -7,7 +7,7 @@ import path from 'node:path';
 import { APP_VERSION } from '../version.js';
 import { ensureDirs } from '../config.js';
 import { getAgent, getChat, getSession, visibleMessages } from './repo.js';
-import { judgeAttachments, leftoverDescs } from './attachments.js';
+import { judgeAttachments, leftoverDescs, leftoverVideoDescs } from './attachments.js';
 import { userName } from './user.js';
 import type { Message } from './types.js';
 
@@ -66,11 +66,26 @@ export function exportBody(m: Message): string {
   const text = m.body.text || '';
   const atts = m.body.attachments ?? [];
   const descs = Array.isArray(m.body.imageText) ? m.body.imageText : [];
-  if (!atts.length) return [text, ...descs].filter(Boolean).join('\n') || '（空）';
-  const parts = judgeAttachments(atts, descs).map((s) =>
-    s.kind === 'image' ? (s.desc ?? `[图片 ${s.name}：内容未识别]`) : `[文件 ${s.name}：内容未解析]`,
-  );
-  return [text, ...parts, ...leftoverDescs(atts, descs)].filter(Boolean).join('\n') || '（空）';
+  const videoDescs = Array.isArray(m.body.videoText) ? m.body.videoText : [];
+  if (!atts.length) return [text, ...descs, ...videoDescs].filter(Boolean).join('\n') || '（空）';
+  const parts = judgeAttachments(atts, descs, videoDescs).map((s) => {
+    if (s.kind === 'image') return s.desc ?? `[图片 ${s.name}：内容未识别]`;
+    if (s.kind === 'video') {
+      const a = atts[s.index];
+      const meta: string[] = [];
+      if (typeof a?.durationSec === 'number' && Number.isFinite(a.durationSec) && a.durationSec >= 0) {
+        const total = Math.round(a.durationSec);
+        meta.push(`${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`);
+      }
+      if (typeof a?.width === 'number' && a.width > 0 && typeof a?.height === 'number' && a.height > 0) {
+        meta.push(`${a.width}×${a.height}`);
+      }
+      const tag = meta.length ? `（${meta.join(' · ')}）` : '';
+      return s.desc ? `[视频 ${s.name}${tag}] ${s.desc}` : `[视频 ${s.name}${tag}：内容未识别]`;
+    }
+    return `[文件 ${s.name}：内容未解析]`;
+  });
+  return [text, ...parts, ...leftoverDescs(atts, descs), ...leftoverVideoDescs(atts, videoDescs)].filter(Boolean).join('\n') || '（空）';
 }
 
 function toMd(session: ReturnType<typeof getSession> & object, chatTitle: string, msgs: Message[]): string {
@@ -122,6 +137,8 @@ function toJsonl(session: ReturnType<typeof getSession>, chatTitle: string, msgs
         attachments: m.body.attachments ?? [],
         /** ★ v0.13.4：识图描述也要在导出件里，否则「用户发图问了什么」在 jsonl 里查不到 */
         imageText: m.body.imageText ?? [],
+        /** ★ v1.21.0：视频转述同步进导出件 */
+        videoText: m.body.videoText ?? [],
         model: m.usage?.model ?? null,
         usage: m.usage
           ? {

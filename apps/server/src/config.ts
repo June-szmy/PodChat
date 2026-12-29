@@ -66,6 +66,8 @@ export function dataDir(): string {
 export function ensureDirs(): {
   data: string;
   blobs: string;
+  /** v1.21.0：流式视频上传临时落盘目录（.part 文件；启动/顺手清理超过 1h 的孤儿） */
+  blobsTmp: string;
   avatars: string;
   exports: string;
   backups: string;
@@ -81,6 +83,7 @@ export function ensureDirs(): {
   const dirs = {
     data,
     blobs: path.join(data, 'blobs'),
+    blobsTmp: path.join(data, 'blobs', '.tmp'),
     avatars: path.join(data, 'avatars'),
     exports: path.join(data, 'exports'),
     backups: path.join(data, 'backups'),
@@ -92,6 +95,22 @@ export function ensureDirs(): {
     pdfCache: path.join(data, 'pdfcache'),
   };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
+  // ★ v1.21.0：顺手清扫 blobs/.tmp 下超过 1 小时未完成的孤儿 .part 文件（安全 try/catch，零报错）
+  try {
+    const cutoff = Date.now() - 3600_000;
+    for (const name of fs.readdirSync(dirs.blobsTmp)) {
+      if (!name.endsWith('.part')) continue;
+      const p = path.join(dirs.blobsTmp, name);
+      try {
+        const st = fs.statSync(p);
+        if (st.isFile() && st.mtimeMs < cutoff) fs.unlinkSync(p);
+      } catch {
+        // 忽略并发删除或句柄占用
+      }
+    }
+  } catch {
+    // 目录不可读时忽略，绝不阻断启动
+  }
   return dirs;
 }
 

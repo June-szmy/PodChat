@@ -72,7 +72,7 @@ interface LeaseRecord {
   providerId: string | null;
   costCny: number;
   imageCount: number;
-  kind: 'chat' | 'image_gen';
+  kind: 'chat' | 'image_gen' | 'video_vlm';
 }
 
 interface StickyDebtState {
@@ -427,7 +427,7 @@ export interface AcquireBudgetRequest {
   reserveCny: number;
   imageCount?: number;
   maxImagesPerDay?: number;
-  kind?: 'chat' | 'image_gen';
+  kind?: 'chat' | 'image_gen' | 'video_vlm';
 }
 
 export async function acquireDailyBudget(req: AcquireBudgetRequest): Promise<AcquireBudgetResult> {
@@ -463,8 +463,10 @@ export async function acquireDailyBudget(req: AcquireBudgetRequest): Promise<Acq
       };
     }
 
+    const enforceCostGate = cfg.enabled && (req.kind !== 'video_vlm' || cfg.includeBackground);
+
     // 2) 按 provider 日费用闸
-    if (cfg.enabled && providerId) {
+    if (enforceCostGate && providerId) {
       const provLimit = cfg.byProviderCny[providerId] ?? 0;
       if (provLimit > 0) {
         const exceeded = reqCost > 0 ? usedProv + reqCost > provLimit + 1e-9 : usedProv >= provLimit - 1e-9;
@@ -483,7 +485,7 @@ export async function acquireDailyBudget(req: AcquireBudgetRequest): Promise<Acq
     }
 
     // 3) 全局日费用闸
-    if (cfg.enabled && cfg.globalDailyCostCny > 0) {
+    if (enforceCostGate && cfg.globalDailyCostCny > 0) {
       const globalLimit = cfg.globalDailyCostCny;
       const exceeded = reqCost > 0 ? usedTotal + reqCost > globalLimit + 1e-9 : usedTotal >= globalLimit - 1e-9;
       if (exceeded) {

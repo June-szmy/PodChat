@@ -29,6 +29,14 @@ export interface AttachmentLike {
   name?: string;
   mime?: string;
   size?: number;
+  image?: boolean;
+  video?: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  hasAudio?: boolean;
+  posterBlob?: string;
+  keyframes?: Array<{ blob: string; tsSec: number; mime?: string; size?: number; bytes?: number }>;
 }
 
 /** 一个附件的判断结果 */
@@ -37,28 +45,38 @@ export interface AttachmentSlot {
   index: number;
   /** 在**图片序列**里的下标（非图片 = -1）。`body.imageText[imageIdx]` 就是它的描述 */
   imageIdx: number;
-  kind: 'image' | 'file';
+  /** 在**视频序列**里的下标（非视频 = -1）。`body.videoText[videoIdx]` 就是它的描述 */
+  videoIdx: number;
+  kind: 'image' | 'video' | 'file';
   /** 展示用名字（没有 name 就用 blob 前 8 位） */
   name: string;
-  /** 识图描述；没有就是 null（消费方自己决定「读不到」怎么说） */
+  /** 识图 / 视频转述描述；没有就是 null（消费方自己决定「读不到」怎么说） */
   desc: string | null;
 }
 
 /**
  * 逐个附件判断。**纯函数**：不读库、不看时间，验收可以直接喂 fixture。
  *
- * ★ descs 比图片多时（附件被删过）用不上的那些不会丢 —— 调用方拿 `leftovers` 自己决定。
+ * ★ descs / videoDescs 比对应附件多时（附件被删过）用不上的那些不会丢 —— 调用方拿 `leftoverDescs` / `leftoverVideoDescs` 自己决定。
  */
-export function judgeAttachments(atts: AttachmentLike[] | undefined, descs: unknown = []): AttachmentSlot[] {
+export function judgeAttachments(
+  atts: AttachmentLike[] | undefined,
+  descs: unknown = [],
+  videoDescs: unknown = [],
+): AttachmentSlot[] {
   const list = Array.isArray(atts) ? atts : [];
   const notes = Array.isArray(descs) ? descs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
+  const vNotes = Array.isArray(videoDescs) ? videoDescs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
   let imageIdx = 0;
+  let videoIdx = 0;
   return list.map((a, index) => {
     const isImage = String(a.mime ?? '').startsWith('image/');
+    const isVideo = !isImage && a.video === true;
     const slot: AttachmentSlot = {
       index,
       imageIdx: -1,
-      kind: isImage ? 'image' : 'file',
+      videoIdx: -1,
+      kind: isImage ? 'image' : isVideo ? 'video' : 'file',
       name: a.name ?? String(a.blob ?? '').slice(0, 8),
       desc: null,
     };
@@ -66,15 +84,27 @@ export function judgeAttachments(atts: AttachmentLike[] | undefined, descs: unkn
       slot.imageIdx = imageIdx;
       slot.desc = notes[imageIdx] ?? null;
       imageIdx += 1;
+    } else if (isVideo) {
+      slot.videoIdx = videoIdx;
+      slot.desc = vNotes[videoIdx] ?? null;
+      videoIdx += 1;
     }
     return slot;
   });
 }
 
-/** 没用上的描述（附件数量比描述少，或描述错位）—— 调用方要决定是忽略还是附在末尾 */
+/** 没用上的图片描述（附件数量比描述少，或描述错位）—— 调用方要决定是忽略还是附在末尾 */
 export function leftoverDescs(atts: AttachmentLike[] | undefined, descs: unknown): string[] {
   const list = Array.isArray(atts) ? atts : [];
   const notes = Array.isArray(descs) ? descs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
   const imageCount = list.filter((a) => String(a.mime ?? '').startsWith('image/')).length;
   return notes.slice(imageCount);
+}
+
+/** 没用上的视频描述（视频附件数量比描述少，或描述错位） */
+export function leftoverVideoDescs(atts: AttachmentLike[] | undefined, videoDescs: unknown): string[] {
+  const list = Array.isArray(atts) ? atts : [];
+  const notes = Array.isArray(videoDescs) ? videoDescs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
+  const videoCount = list.filter((a) => !String(a.mime ?? '').startsWith('image/') && a.video === true).length;
+  return notes.slice(videoCount);
 }

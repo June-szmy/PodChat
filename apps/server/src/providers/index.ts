@@ -42,6 +42,18 @@ export function adapterSupportsImage(kind: string, model?: string | null): boole
   return capabilitiesFor(kind, model).imageParts;
 }
 
+/**
+ * ★ v1.21.0：这个 provider 的 adapter 是否支持原生视频直传。
+ *   一期铁律：GeminiNativeAdapter 的 videoParts 暂保持 false（直到二期批 3 补齐 convertContentParts 与 Files API），
+ *   仅当测试中显式使用 mock 且 modelId 含 mock-video 或 adapter 自身 capabilities.videoParts === true 时返回 true。
+ */
+export function adapterSupportsVideo(kind: string, modelId?: string | null): boolean {
+  if (kind === 'mock' && typeof modelId === 'string' && modelId.includes('mock-video')) {
+    return true;
+  }
+  return capabilitiesFor(kind, modelId).videoParts === true;
+}
+
 export { VaultLockedError, VaultKeyMismatchError, providerConfig } from './config.js';
 
 export { anthropic, gemini, mock, ollama, openai };

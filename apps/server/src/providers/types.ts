@@ -19,6 +19,8 @@ export interface Capabilities {
    *   self/both 档要带原图，光看模型 `supports_vision` 不够 —— adapter 不会转就是「配了不生效」。
    */
   imageParts: boolean;
+  /** ★ v1.21.0：这个 adapter 是否支持原生视频 content part（一期仅测试/支持原生协议的 adapter 为 true） */
+  videoParts?: boolean;
   /**
    * ★★ 2026-11-26：会不会接受**原生工具回灌** —— `assistant.tool_calls` + 一条 `role:'tool'`。
    *
@@ -42,6 +44,7 @@ export const DEFAULT_CAPS: Capabilities = {
   contextWindow: 32768,
   maxOutput: 4096,
   imageParts: false,
+  videoParts: false,
   /** ★ 默认**不开**：没声明的 provider 一律走文本回灌（保守） */
   nativeToolRole: false,
 };
@@ -179,8 +182,8 @@ export interface StreamRequest {
   tools?: ToolSchema[];
   params?: GenerateParams;
   signal?: AbortSignal;
-  /** 出站用途标记（默认 'llm_stream'；识图复用原生 adapter 时传 'vision'） */
-  purpose?: 'llm_stream' | 'vision';
+  /** 出站用途标记（默认 'llm_stream'；识图/视频 VLM 复用原生 adapter 时传 'vision' / 'video_vlm'） */
+  purpose?: 'llm_stream' | 'vision' | 'video_vlm';
   /** 可选单次出站超时覆盖（ms） */
   timeoutMs?: number;
   /** ★ v1.20.3：单跳工具调用策略（'omit' 专供 400 降级后彻底省略 tool_choice 字段） */

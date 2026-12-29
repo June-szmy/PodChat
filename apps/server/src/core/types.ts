@@ -14,6 +14,7 @@ export type MessageKind =
   | 'text'
   | 'pass'
   | 'image'
+  | 'video'
   | 'file'
   | 'tool_call'
   | 'tool_result'
@@ -37,6 +38,31 @@ export interface LoopGuardInfo {
   hop: number;
   blocked_tools?: string[];
   repeat_count?: number;
+}
+
+export interface VideoKeyframe {
+  blob: string;
+  tsSec: number;
+  mime?: string;
+  size?: number;
+  bytes?: number;
+}
+
+export interface Attachment {
+  blob: string;
+  name?: string;
+  mime?: string;
+  size?: number;
+  extUploadId?: string;
+  path?: string;
+  image?: boolean;
+  video?: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  hasAudio?: boolean;
+  posterBlob?: string;
+  keyframes?: VideoKeyframe[];
 }
 
 export interface MessageBody {
@@ -64,7 +90,7 @@ export interface MessageBody {
    * ★ v1.17.4（5a）：`path` 只由 agent `send_file` / 长回复兜底落库（虚拟路径 `self/…` `shared/…` `extra/…`）；
    *   用户上传 / 旧消息没有就是没有 —— 不回填、不按 name 猜。
    */
-  attachments?: { blob: string; name?: string; mime?: string; size?: number; extUploadId?: string; path?: string; image?: boolean }[];
+  attachments?: Attachment[];
   /**
    * ★ v1.20.0：AI 生图消息元数据（由 generate_image 工具落库）。
    */
@@ -82,6 +108,12 @@ export interface MessageBody {
    * 进 L1 原文窗、进摘要输入 —— 那两处是「对话史」，不是「记忆」。
    */
   imageText?: string[];
+  /**
+   * ★ v1.21.0：视频描述数组（按视频附件序列 `videoIdx` 对齐，与 `imageText` 同口径：进 L1/摘要，不进 FTS 与 L2/L3 长期记忆）。
+   */
+  videoText?: string[];
+  /** ★ v1.21.0：本轮视频理解审计留痕（结构化元数据）。 */
+  video?: Record<string, unknown>;
   replyTo?: string | null;
   mentions?: string[];
   reasoning?: string;

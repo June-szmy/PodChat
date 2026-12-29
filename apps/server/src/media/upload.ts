@@ -108,3 +108,275 @@ export function humanSize(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+// ---------------------------------------------------------------- v1.21.0 视频流式上传魔数状态机与 Range 解析
+
+export const VIDEO_SNIFF_MAX_BYTES = 65536; // 64 KiB
+
+export type VideoSniffResult =
+  | { state: 'sniffing' }
+  | { state: 'confirmed'; mime: 'video/mp4' | 'video/quicktime' | 'video/webm'; ext: '.mp4' | '.mov' | '.webm' }
+  | { state: 'rejected'; reason: string };
+
+const MP4_BRANDS = new Set([
+  'isom',
+  'iso2',
+  'iso3',
+  'iso4',
+  'iso5',
+  'iso6',
+  'mp41',
+  'mp42',
+  'avc1',
+  'M4V ',
+  'M4VH',
+  'M4VP',
+  'f4v ',
+  'dash',
+  'mp71',
+  'msdh',
+  'msix',
+]);
+
+function isMp4Brand(brand: string): boolean {
+  if (MP4_BRANDS.has(brand)) return true;
+  const lower = brand.toLowerCase();
+  return lower.startsWith('3gp') || lower.startsWith('3g2');
+}
+
+function readEbmlVint(buf: Buffer, offset: number, keepMarker: boolean): { value: number; length: number } | null {
+  if (offset >= buf.length) return null;
+  const first = buf[offset]!;
+  if (first === 0) return { value: -1, length: 0 };
+  let mask = 0x80;
+  let length = 1;
+  while (length <= 8 && (first & mask) === 0) {
+    mask >>= 1;
+    length += 1;
+  }
+  if (length > 8) return { value: -1, length: 0 };
+  if (offset + length > buf.length) return null;
+  let value = keepMarker ? first : first & ~mask;
+  for (let i = 1; i < length; i++) {
+    value = value * 256 + buf[offset + i]!;
+  }
+  return { value, length };
+}
+
+function sniffWebm(buf: Buffer, eof: boolean): VideoSniffResult {
+  // 已确认前 4 字节为 EBML 头 1A 45 DF A3
+  const headerSizeVint = readEbmlVint(buf, 4, false);
+  if (!headerSizeVint) {
+    return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'webm_incomplete_header' } : { state: 'sniffing' };
+  }
+  if (headerSizeVint.length === 0 || headerSizeVint.value <= 0) {
+    return { state: 'rejected', reason: 'webm_invalid_ebml_size' };
+  }
+  const headerStart = 4 + headerSizeVint.length;
+  const headerEnd = headerStart + headerSizeVint.value;
+  let pos = headerStart;
+  while (pos < headerEnd) {
+    if (pos >= buf.length) {
+      return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'webm_incomplete_header' } : { state: 'sniffing' };
+    }
+    const idVint = readEbmlVint(buf, pos, true);
+    if (!idVint) {
+      return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'webm_incomplete_header' } : { state: 'sniffing' };
+    }
+    if (idVint.length === 0 || idVint.length > 4) {
+      return { state: 'rejected', reason: 'webm_invalid_element_id' };
+    }
+    const sizeVint = readEbmlVint(buf, pos + idVint.length, false);
+    if (!sizeVint) {
+      return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'webm_incomplete_header' } : { state: 'sniffing' };
+    }
+    if (sizeVint.length === 0 || sizeVint.value < 0) {
+      return { state: 'rejected', reason: 'webm_invalid_element_size' };
+    }
+    const dataStart = pos + idVint.length + sizeVint.length;
+    const dataEnd = dataStart + sizeVint.value;
+    // DocType 元素 ID: 0x42 0x82
+    if (idVint.length === 2 && buf[pos] === 0x42 && buf[pos + 1] === 0x82) {
+      if (dataEnd > buf.length) {
+        return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'webm_truncated_doctype' } : { state: 'sniffing' };
+      }
+      const docType = buf.subarray(dataStart, dataEnd).toString('ascii').replace(/\0+$/, '').toLowerCase();
+      if (docType === 'webm') {
+        return { state: 'confirmed', mime: 'video/webm', ext: '.webm' };
+      }
+      return { state: 'rejected', reason: `unsupported_ebml_doctype:${docType}` };
+    }
+    pos = dataEnd;
+  }
+  return { state: 'rejected', reason: 'webm_missing_doctype' };
+}
+
+/**
+ * ★ v1.21.0：显式视频魔数嗅探状态机（支持最大 64 KiB 缓冲）。
+ *   白名单：MP4（video/mp4, .mp4）/ MOV（video/quicktime, .mov）/ WebM（video/webm, .webm）。
+ *   ISOBMFF 支持跳过前置 free / wide / skip box（含 64-bit largesize）并扫描 ftyp 的 major + 全部 compatible brands。
+ */
+export function feedVideoSniff(buf: Buffer, eof: boolean): VideoSniffResult {
+  if (buf.length === 0) {
+    return eof ? { state: 'rejected', reason: 'empty' } : { state: 'sniffing' };
+  }
+
+  // 1) WebM（EBML 头 1A 45 DF A3）
+  const ebmlMagic = [0x1a, 0x45, 0xdf, 0xa3];
+  if (buf[0] === 0x1a) {
+    if (buf.length < 4) {
+      const partialMatch = ebmlMagic.slice(0, buf.length).every((b, i) => buf[i] === b);
+      if (partialMatch && !eof) return { state: 'sniffing' };
+    } else if (buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+      return sniffWebm(buf, eof);
+    }
+  }
+
+  // 2) ISOBMFF（MP4 / MOV）
+  if (buf.length < 8) {
+    return eof ? { state: 'rejected', reason: 'too_short' } : { state: 'sniffing' };
+  }
+
+  let offset = 0;
+  while (true) {
+    if (offset + 8 > buf.length) {
+      return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'truncated_box_header' } : { state: 'sniffing' };
+    }
+    const rawSize = buf.readUInt32BE(offset);
+    const boxType = buf.subarray(offset + 4, offset + 8).toString('latin1');
+
+    if (boxType !== 'ftyp' && boxType !== 'free' && boxType !== 'wide' && boxType !== 'skip') {
+      return { state: 'rejected', reason: 'not_supported_video_container' };
+    }
+
+    let headerSize = 8;
+    let boxSize = rawSize;
+    if (rawSize === 1) {
+      if (offset + 16 > buf.length) {
+        return eof || buf.length >= VIDEO_SNIFF_MAX_BYTES ? { state: 'rejected', reason: 'truncated_largesize' } : { state: 'sniffing' };
+      }
+      const hi = buf.readUInt32BE(offset + 8);
+      const lo = buf.readUInt32BE(offset + 12);
+      boxSize = hi * 0x100000000 + lo;
+      headerSize = 16;
+      if (!Number.isSafeInteger(boxSize) || boxSize < 16) {
+        return { state: 'rejected', reason: 'invalid_box_size' };
+      }
+    } else if (rawSize === 0) {
+      if (boxType !== 'ftyp') {
+        return { state: 'rejected', reason: 'skip_box_to_eof' };
+      }
+    } else if (rawSize < 8) {
+      return { state: 'rejected', reason: 'invalid_box_size' };
+    }
+
+    if (boxType === 'free' || boxType === 'wide' || boxType === 'skip') {
+      const nextOffset = offset + boxSize;
+      if (nextOffset > VIDEO_SNIFF_MAX_BYTES) {
+        return { state: 'rejected', reason: 'ftyp_beyond_sniff_limit' };
+      }
+      if (nextOffset > buf.length) {
+        return eof ? { state: 'rejected', reason: 'missing_ftyp' } : { state: 'sniffing' };
+      }
+      offset = nextOffset;
+      continue;
+    }
+
+    // boxType === 'ftyp'
+    const ftypEnd = rawSize === 0 ? buf.length : offset + boxSize;
+    const targetEnd = Math.min(ftypEnd, VIDEO_SNIFF_MAX_BYTES);
+    if (rawSize !== 0 && buf.length < targetEnd && !eof && buf.length < VIDEO_SNIFF_MAX_BYTES) {
+      return { state: 'sniffing' };
+    }
+    if (buf.length < offset + headerSize + 8) {
+      return !eof && buf.length < VIDEO_SNIFF_MAX_BYTES ? { state: 'sniffing' } : { state: 'rejected', reason: 'truncated_ftyp' };
+    }
+
+    const majorBrand = buf.subarray(offset + headerSize, offset + headerSize + 4).toString('latin1');
+    const brands: string[] = [majorBrand];
+    const limit = Math.min(ftypEnd, buf.length);
+    for (let p = offset + headerSize + 8; p + 4 <= limit; p += 4) {
+      brands.push(buf.subarray(p, p + 4).toString('latin1'));
+    }
+
+    if (majorBrand === 'qt  ') {
+      return { state: 'confirmed', mime: 'video/quicktime', ext: '.mov' };
+    }
+    if (brands.some((b) => isMp4Brand(b))) {
+      return { state: 'confirmed', mime: 'video/mp4', ext: '.mp4' };
+    }
+    if (brands.includes('qt  ')) {
+      return { state: 'confirmed', mime: 'video/quicktime', ext: '.mov' };
+    }
+    return { state: 'rejected', reason: `unsupported_ftyp_brand:${majorBrand}` };
+  }
+}
+
+/**
+ * ★ v1.21.0：Windows 安全句柄关闭辅助 —— 先 end()/destroy() 并等底层 'close' 事件完成，
+ *   之后调用方再 unlink(.part)，杜绝 Windows EBUSY / EPERM 残留孤儿文件。
+ */
+export function closeWriteStream(ws: fs.WriteStream, abort = false): Promise<void> {
+  return new Promise((resolve) => {
+    if (ws.closed) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    ws.once('close', finish);
+    ws.once('error', finish);
+    if (abort) {
+      if (!ws.destroyed) ws.destroy();
+    } else if (!ws.destroyed && !ws.writableEnded) {
+      ws.end();
+    }
+  });
+}
+
+export type ByteRangeResult =
+  | { kind: 'ignore' }
+  | { kind: 'unsatisfiable' }
+  | { kind: 'range'; start: number; end: number };
+
+/**
+ * ★ v1.21.0：单段 HTTP Range 解析纯函数（RFC 9110 §14.1.2）。
+ *   - 非 bytes= / 多段（含逗号）/ 语法无效 → { kind: 'ignore' }（回落 200 整文件）
+ *   - 越界 / bytes=-0 / start >= totalSize / start > end / 空文件 → { kind: 'unsatisfiable' }（416）
+ *   - 合法单段（end 自动夹取 totalSize - 1）→ { kind: 'range', start, end }（206）
+ */
+export function parseByteRange(rangeHeader: string, totalSize: number): ByteRangeResult {
+  const raw = String(rangeHeader ?? '').trim();
+  if (!raw.toLowerCase().startsWith('bytes=')) return { kind: 'ignore' };
+  const spec = raw.slice(6).trim();
+  if (!spec || spec.includes(',')) return { kind: 'ignore' };
+  const m = /^(\d*)-(\d*)$/.exec(spec);
+  if (!m) return { kind: 'ignore' };
+  const [, startStr, endStr] = m;
+  if (!startStr && !endStr) return { kind: 'ignore' };
+
+  if (!startStr && endStr) {
+    // bytes=-suffix
+    const suffix = Number(endStr);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0 || totalSize <= 0) return { kind: 'unsatisfiable' };
+    const start = Math.max(0, totalSize - suffix);
+    return { kind: 'range', start, end: totalSize - 1 };
+  }
+
+  const start = Number(startStr);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= totalSize) return { kind: 'unsatisfiable' };
+
+  if (!endStr) {
+    // bytes=start-
+    return { kind: 'range', start, end: totalSize - 1 };
+  }
+
+  // bytes=start-end
+  const rawEnd = Number(endStr);
+  if (!Number.isSafeInteger(rawEnd) || start > rawEnd) return { kind: 'unsatisfiable' };
+  return { kind: 'range', start, end: Math.min(rawEnd, totalSize - 1) };
+}
