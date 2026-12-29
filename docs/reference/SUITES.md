@@ -13,7 +13,7 @@
 | P1（pooled / LRU / mention 整词） | 9 | `scripts/accept-p1.mjs` |
 | P1（串行队列四边界：超时/追加/停止/崩溃） | 24 | `scripts/accept-queue.mjs`（串行） |
 | P1（信封加密 + pass 管线 + 多 agent 各自回复） | 24 | `scripts/accept-p1b.mjs` |
-| P1（硬刹车七条 + 自动接力） | 24 | `scripts/accept-brakes.mjs` |
+| P1（硬刹车七条 + 自动接力） | 36 | `scripts/accept-brakes.mjs` |
 | P1/P2（引用回复 / Markdown / 为什么这么说 / 三层用量 / 未读） | 35 | `scripts/accept-interactions.mjs` |
 | P2a（记忆三层 / 检索 / persona 护栏） | 32 | `scripts/accept-p2a.mjs` |
 | §8.5 三步验收（整句检索 / 自动注入 / 查重 / tool_result） | 34 | `scripts/accept-recall.mjs` |
@@ -176,4 +176,4 @@
 | v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 24 | `scripts/accept-tool-loop-guard.mjs` |
 | v1.22.0 视频理解全量（28 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune / 404 自愈 / 12MiB 共享墙与四列缓存·日预算·异步 VLM / view_video 与 21 工具基线 / 164 路由·56 设置声明·AST 守卫） | 28 | `scripts/accept-video.mjs` |
 
-**合计：168 套 / 5220 项**
+**合计：168 套 / 5232 项**

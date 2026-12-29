@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.0**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.1**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-29（沿用知理整理版）
+> by 知鱼 · 2026-12-30（沿用知理整理版）
+
+## v1.22.1 · 2026-12-30
+
+快车道修复「刹车 1：`no_new_info`」首子轮跨轮误杀与自动接力外层循环未终止（by 知鱼；排查 `v1.20.3` 评审群 18:01:34 小白/小嘎被 `（本轮提前收束：no_new_info）` 误跳过事故后，六月原话「a快修吧」拍板方案 A 快车道修复；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖，路由 164 / 全局设置键 53 / 设置声明 56 / 基础工具基线 21 均不变，仅改动 3 文件）：`apps/server/src/core/strategy.ts`（+15 行）保持 `trigramJaccard`/`trigrams` 语义与签名不变，新增并导出 `NO_NEW_INFO_MIN_CHARS = 40`、`NO_NEW_INFO_JACCARD_THRESHOLD = 0.6` 与 `isNoNewInfoRepeat(prevText, nextText)`（双方去空白后均 `>= 40` 字且 Jaccard `> 0.6` 才判复读，短表态如「同意」「A. 全改对 / B. 无异议 / C. 能」永不误触）；`apps/server/src/core/orchestrator.ts`（+42/-13 行）在 `runRound` 维护本轮内存表 `spokenTextsInRound`（按 `agent.id` 记录本轮已交付非空非 pass 正文，跨新消息自然清零），首子轮（`subRound === 1`）绝不触发 `no_new_info` 刹车且不连坐后续未发言成员，仅自动接力子轮（`subRound >= 2`）比对本轮已交付正文，命中后 `skipRemaining(idx + 1, 'no_new_info')`（保留 `placeholder: true` 与 `（本轮提前收束：no_new_info）`）并返回 `stopReason: 'no_new_info'`，外层 `runRound` 立即 `emit('turn_end', { reason: 'no_new_info' })` 并 `break` 彻底中止自动接力循环，移除 `orchestrator.ts` 不再使用的 `lastAgentMessage`/`trigramJaccard` import（`repo.ts` 保留 `lastAgentMessage` 导出）；`scripts/accept-brakes.mjs`（+181 行，24 → **36 项**，+12）新增第 ⑧ 节覆盖 40 字/0.6 边界、首子轮跨轮短/长文不误杀与不连坐、自动接力短表态放行及自动接力长段本轮复读收束占位 + 外层 `turn_end(reason:'no_new_info')` 一停到底。预期全量基线 **168/168 套 / 5,232/5,232 项**，`typecheck` 0 错、`build` 通过，本机线上 `http://127.0.0.1:2333` 已重启并跨命令复验常驻 `v1.22.1 / schema v16 / pid=115364 / locked=false`。
 
 ## v1.22.0 · 2026-12-29
 
