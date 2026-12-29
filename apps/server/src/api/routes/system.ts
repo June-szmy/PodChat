@@ -66,6 +66,7 @@ import { migrationStatus, mainDbPath } from '../../db/meta.js';
 import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWire } from '../../core/dto.js';
 import { BIO_MAX_BYTES, NAME_MAX_BYTES, readUserProfile, writeUserProfile } from '../../core/user.js';
 import { readPrefs, writePrefs, type Prefs } from '../../core/prefs.js';
+import { readCoreLimitsRecord } from '../../core/core-limits.js';
 import { readFx as readCostFx } from '../../core/cost.js';
 import { backupDb } from '../../core/backup.js';
 import {
@@ -283,6 +284,14 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
       chatOrderDeprecated: true,
       /** ★ v0.21.12：左栏布局（'flat' | 'grouped'，默认 grouped），换设备也跟着人走 */
       chatLayout: (await import('../../core/layout.js')).readChatLayout(),
+      /** ★ v1.20.2：L3 核心块与 Agent 人设字数上限全局配置与版本号 */
+      ...(() => {
+        const rec = readCoreLimitsRecord();
+        return {
+          coreLimits: { persona: rec.persona, relation: rec.relation, rules: rec.rules },
+          coreLimitsVersion: rec.version,
+        };
+      })(),
     };
   });
 
@@ -417,6 +426,57 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
       budget: readToolBudget(),
       backgroundTemperature: sendBackgroundTemperature(),
     };
+  });
+
+  // ------------------------------------------------------------ L3 核心块与人设字数上限（v1.20.2）
+  app.get('/api/memory/core-limits', async () => {
+    const {
+      CORE_LIMIT_DEFAULTS,
+      CORE_LIMIT_TOTAL_MAX,
+      CORE_LIMIT_SINGLE_MAX,
+      CORE_LIMIT_PERSONA_MIN,
+      readCoreLimitsRecord: readRec,
+    } = await import('../../core/core-limits.js');
+    const rec = readRec();
+    return {
+      limits: { persona: rec.persona, relation: rec.relation, rules: rec.rules },
+      version: rec.version,
+      defaults: CORE_LIMIT_DEFAULTS,
+      totalMax: CORE_LIMIT_TOTAL_MAX,
+      singleMax: CORE_LIMIT_SINGLE_MAX,
+      personaMin: CORE_LIMIT_PERSONA_MIN,
+    };
+  });
+
+  app.put<{
+    Body: { persona?: number; relation?: number; rules?: number; reset?: boolean; expectedVersion?: number };
+  }>('/api/memory/core-limits', async (req, reply) => {
+    const { updateCoreLimits } = await import('../../core/core-limits.js');
+    const b = (req.body ?? {}) as {
+      persona?: number;
+      relation?: number;
+      rules?: number;
+      reset?: boolean;
+      expectedVersion?: number;
+    };
+    const opts = b.expectedVersion !== undefined ? { expectedVersion: b.expectedVersion } : undefined;
+    const patch =
+      b.reset === true
+        ? { reset: true as const }
+        : {
+            ...(b.persona !== undefined ? { persona: b.persona } : {}),
+            ...(b.relation !== undefined ? { relation: b.relation } : {}),
+            ...(b.rules !== undefined ? { rules: b.rules } : {}),
+          };
+    const r = updateCoreLimits(patch, opts);
+    if (!r.ok) {
+      reply.code(r.status);
+      if (r.status === 409) {
+        return { error: r.error, code: r.code, currentVersion: r.currentVersion, limits: r.limits };
+      }
+      return { error: r.error };
+    }
+    return { ok: true, limits: r.limits, version: r.version };
   });
 
   // ------------------------------------------------------------ 空闲自动锁（v0.14.9）

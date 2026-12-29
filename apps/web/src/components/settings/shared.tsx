@@ -13,13 +13,6 @@ import type { GeminiAdcSource, GeminiAuthMode } from './providers/gemini-auth-he
 
 export type Tab = 'profile' | 'providers' | 'agents' | 'external' | 'chats' | 'ui' | 'rules' | 'stickers' | 'shared' | 'vision' | 'search' | 'cost' | 'data' | 'security';
 
-/**
- * 人设的 L3 persona 块上限（与 `apps/server/src/core/memory.ts` 的 CORE_BLOCKS 对齐）。
- * ★ 前端只做提示和按钮禁用；**硬闸在服务端**（创建/编辑 agent、core/persona 两条路都校验）。
- */
-
-export const PERSONA_LIMIT = 800;
-
 /** 预设头像（与 apps/server/src/media/presets.ts 一致） */
 
 export const PRESETS = [

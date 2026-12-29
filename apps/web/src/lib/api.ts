@@ -6,6 +6,9 @@ import type {
   Bootstrap,
   Chat,
   ChatRules,
+  CoreBlockItem,
+  CoreLimits,
+  CoreLimitsResponse,
   DailyBudgetResponse,
   DailyUsageSnapshotDto,
   ImageGenStateResponse,
@@ -348,6 +351,14 @@ export const api = {
     req<{ ok: boolean; budget: ToolBudget }>('/api/limits', { method: 'PUT', body: JSON.stringify({ budget }) }),
   applyBudgetPreset: (preset: 'frugal' | 'default') =>
     req<{ ok: boolean; budget: ToolBudget }>('/api/limits', { method: 'PUT', body: JSON.stringify({ preset }) }),
+
+  /** ★ v1.20.2 人设与 L3 核心记忆字数上限 */
+  coreLimits: () => req<CoreLimitsResponse>('/api/memory/core-limits'),
+  setCoreLimits: (patch: { persona?: number; relation?: number; rules?: number; reset?: boolean; expectedVersion?: number }) =>
+    req<{ ok: boolean; limits: CoreLimits; version: number }>('/api/memory/core-limits', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
 
   /** ★ v0.14.9 空闲自动锁：5 / 10 / 30 / 60 分钟，0 = 从不上锁 */
   autolock: () =>
@@ -1080,9 +1091,7 @@ export const api = {
 
   // 记忆
   coreBlocks: (agentId: string) =>
-    req<{ blocks: { block: 'persona' | 'relation' | 'rules'; owner: 'user' | 'agent'; text: string; limit: number; description: string }[] }>(
-      `/api/agents/${agentId}/memories/core`,
-    ),
+    req<{ blocks: CoreBlockItem[] }>(`/api/agents/${agentId}/memories/core`),
   writeCoreBlock: (agentId: string, block: string, text: string) =>
     req<{ ok: boolean }>(`/api/agents/${agentId}/memories/core/${block}`, { method: 'PUT', body: JSON.stringify({ text }) }),
   rollbackCoreBlock: (agentId: string, block: string) =>

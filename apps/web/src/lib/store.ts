@@ -4,6 +4,7 @@
 // Executive Produced by June
 import { create } from 'zustand';
 import { api, connectWs } from './api.ts';
+import { CORE_LIMIT_DEFAULTS, type CoreLimits } from './corelimits.ts';
 import { activeSessionIdOf, assembleView, filterSessionId, resolveAutoFilter } from './timeline.ts';
 import type { SessionFilter, SessionMeta } from './timeline.ts';
 import {
@@ -63,6 +64,9 @@ interface State {
    *   气泡用量角标、识图缓存这些地方靠它跟随显示单位。
    */
   fxRate: number;
+  /** ★ v1.20.2：全局人设与 L3 核心记忆字数上限 + 乐观并发版本号 */
+  coreLimits: CoreLimits;
+  coreLimitsVersion: number;
   activeChatId: string | null;
   messages: Message[];
   messagesHasMore: boolean;
@@ -200,6 +204,8 @@ interface State {
   setLanAuthRequired: (v: boolean) => void;
   /** 改一个界面偏好：写服务端 + 本地立即生效 */
   savePrefs: (patch: Partial<Prefs>) => Promise<void>;
+  /** ★ v1.20.2：保存人设与 L3 核心记忆字数上限（一律以服务端回包覆盖本地；409 刷新本地并抛错） */
+  saveCoreLimits: (patch: { persona?: number; relation?: number; rules?: number; reset?: boolean }) => Promise<{ ok: boolean; limits: CoreLimits; version: number }>;
   agentOf: (id: string | null) => Agent | undefined;
   chatOf: (id: string | null) => Chat | undefined;
   /** 时间线（按 session 分段后的视图模型） */
@@ -344,6 +350,8 @@ export const useStore = create<State>((set, get) => {
   prefs: { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
   /** ★ v0.21.9：汇率（1 美元 = ? 元）；0 = 未设 → 全站回落人民币显示 */
   fxRate: 0,
+  coreLimits: { ...CORE_LIMIT_DEFAULTS },
+  coreLimitsVersion: 0,
   activeChatId: null,
   messages: [],
   messagesHasMore: false,
@@ -401,6 +409,8 @@ export const useStore = create<State>((set, get) => {
         providers: b.providers,
         prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
         fxRate: b.fx?.cnyPerUsd ?? 0,
+        coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
+        coreLimitsVersion: b.coreLimitsVersion ?? 0,
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
@@ -440,6 +450,8 @@ export const useStore = create<State>((set, get) => {
                   agents: b.agents,
                   chats: b.chats,
                   providers: b.providers,
+                  coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
+                  coreLimitsVersion: b.coreLimitsVersion ?? 0,
                   chatLayout: b.chatLayout ?? 'grouped',
                   locked: b.lock.locked,
                   needsSetup: Boolean(b.lock.needsSetup),
@@ -499,6 +511,8 @@ export const useStore = create<State>((set, get) => {
         providers: b.providers,
         prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
         fxRate: b.fx?.cnyPerUsd ?? 0,
+        coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
+        coreLimitsVersion: b.coreLimitsVersion ?? 0,
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
@@ -991,6 +1005,26 @@ export const useStore = create<State>((set, get) => {
       set({ prefs: before });
       applyTheme(before.theme);
       throw new Error('偏好保存失败');
+    }
+  },
+
+  async saveCoreLimits(patch) {
+    try {
+      const r = await api.setCoreLimits({ ...patch, expectedVersion: get().coreLimitsVersion });
+      set({ coreLimits: r.limits, coreLimitsVersion: r.version });
+      return r;
+    } catch (e) {
+      const err = e as Error & {
+        status?: number;
+        body?: { code?: string; currentVersion?: number; limits?: CoreLimits; error?: string };
+      };
+      if (err.status === 409 && err.body?.code === 'VERSION_CONFLICT') {
+        if (err.body.limits && typeof err.body.currentVersion === 'number') {
+          set({ coreLimits: err.body.limits, coreLimitsVersion: err.body.currentVersion });
+        }
+        throw new Error(err.body.error ?? '配置已被其他窗口修改，已刷新为最新值，请确认后重试');
+      }
+      throw e;
     }
   },
 

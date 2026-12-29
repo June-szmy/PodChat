@@ -74,20 +74,24 @@ export function WhyPanel({ why }: { why: WhyInjected }) {
           </span>
         </div>
         <div className={styles.coreBlocks}>
-          {why.tiers.l3.map((b) => (
-            <div key={b.block} className={styles.coreBlock}>
-              <span className={styles.coreName}>L3 {b.block}</span>
-              <div className={styles.coreTrack}>
-                <div
-                  className={`${styles.coreFill} ${b.chars > b.limit * 0.85 ? styles.coreWarn : ''}`}
-                  style={{ width: `${pct(b.chars, b.limit)}%` }}
-                />
+          {why.tiers.l3.map((b) => {
+            const disabled = b.limit === 0;
+            const overLimit = !disabled && b.chars > b.limit;
+            return (
+              <div key={b.block} className={styles.coreBlock}>
+                <span className={styles.coreName}>L3 {b.block}</span>
+                <div className={styles.coreTrack}>
+                  <div
+                    className={`${styles.coreFill} ${!disabled && (overLimit || b.chars > b.limit * 0.85) ? styles.coreWarn : ''}`}
+                    style={{ width: disabled ? '0%' : `${pct(b.chars, b.limit)}%` }}
+                  />
+                </div>
+                <span className={styles.coreValue} style={overLimit ? { color: 'var(--warn)' } : undefined}>
+                  {disabled ? '已禁用' : overLimit ? `${b.chars}/${b.limit} 超限` : `${b.chars}/${b.limit}`}
+                </span>
               </div>
-              <span className={styles.coreValue}>
-                {b.chars}/{b.limit}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

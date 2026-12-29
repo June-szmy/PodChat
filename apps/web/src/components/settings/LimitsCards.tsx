@@ -7,6 +7,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type AuditAnchorDto } from '../../lib/api.ts';
+import {
+  CORE_LIMIT_DEFAULTS,
+  CORE_LIMIT_PERSONA_MIN,
+  CORE_LIMIT_SINGLE_MAX,
+  CORE_LIMIT_TOTAL_MAX,
+  validateCoreLimits,
+} from '../../lib/corelimits.ts';
+import { useStore } from '../../lib/store.ts';
 import styles from '../Settings.module.css';
 
 export function GlobalLimitsCard() {
@@ -214,6 +222,137 @@ export function ToolBudgetCard() {
         <button className={styles.smallButton} onClick={() => void preset('default')} disabled={busy}>
           恢复默认
         </button>
+      </div>
+      {msg && <div className={styles.saveMsg} style={{ marginTop: 6 }}>{msg}</div>}
+    </div>
+  );
+}
+
+/**
+ * 人设与 L3 核心记忆字数上限卡（v1.20.2）：
+ *   三项共享 8,000 字总控硬顶，单项上限 4,000；人设下限 1，relation / rules 填 0 禁用（保留存量）。
+ */
+export function CoreLimitsCard() {
+  const coreLimits = useStore((s) => s.coreLimits);
+  const saveCoreLimits = useStore((s) => s.saveCoreLimits);
+  const [persona, setPersona] = useState(String(coreLimits.persona));
+  const [relation, setRelation] = useState(String(coreLimits.relation));
+  const [rules, setRules] = useState(String(coreLimits.rules));
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setPersona(String(coreLimits.persona));
+    setRelation(String(coreLimits.relation));
+    setRules(String(coreLimits.rules));
+  }, [coreLimits.persona, coreLimits.relation, coreLimits.rules]);
+
+  const parseNum = (v: string): number => {
+    const t = v.trim();
+    if (t === '') return Number.NaN;
+    return Number(t);
+  };
+
+  const validation = useMemo(
+    () =>
+      validateCoreLimits({
+        persona: parseNum(persona),
+        relation: parseNum(relation),
+        rules: parseNum(rules),
+      }),
+    [persona, relation, rules],
+  );
+
+  async function save() {
+    if (!validation.ok) {
+      setMsg(validation.error ?? '请检查输入值');
+      return;
+    }
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await saveCoreLimits({
+        persona: parseNum(persona),
+        relation: parseNum(relation),
+        rules: parseNum(rules),
+      });
+      setMsg(`已保存（人设 ${r.limits.persona} / 关系沉淀 ${r.limits.relation} / 纠偏守则 ${r.limits.rules}，下一轮生效）`);
+    } catch (e) {
+      setMsg(`保存失败：${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetDefaults() {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await saveCoreLimits({ reset: true });
+      setMsg(`已恢复默认（${r.limits.persona} / ${r.limits.relation} / ${r.limits.rules}，下一轮生效）`);
+    } catch (e) {
+      setMsg(`恢复默认失败：${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={styles.formCard} style={{ marginBottom: 12 }}>
+      <div className={styles.formTitle}>全局：人设与 L3 核心记忆字数上限</div>
+      <div className={styles.hint} style={{ padding: '0 0 8px' }}>
+        默认 {CORE_LIMIT_DEFAULTS.persona} / {CORE_LIMIT_DEFAULTS.relation} / {CORE_LIMIT_DEFAULTS.rules} 字；
+        单项上限 {CORE_LIMIT_SINGLE_MAX} 字，三项合计硬上限 <strong>{CORE_LIMIT_TOTAL_MAX} 字</strong>。
+        关系沉淀（relation）或纠偏守则（rules）<strong>填 0 表示禁用</strong>（不注入上下文且不可写入，保留既有存量与历史，调回 &gt;0 立即恢复）；
+        人设下限 {CORE_LIMIT_PERSONA_MIN} 字，不可为 0。
+      </div>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+        <label className={styles.field} style={{ width: 130 }}>
+          <span className={styles.label}>人设（{CORE_LIMIT_PERSONA_MIN}~{CORE_LIMIT_SINGLE_MAX}）</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={CORE_LIMIT_PERSONA_MIN}
+            max={CORE_LIMIT_SINGLE_MAX}
+            value={persona}
+            onChange={(e) => setPersona(e.target.value)}
+          />
+        </label>
+        <label className={styles.field} style={{ width: 145 }}>
+          <span className={styles.label}>关系沉淀（0~{CORE_LIMIT_SINGLE_MAX}）</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={0}
+            max={CORE_LIMIT_SINGLE_MAX}
+            value={relation}
+            onChange={(e) => setRelation(e.target.value)}
+          />
+        </label>
+        <label className={styles.field} style={{ width: 145 }}>
+          <span className={styles.label}>纠偏守则（0~{CORE_LIMIT_SINGLE_MAX}）</span>
+          <input
+            className={styles.input}
+            type="number"
+            min={0}
+            max={CORE_LIMIT_SINGLE_MAX}
+            value={rules}
+            onChange={(e) => setRules(e.target.value)}
+          />
+        </label>
+        <button className={styles.smallButton} onClick={() => void save()} disabled={busy || !validation.ok}>
+          {busy ? '保存中…' : '保存'}
+        </button>
+        <button className={styles.smallButton} onClick={() => void resetDefaults()} disabled={busy}>
+          恢复默认
+        </button>
+      </div>
+      <div
+        className={validation.ok ? styles.hint : styles.warn}
+        style={{ marginTop: 6 }}
+      >
+        当前合计 {validation.total} / {CORE_LIMIT_TOTAL_MAX} 字
+        {!validation.ok && validation.error ? `（${validation.error}）` : ''}
       </div>
       {msg && <div className={styles.saveMsg} style={{ marginTop: 6 }}>{msg}</div>}
     </div>

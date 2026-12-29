@@ -4,7 +4,7 @@
 // Executive Produced by June
 import { adapterFor, adapterSupportsImage, capabilitiesFor, providerConfig } from '../providers/index.js';
 import { appendSystemDynamic, updateSystemDynamic } from '../providers/types.js';
-import type { ProviderError, StreamChunk } from '../providers/types.js';
+import type { ProviderError, StreamChunk, ToolSchema } from '../providers/types.js';
 import { emit } from './bus.js';
 import { notifyExtMessageFinalized } from './ext-events.js';
 import { assemble, outOfContextPlaceholder } from './context.js';
@@ -13,7 +13,8 @@ import { toMessageDtoForWire } from './dto.js';
 import { getAgent, getMessage, getSession, listMembers, appendMessage, updateMessageBody, updateMessageStatus, touchAgentSpoke, bumpSessionStats, changeMessageKind, chatRules } from './repo.js';
 import { costForCall, costOfHops, recordCost } from './cost.js';
 import { resolveModel, getModelMeta, type ResolvedModel } from './modeltier.js';
-import { MEMORY_TOOLS } from './tools.js';
+import { buildMemoryTools } from './tools.js';
+import { readCoreLimits, type CoreLimits } from './core-limits.js';
 import { readSearchConfig, webToolsIfReady } from './websearch.js';
 import { imageGenToolsIfReady } from './imagegen.js';
 import type { BudgetLease } from './daily-budget.js';
@@ -77,6 +78,26 @@ export function abortTurnsForChat(chatId: string): string[] {
     aborted.push(msgId);
   }
   return aborted;
+}
+
+/** 单轮工具表组装入口（runTurn 真实调用，验收脚本可直接穿透检验） */
+export function buildTurnTools(input: {
+  agent: Agent;
+  toolMode: 'native' | 'text-protocol' | 'none';
+  viewImageReady: boolean;
+  coreLimits?: CoreLimits;
+  webTools?: ToolSchema[];
+  imageGenTools?: ToolSchema[];
+}): { allTools: ToolSchema[]; toolsForNative: ToolSchema[] | undefined } {
+  const memoryDisabled =
+    !!input.agent.memory_policy_json && JSON.parse(input.agent.memory_policy_json || '{}')?.enabled === false;
+  const memoryTools = memoryDisabled ? [] : buildMemoryTools(input.coreLimits ?? readCoreLimits());
+  const webTools = input.webTools ?? webToolsIfReady();
+  const fileTools = input.viewImageReady ? FILE_TOOLS : FILE_TOOLS.filter((t) => t.name !== 'view_image');
+  const imageGenTools = input.imageGenTools ?? imageGenToolsIfReady();
+  const allTools = [...memoryTools, ...webTools, ...fileTools, ...imageGenTools];
+  const toolsForNative = input.toolMode === 'native' && allTools.length ? allTools : undefined;
+  return { allTools, toolsForNative };
 }
 
 export function activeTurnCount(): number {
@@ -544,24 +565,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   //   native → function calling；text-protocol → prompt 里教它输出 <tool>；
   //   none → 一个都不给，只当纯聊天（L3 注入/摘要/检索都是服务端做的）
   const toolMode = caps.tools;
-  const memoryTools = agent.memory_policy_json && JSON.parse(agent.memory_policy_json || '{}')?.enabled === false ? [] : MEMORY_TOOLS;
-  /**
-   * ★ v0.8（DESIGN §23）：联网搜索作为**普通 function 工具**注入，和记忆工具并列。
-   *
-   *   没配搜索时 `webToolsIfReady()` 返回空数组 —— 模型连看都看不到这两个工具，
-   *   行为跟 v0.7 完全一样（不能让「没配」变成「模型瞎调」）。
-   */
-  const webTools = webToolsIfReady();
-  /**
-   * ★ v0.14：文件工具（DESIGN v0.14 §5）。和记忆 / 搜索 / 表情并列注入。
-   *   `fileBudget` 按 turn 累计读 64KB / 写 1MB、20 次 —— 单次上限挡不住「连读 20 次」。
-   *
-   * ★★ v0.21.14：`view_image` 在 `off` 档**不进 schema**（识图关掉了就不该有这个工具）。
-   *   关掉一档工具和「回调里拒绝」是两回事：前者模型根本不知道有这个能力，
-   *   后者会让它先规划、再被拒，白烧一轮（而且日志里像故障）。
-   */
   const viewImageReady = visionCfg.mode !== 'off';
-  const fileTools = viewImageReady ? FILE_TOOLS : FILE_TOOLS.filter((t) => t.name !== 'view_image');
   const fileBudget = new TurnBudget(toolBudget);
   /**
    * ★ v0.18.2：跨 agent 交接。A 往发布区写文件 → turn 结束时落一条 `system_note`，
@@ -574,14 +578,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const generatedImages: { msgId: string; blob: string; name: string; modelKey: string }[] = [];
   /** ★ v1.20.0：本轮对话各跳的日预算预占 lease（落账后统一释放） */
   const chatLeases: BudgetLease[] = [];
-  const imageGenTools = imageGenToolsIfReady();
-  /**
-   * ★ v0.22：**`sentStickers` 没了** —— `send_sticker` 工具已删，表情改成正文里直接写 `[标签]`，
-   *   由前端渲染成图。于是「只发表情」不再是工具副作用，它本来就是一段非空正文，
-   *   下面那些 `sentStickers.length > 0` 的判据全部跟着去掉（三态判据反而更干净了）。
-   */
-  const allTools = [...memoryTools, ...webTools, ...fileTools, ...imageGenTools];
-  const toolsForNative = toolMode === 'native' && allTools.length ? allTools : undefined;
+  const { allTools, toolsForNative } = buildTurnTools({ agent, toolMode, viewImageReady });
   /**
    * ★★ 2026-11-26：原生 tool role 回灌是否可用。
    *

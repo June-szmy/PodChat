@@ -9,11 +9,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api.ts';
 import { useStore } from '../../lib/store.ts';
+import { canSaveAgentProfile } from '../../lib/corelimits.ts';
 import styles from '../Settings.module.css';
-import { PERSONA_LIMIT, refreshStore, isReasoningPreset, toAgentDraft } from './shared.tsx';
+import { refreshStore, isReasoningPreset, toAgentDraft } from './shared.tsx';
 import type { AgentDraft } from './shared.tsx';
 import { UtilityModelCard } from './UtilityModelCard.tsx';
-import { GlobalLimitsCard, ToolBudgetCard } from './LimitsCards.tsx';
+import { CoreLimitsCard, GlobalLimitsCard, ToolBudgetCard } from './LimitsCards.tsx';
 import { buildAgentSavePayload, type UtilityTierState } from './agents/agent-form-helpers.ts';
 import { AgentProfileForm } from './agents/AgentProfileForm.tsx';
 import { AgentModelTierCards } from './agents/AgentModelTierCards.tsx';
@@ -21,6 +22,7 @@ import { AgentModelTierCards } from './agents/AgentModelTierCards.tsx';
 export function AgentsTab() {
   const agents = useStore((s) => s.agents);
   const providers = useStore((s) => s.providers);
+  const coreLimits = useStore((s) => s.coreLimits);
   const [sel, setSel] = useState<string | null>(agents[0]?.id ?? null);
   const [draft, setDraft] = useState<AgentDraft | null>(null);
   const [msg, setMsg] = useState('');
@@ -353,8 +355,13 @@ export function AgentsTab() {
       setMsg('昵称必填');
       return;
     }
-    if (draft.persona.length > PERSONA_LIMIT) {
-      setMsg(`人设超过 ${PERSONA_LIMIT} 字上限（当前 ${draft.persona.length} 字），请压缩后再保存`);
+    const personaCheck = canSaveAgentProfile({
+      nextPersona: draft.persona,
+      beforePersona: agent?.persona,
+      personaLimit: coreLimits.persona,
+    });
+    if (!personaCheck.ok) {
+      setMsg(personaCheck.reason ?? `人设超过 ${coreLimits.persona} 字上限（当前 ${draft.persona.length} 字），请压缩后再保存`);
       return;
     }
     setSaving(true);
@@ -403,6 +410,7 @@ export function AgentsTab() {
       {/* ★ v0.14.7：全局回复超时（0 / 留空 = 不设超时） */}
       <GlobalLimitsCard />
       <ToolBudgetCard />
+      <CoreLimitsCard />
       <UtilityModelCard />
       <div className={styles.agentLayout}>
       <div className={styles.agentList}>
@@ -423,6 +431,7 @@ export function AgentsTab() {
           <AgentProfileForm
             draft={draft}
             agent={agent}
+            personaLimit={coreLimits.persona}
             setDraft={setDraft}
             uploadingAvatar={uploadingAvatar}
             avatarMsg={avatarMsg}

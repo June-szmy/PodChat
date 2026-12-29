@@ -10,6 +10,7 @@ import {
   insertMemory,
   replaceMemory,
   writeCoreBlock,
+  checkCoreDedupe,
   forgetMemory,
   dedupe,
   supersedeMemory,
@@ -21,88 +22,117 @@ import {
   type CoreBlock,
   type Memory,
 } from './memory.js';
+import { CORE_LIMIT_DEFAULTS, readCoreLimits, type CoreLimits } from './core-limits.js';
+import { readUserProfile } from './user.js';
 
-export const MEMORY_TOOLS: ToolSchema[] = [
-  {
-    name: 'memory_search',
-    description:
-      '语义检索长期记忆（L2 档案 + L3 core）。命中带时间与来源（标「推断」只作线索）；行首 8 位短 id 可用于 replace/forget。',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: '检索短语或关键词；少于 3 个字会退化为模糊匹配' },
-        limit: { type: 'number', description: '返回条数，默认 5，最多 20' },
-      },
-      required: ['query'],
-    },
-  },
-  {
-    name: 'memory_grep',
-    description: '按字面子串精确搜你自己的记忆（不切词、不做语义联想，新的在前）；查话题语义用 memory_search。',
-    parameters: {
-      type: 'object',
-      properties: {
-        pattern: { type: 'string', description: '要匹配的字面字符串' },
-        limit: { type: 'number', description: '返回条数，默认 20，最多 100' },
-      },
-      required: ['pattern'],
-    },
-  },
-  {
-    name: 'memory_insert',
-    description: '新增 L2 记忆（写前自动查重）。闲聊、群梗和用户说过的事都可记，不限于实用信息。',
-    parameters: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', description: '一句话内容，别写段落' },
-        tags: { type: 'array', items: { type: 'string' }, description: '检索标签' },
-        importance: {
-          type: 'number',
-          description: '0~1：闲聊梗 ≈ 0.3；偏好/事实 ≈ 0.5；约定/雷区/纠正 ≈ 0.8；核心人设 ≈ 1',
-        },
-      },
-      required: ['text'],
-    },
-  },
-  {
-    name: 'memory_replace',
-    description: '改写已有记忆（保留版本链），用于用户纠正过的说法；支持完整 id 或 8 位短 id。',
-    parameters: {
-      type: 'object',
-      properties: {
-        memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id' },
-        new_text: { type: 'string', description: '新内容' },
-        reason: { type: 'string', description: '改写原因' },
-      },
-      required: ['memory_id', 'new_text'],
-    },
-  },
-  {
+function buildRethinkTool(limits: CoreLimits): ToolSchema {
+  const relOn = limits.relation > 0;
+  const rulesOn = limits.rules > 0;
+
+  let blockEnum: CoreBlock[];
+  let description: string;
+  if (relOn && rulesOn) {
+    blockEnum = ['relation', 'rules'];
+    description = `整块重写 L3 核心块（非追加）：relation（关系沉淀：动态称呼/约定/梗/雷区，上限 ${limits.relation} 字）与 rules（纠偏守则：被明确纠正后的长期行为约束，上限 ${limits.rules} 字）。勿复述人设或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
+  } else if (relOn) {
+    blockEnum = ['relation'];
+    description = `整块重写 L3 核心块（非追加）：仅 relation 启用（关系沉淀：动态称呼/约定/梗/雷区，上限 ${limits.relation} 字）；rules 已禁用（上限为 0）。勿复述人设或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
+  } else if (rulesOn) {
+    blockEnum = ['rules'];
+    description = `整块重写 L3 核心块（非追加）：仅 rules 启用（纠偏守则：被明确纠正后的长期行为约束，上限 ${limits.rules} 字）；relation 已禁用（上限为 0）。勿复述人设或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
+  } else {
+    blockEnum = ['relation', 'rules'];
+    description = '当前 L3 核心块（relation / rules）均已禁用（上限为 0），本工具暂不可写入。';
+  }
+
+  return {
     name: 'memory_rethink',
-    description:
-      '整块重写 agent 的 L3 core 块（不是追加）。persona 归用户不可改；仅可维护 relation（上限 2500 字）与 rules（上限 1500 字）。超限会直接报错、整块一个字都写不进去（不是截断），请自行压到限内再写。',
+    description,
     parameters: {
       type: 'object',
       properties: {
-        block: { type: 'string', enum: ['relation', 'rules'], description: '要重写的块' },
+        block: { type: 'string', enum: blockEnum, description: '要重写的块' },
         full_text: { type: 'string', description: '整块新内容（非增量）' },
       },
       required: ['block', 'full_text'],
     },
-  },
-  {
-    name: 'memory_forget',
-    description: '软删一条记忆（保留审计），用户明确要求忘掉时用；支持完整 id 或 8 位短 id。',
-    parameters: {
-      type: 'object',
-      properties: {
-        memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id' },
-        reason: { type: 'string' },
+  };
+}
+
+/** 按当前 L3 上限动态构建记忆工具表（配置不变时字节级确定，零 Prompt Cache 抖动） */
+export function buildMemoryTools(limits: CoreLimits = readCoreLimits()): ToolSchema[] {
+  return [
+    {
+      name: 'memory_search',
+      description:
+        '语义检索长期记忆（L2 档案 + L3 core）。命中带时间与来源（标「推断」只作线索）；行首 8 位短 id 可用于 replace/forget。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '检索短语或关键词；少于 3 个字会退化为模糊匹配' },
+          limit: { type: 'number', description: '返回条数，默认 5，最多 20' },
+        },
+        required: ['query'],
       },
-      required: ['memory_id'],
     },
-  },
-];
+    {
+      name: 'memory_grep',
+      description: '按字面子串精确搜你自己的记忆（不切词、不做语义联想，新的在前）；查话题语义用 memory_search。',
+      parameters: {
+        type: 'object',
+        properties: {
+          pattern: { type: 'string', description: '要匹配的字面字符串' },
+          limit: { type: 'number', description: '返回条数，默认 20，最多 100' },
+        },
+        required: ['pattern'],
+      },
+    },
+    {
+      name: 'memory_insert',
+      description: '新增 L2 记忆（写前自动查重）。闲聊、群梗和用户说过的事都可记，不限于实用信息。',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: '一句话内容，别写段落' },
+          tags: { type: 'array', items: { type: 'string' }, description: '检索标签' },
+          importance: {
+            type: 'number',
+            description: '0~1：闲聊梗 ≈ 0.3；偏好/事实 ≈ 0.5；约定/雷区/纠正 ≈ 0.8；核心人设 ≈ 1',
+          },
+        },
+        required: ['text'],
+      },
+    },
+    {
+      name: 'memory_replace',
+      description: '改写已有记忆（保留版本链），用于用户纠正过的说法；支持完整 id 或 8 位短 id。',
+      parameters: {
+        type: 'object',
+        properties: {
+          memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id' },
+          new_text: { type: 'string', description: '新内容' },
+          reason: { type: 'string', description: '改写原因' },
+        },
+        required: ['memory_id', 'new_text'],
+      },
+    },
+    buildRethinkTool(limits),
+    {
+      name: 'memory_forget',
+      description: '软删一条记忆（保留审计），用户明确要求忘掉时用；支持完整 id 或 8 位短 id。',
+      parameters: {
+        type: 'object',
+        properties: {
+          memory_id: { type: 'string', description: '完整 id 或尾 8 位短 id' },
+          reason: { type: 'string' },
+        },
+        required: ['memory_id'],
+      },
+    },
+  ];
+}
+
+export const MEMORY_TOOLS: ToolSchema[] = buildMemoryTools(CORE_LIMIT_DEFAULTS);
 
 export interface ToolOutcome {
   name: string;
@@ -332,11 +362,28 @@ export function runMemoryTool(name: string, args: Record<string, unknown>, ctx: 
       const fullText = String(args.full_text ?? '');
       // ★ by:'agent' —— persona 会被拒（DESIGN §8.2 护栏 1）
       const r = writeCoreBlock(agent.id, block, fullText, { by: 'agent', sessionId: ctx.sessionId });
+      if (!r.ok) {
+        return {
+          name,
+          ok: false,
+          brief: `重写 ${block} 被拒：${r.error}`,
+          result: { error: r.error },
+        };
+      }
+      const dedupeWarning = checkCoreDedupe(fullText, {
+        persona: agent.persona,
+        userBio: readUserProfile().bio.trim(),
+      });
       return {
         name,
-        ok: r.ok,
-        brief: r.ok ? `重写 core.${block}（${fullText.length} 字）` : `重写 ${block} 被拒：${r.error}`,
-        result: r.ok ? { ok: true, block, chars: fullText.length } : { error: r.error },
+        ok: true,
+        brief: `重写 core.${block}（${fullText.length} 字）`,
+        result: {
+          ok: true,
+          block,
+          chars: fullText.length,
+          ...(dedupeWarning ? { dedupeWarning } : {}),
+        },
       };
     }
     case 'memory_forget': {

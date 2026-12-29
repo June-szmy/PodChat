@@ -476,7 +476,13 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           sawTruncated = true;
         }
         for (const o of outcomes) {
-          emit({ t: 'memory_op', agentId: agent.id, op: o.name, layer: isWebTool(o.name) ? 'web' : 'L2', brief: o.brief });
+          emit({
+            t: 'memory_op',
+            agentId: agent.id,
+            op: o.name,
+            layer: isWebTool(o.name) ? 'web' : o.name === 'memory_rethink' ? 'L3' : 'L2',
+            brief: o.brief,
+          });
         }
         const toolMsgId = appendMessage({
           chatId: chat.id,

@@ -6,15 +6,17 @@
 
 import type { ReactNode, RefObject } from 'react';
 import { parseTemperatureInput, DEFAULT_TEMPERATURE } from '../../../lib/agentParams.ts';
+import { canSaveAgentProfile } from '../../../lib/corelimits.ts';
 import { AvatarPicker } from '../../AvatarPicker.tsx';
 import type { Agent } from '../../../lib/types.ts';
 import styles from '../../Settings.module.css';
-import { PERSONA_LIMIT, PRESETS } from '../shared.tsx';
+import { PRESETS } from '../shared.tsx';
 import type { AgentDraft } from '../shared.tsx';
 
 export interface AgentProfileFormProps {
   draft: AgentDraft;
   agent: Agent | null;
+  personaLimit: number;
   setDraft: (next: AgentDraft) => void;
   uploadingAvatar: boolean;
   avatarMsg: string;
@@ -33,6 +35,7 @@ export interface AgentProfileFormProps {
 export function AgentProfileForm({
   draft,
   agent,
+  personaLimit,
   setDraft,
   uploadingAvatar,
   avatarMsg,
@@ -47,6 +50,11 @@ export function AgentProfileForm({
   onRemove,
   children,
 }: AgentProfileFormProps) {
+  const personaCheck = canSaveAgentProfile({
+    nextPersona: draft.persona,
+    beforePersona: agent?.persona,
+    personaLimit,
+  });
   return (
     <>
       <div className={styles.row2}>
@@ -117,8 +125,8 @@ export function AgentProfileForm({
       <label className={styles.field}>
         <span className={styles.label}>
           人设（进 system prompt 静态段）{' '}
-          <span className={styles.hint}>
-            {draft.persona.length}/{PERSONA_LIMIT} 字（L3 persona 块上限）
+          <span className={personaCheck.overLimit ? styles.warn : styles.hint}>
+            {draft.persona.length}/{personaLimit} 字（人设字数上限）
           </span>
         </span>
         <textarea
@@ -128,8 +136,10 @@ export function AgentProfileForm({
           placeholder="它是谁、怎么说话、有什么习惯…"
           onChange={(e) => setDraft({ ...draft, persona: e.target.value })}
         />
-        {draft.persona.length > PERSONA_LIMIT && (
-          <span className={styles.warn}>超了 {draft.persona.length - PERSONA_LIMIT} 字，保存会被服务端拒绝</span>
+        {personaCheck.overLimit && (
+          <span className={styles.warn}>
+            当前超限 {personaCheck.overBy} 字，编辑人设保存需压缩至上限内
+          </span>
         )}
       </label>
 
@@ -185,8 +195,8 @@ export function AgentProfileForm({
         <button
           className={styles.primaryButton}
           onClick={() => void onSave()}
-          disabled={saving || draft.persona.length > PERSONA_LIMIT}
-          title={draft.persona.length > PERSONA_LIMIT ? `人设超过 ${PERSONA_LIMIT} 字上限` : undefined}
+          disabled={saving || !personaCheck.ok}
+          title={!personaCheck.ok ? personaCheck.reason : undefined}
         >
           {saving ? '保存中…' : '保存'}
         </button>
@@ -197,7 +207,7 @@ export function AgentProfileForm({
         )}
         {msg && <span className={styles.saveMsg}>{msg}</span>}
       </div>
-      <p className={styles.note}>人设属于 agent 的只读 persona 块（L3）：agent 自己不可改写，只有你能改。</p>
+      <p className={styles.note}>人设属于 agent 的静态设定（进 ## 人设）：agent 自己不可改写，只有你能改。</p>
 
       {pendingAvatar && (
         <AvatarPicker

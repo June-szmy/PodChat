@@ -376,6 +376,29 @@ export interface Prefs {
   toolCards: 'all' | 'errors';
 }
 
+import type { CoreLimits } from './corelimits.ts';
+
+export type { CoreLimits };
+
+export interface CoreLimitsResponse {
+  limits: CoreLimits;
+  version: number;
+  defaults: CoreLimits;
+  totalMax: number;
+  singleMax: number;
+  personaMin: number;
+}
+
+export interface CoreBlockItem {
+  block: 'relation' | 'rules';
+  owner: 'agent';
+  text: string;
+  limit: number;
+  disabled: boolean;
+  overLimit: boolean;
+  description: string;
+}
+
 export interface Bootstrap {
   /** ★ v0.11：`name` 来自用户资料卡；`id` 永远是 `user:june`（历史消息主键） */
   me: { id: string; name: string; avatar?: string | null; bio?: string };  agents: Agent[];
@@ -390,6 +413,9 @@ export interface Bootstrap {
   chatOrderRev?: number;
   /** ★ v1.9.0：会话列表布局（服务端 `ui.chat_layout` 是真源；旧服务端没有这个字段时回落 grouped） */
   chatLayout?: 'flat' | 'grouped';
+  /** ★ v1.20.2：全局人设与 L3 核心记忆字数上限及版本号 */
+  coreLimits?: CoreLimits;
+  coreLimitsVersion?: number;
 }
 
 // ---------------------------------------------------------------- v1.20.0 生图与按日预算 DTO

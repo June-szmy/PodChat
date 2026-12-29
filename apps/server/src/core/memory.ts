@@ -6,44 +6,37 @@ import { getDb } from '../db/index.js';
 import { ftsLiteral } from './fts.js';
 import { ulid } from './ulid.js';
 import type { Agent } from './types.js';
+import {
+  CORE_LIMIT_DEFAULTS,
+  coreLimit,
+  readCoreLimits,
+  type CoreBlock,
+  type CoreLimitKey,
+} from './core-limits.js';
+
+export { coreLimit, type CoreBlock, type CoreLimitKey };
 
 export type MemoryTier = 'L3_core' | 'L2_episodic' | 'archival';
 export type OwnerKind = 'agent' | 'group' | 'user';
-/**
- * ★ v0.11：`user` 块删了（六月拍板）。
- *
- *   它原来是「关于老大六月我知道什么」—— 和新的用户资料卡（`core/user.ts`）重叠：
- *   资料卡是**用户自己声明**的，这块是 **agent 观察到的**，混在一起 agent 分不清哪句可信。
- *
- *   现在职责拆开了：
- *     · 用户声明的（名字/称呼/在忙什么）→ 资料卡 bio，进静态段「## 和我聊天的人」
- *     · agent 观察到的（他爱吃什么）→ L2 archival（`memory_insert` 默认就是它）
- *
- *   老库里的 `user` 块内容会由 migrate 搬进 L2 archival，**不丢弃**。
- */
-export type CoreBlock = 'persona' | 'relation' | 'rules';
 
 /**
- * L3 core 三块的所有权与上限（DESIGN §8.1，v0.14.4 调整）。
- *
- * ★ v0.14.4：900/800/700 → **800 / 2500 / 1500**（合计 4800 字 ≈ 14.4KB ≈ 3.1k token）。
- *   口径来自六月：人设实际写不到 900，压到 800；relation（约定/梗/雷区）和 rules
- *   才是真的会越写越长，给到 2500 / 1500。参考 DSH-mnemon 的 USER.md 4KB / MEMORY.md 10KB。
- *
- * ★ persona 这个 800 是**硬上限**：以前只有 `writeCoreBlock` 拦，路由和设置页都能绕过，
- *   导致「抽屉显示前 800 字、实际 prompt 是全文、一编辑保存就切掉尾巴」。v0.14.4 把
- *   POST/PUT agent、core/persona 两个口都补上校验，UI 也加了计数。
+ * L3 core 两块定义（v1.20.2：persona 已彻底剥离出 L3，回归 Agent 人设字段）。
+ * 这里的 limit 为默认值，运行时上限一律动态读取 `readCoreLimits()`。
  */
-export const CORE_BLOCKS: { block: CoreBlock; owner: 'user' | 'agent'; description: string; limit: number }[] = [
-  { block: 'persona', owner: 'user', description: 'agent 是谁、怎么说话、性格锚点。用户维护，agent 只读', limit: 800 },
-  { block: 'relation', owner: 'agent', description: 'agent 与用户之间的约定、梗、雷区', limit: 2500 },
-  { block: 'rules', owner: 'agent', description: 'agent 给自己定的规矩', limit: 1500 },
+export const CORE_BLOCKS: { block: CoreBlock; owner: 'agent'; description: string; limit: number }[] = [
+  {
+    block: 'relation',
+    owner: 'agent',
+    description: '关系沉淀：与用户及群成员之间的动态称呼、长期约定、共同梗、相处雷区与默契（不复述人设与资料卡，不记一次性流水）',
+    limit: CORE_LIMIT_DEFAULTS.relation,
+  },
+  {
+    block: 'rules',
+    owner: 'agent',
+    description: '纠偏守则：对话中被用户明确纠正、指导后形成的长期行为、输出与协作约束（不复述人设已有守则）',
+    limit: CORE_LIMIT_DEFAULTS.rules,
+  },
 ];
-
-/** 某块的上限（给「绕过 writeCoreBlock 的写入路径」复用，别各自再写死一份数字） */
-export function coreLimit(block: CoreBlock): number {
-  return CORE_BLOCKS.find((d) => d.block === block)?.limit ?? 0;
-}
 
 export interface MemoryRow {
   id: string;
@@ -119,17 +112,37 @@ function toMemory(r: MemoryRow): Memory {
 
 // ---------------------------------------------------------------- L3 core 块
 
-/** 读某 agent 的 core 四块（persona 块从 agents.persona 来，其余从 memories） */
-export function readCoreBlocks(agent: Agent): { block: CoreBlock; owner: 'user' | 'agent'; text: string; limit: number; description: string }[] {
+/** 读某 agent 的 L3 core 两块（relation / rules），绝不做读时截断 */
+export function readCoreBlocks(
+  agent: Agent,
+): {
+  block: CoreBlock;
+  owner: 'agent';
+  text: string;
+  limit: number;
+  disabled: boolean;
+  overLimit: boolean;
+  description: string;
+}[] {
   const db = getDb();
+  const limits = readCoreLimits();
   return CORE_BLOCKS.map((def) => {
-    if (def.block === 'persona') {
-      return { ...def, text: agent.persona.slice(0, def.limit) };
-    }
     const row = db
       .prepare("SELECT * FROM memories WHERE owner_kind='agent' AND owner_id=? AND tier='L3_core' AND block=? AND superseded_by IS NULL")
       .get(agent.id, def.block) as unknown as MemoryRow | undefined;
-    return { ...def, text: row?.text ?? '' };
+    const text = row?.text ?? '';
+    const limit = limits[def.block];
+    const disabled = limit === 0;
+    const overLimit = limit > 0 && text.length > limit;
+    return {
+      block: def.block,
+      owner: def.owner,
+      text,
+      limit,
+      disabled,
+      overLimit,
+      description: def.description,
+    };
   });
 }
 
@@ -194,8 +207,8 @@ export function grepMemories(
 }
 
 /**
- * 重写一个 core 块（memory_rethink 语义：整块替换，不是追加）。
- * ★ persona 只读护栏：agent 不可改写，只有用户能改（DESIGN §8.2）。
+ * 重写一个 L3 core 块（memory_rethink 语义：整块替换，不是追加）。
+ * ★ v1.20.2：动态读取上限；limit===0 禁用态拒错不删存量；超限报错不截断原文不动。
  */
 export function writeCoreBlock(
   agentId: string,
@@ -203,13 +216,17 @@ export function writeCoreBlock(
   text: string,
   opts: { by: 'agent' | 'user'; reason?: string; sessionId?: string } = { by: 'agent' },
 ): { ok: boolean; error?: string; memory?: Memory } {
+  if ((block as string) === 'persona') {
+    return { ok: false, error: 'persona 已归属 Agent 人设字段，请改用 PUT /api/agents/:id 修改' };
+  }
   const def = CORE_BLOCKS.find((d) => d.block === block);
   if (!def) return { ok: false, error: `未知的 core 块：${block}` };
-  if (def.owner === 'user' && opts.by === 'agent') {
-    return { ok: false, error: 'persona 由用户维护，agent 不可改写' };
+  const limit = coreLimit(block);
+  if (limit === 0) {
+    return { ok: false, error: `L3 块 ${block} 已禁用（上限为 0），无法写入` };
   }
-  if (text.length > def.limit) {
-    return { ok: false, error: `超出 ${def.limit} 字上限（当前 ${text.length} 字），请压缩后再写` };
+  if (text.length > limit) {
+    return { ok: false, error: `超出 ${limit} 字上限（当前 ${text.length} 字），请压缩后再写` };
   }
 
   const db = getDb();
@@ -267,26 +284,143 @@ export function writeCoreBlock(
   return { ok: true, memory: toMemory(row) };
 }
 
-/** 回滚 core 块到上一版（DESIGN §8.1 护栏 3） */
+/** 回滚 core 块到上一版（DESIGN §8.1 护栏 3；v1.20.2：禁用检查 + 正文 + revisions + FTS 同入单事务） */
 export function rollbackCoreBlock(agentId: string, block: CoreBlock): { ok: boolean; error?: string; text?: string } {
+  const def = CORE_BLOCKS.find((d) => d.block === block);
+  if (!def) return { ok: false, error: `未知的 core 块：${block}` };
   const db = getDb();
-  const mem = db
-    .prepare("SELECT * FROM memories WHERE owner_kind='agent' AND owner_id=? AND tier='L3_core' AND block=? AND superseded_by IS NULL")
-    .get(agentId, block) as unknown as MemoryRow | undefined;
-  if (!mem) return { ok: false, error: '这个 core 块还没有历史版本' };
-  const rev = db.prepare('SELECT * FROM memory_revisions WHERE memory_id=? ORDER BY at DESC LIMIT 1').get(mem.id) as
-    | { id: number; before: string; after: string; at: number }
-    | undefined;
-  if (!rev) return { ok: false, error: '没有可回滚的版本' };
-  db.prepare('INSERT INTO memory_revisions (memory_id,before,after,reason,at) VALUES (?,?,?,?,?)').run(
-    mem.id,
-    mem.text,
-    rev.before,
-    'rollback',
-    Date.now(),
-  );
-  db.prepare('UPDATE memories SET text=?, updated_at=? WHERE id=?').run(rev.before, Date.now(), mem.id);
-  return { ok: true, text: rev.before };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (coreLimit(block) === 0) {
+      db.exec('ROLLBACK');
+      return { ok: false, error: `L3 块 ${block} 已禁用（上限为 0），无法回滚` };
+    }
+    const mem = db
+      .prepare("SELECT * FROM memories WHERE owner_kind='agent' AND owner_id=? AND tier='L3_core' AND block=? AND superseded_by IS NULL")
+      .get(agentId, block) as unknown as MemoryRow | undefined;
+    if (!mem) {
+      db.exec('ROLLBACK');
+      return { ok: false, error: '这个 core 块还没有历史版本' };
+    }
+    const rev = db
+      .prepare('SELECT * FROM memory_revisions WHERE memory_id=? ORDER BY at DESC, id DESC LIMIT 1')
+      .get(mem.id) as { id: number; before: string; after: string; at: number } | undefined;
+    if (!rev) {
+      db.exec('ROLLBACK');
+      return { ok: false, error: '没有可回滚的版本' };
+    }
+    const now = Date.now();
+    db.prepare('INSERT INTO memory_revisions (memory_id,before,after,reason,at) VALUES (?,?,?,?,?)').run(
+      mem.id,
+      mem.text,
+      rev.before,
+      'rollback',
+      now,
+    );
+    db.prepare('UPDATE memories SET text=?, updated_at=? WHERE id=?').run(rev.before, now, mem.id);
+    db.prepare('DELETE FROM memories_fts WHERE rowid=(SELECT rowid FROM memories WHERE id=?)').run(mem.id);
+    db.prepare('INSERT INTO memories_fts (rowid, text, tags) VALUES ((SELECT rowid FROM memories WHERE id=?), ?, ?)').run(
+      mem.id,
+      rev.before,
+      ['core', block].join(' '),
+    );
+    db.exec('COMMIT');
+    return { ok: true, text: rev.before };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* ignore rollback error */
+    }
+    throw err;
+  }
+}
+
+export interface CoreDedupeHit {
+  source: 'persona' | 'user_bio';
+  snippet: string;
+  score: number;
+}
+
+export interface CoreDedupeWarning {
+  message: string;
+  hits: CoreDedupeHit[];
+}
+
+const CORE_DEDUPE_THRESHOLD = 0.55;
+const CORE_DEDUPE_MIN_LEN = 6;
+
+function normForCoreDedupe(s: string): string {
+  return s.replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
+}
+
+function charTrigrams(s: string): Set<string> {
+  const chars = Array.from(s);
+  const set = new Set<string>();
+  for (let i = 0; i <= chars.length - 3; i++) {
+    set.add(chars[i]! + chars[i + 1]! + chars[i + 2]!);
+  }
+  return set;
+}
+
+/**
+ * 确定性轻量软去重检测（v1.20.2 §3.3）：
+ * 单向字符 trigram 含入率 >= 0.55 且句子与参考源规范化长度均 >= 6 字时给出警告。
+ * 仅在写入落盘成功后调用，绝不硬拒。
+ */
+export function checkCoreDedupe(
+  text: string,
+  sources: { persona?: string; userBio?: string },
+): CoreDedupeWarning | null {
+  const refs: { source: 'persona' | 'user_bio'; trigrams: Set<string> }[] = [];
+  const pNorm = normForCoreDedupe(sources.persona ?? '');
+  if (Array.from(pNorm).length >= CORE_DEDUPE_MIN_LEN) {
+    refs.push({ source: 'persona', trigrams: charTrigrams(pNorm) });
+  }
+  const bNorm = normForCoreDedupe(sources.userBio ?? '');
+  if (Array.from(bNorm).length >= CORE_DEDUPE_MIN_LEN) {
+    refs.push({ source: 'user_bio', trigrams: charTrigrams(bNorm) });
+  }
+  if (refs.length === 0) return null;
+
+  const sentences = text.split(/[\n。！？；;]+/);
+  const hits: CoreDedupeHit[] = [];
+
+  for (const raw of sentences) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const cNorm = normForCoreDedupe(trimmed);
+    if (Array.from(cNorm).length < CORE_DEDUPE_MIN_LEN) continue;
+    const cTri = charTrigrams(cNorm);
+    if (cTri.size === 0) continue;
+
+    let best: CoreDedupeHit | null = null;
+    for (const ref of refs) {
+      let overlap = 0;
+      for (const t of cTri) {
+        if (ref.trigrams.has(t)) overlap++;
+      }
+      const rawScore = overlap / cTri.size;
+      if (rawScore >= CORE_DEDUPE_THRESHOLD) {
+        const score = Number(rawScore.toFixed(2));
+        if (!best || score > best.score) {
+          best = {
+            source: ref.source,
+            snippet: trimmed.slice(0, 60),
+            score,
+          };
+        }
+      }
+    }
+    if (best) hits.push(best);
+  }
+
+  if (hits.length === 0) return null;
+  hits.sort((a, b) => b.score - a.score);
+  return {
+    message: '检测到部分内容与人设或用户资料卡高度重合（已正常写入，下次重写时可精简去重）',
+    hits: hits.slice(0, 3),
+  };
 }
 
 export function coreBlockHistory(agentId: string, block: CoreBlock, limit = 20): { before: string; after: string; reason: string; at: number }[] {
@@ -764,7 +898,7 @@ export function retrieve(
    *   传 `'L2'` 和不传完全一样。留着比没有更糟：它让调用方以为自己在过滤。
    *   真要做「L2 视角」得另起一个参数并真的接线（排除 `tier='L3_core'`），那是新功能不是清理。
    */
-  opts: { limit?: number; since?: number; until?: number; agentId?: string } = {},
+  opts: { limit?: number; since?: number; until?: number; agentId?: string; excludeTiers?: MemoryTier[] } = {},
 ): RetrieveHit[] {
   const q = query.trim();
   if (!q) return [];
@@ -773,6 +907,8 @@ export function retrieve(
   const now = Date.now();
   const chars = Array.from(q).length;
   const pool = Math.max(limit * 4, 20);
+  const excludeTiers = opts.excludeTiers?.filter(Boolean) ?? [];
+  const tierPlaceholders = excludeTiers.map(() => '?').join(',');
 
   const ftsIds: string[] = [];
   const likeIds: string[] = [];
@@ -791,6 +927,10 @@ export function retrieve(
       const conds = ['memories_fts MATCH ?', 'm.owner_kind=?', 'm.owner_id=?', 'm.superseded_by IS NULL'];
       // ★ v1.9.0：按字面量转义（裸绑会让 `AND` / `(` / 未闭合引号变成语法错，被 catch 吞掉降级）
       const args: unknown[] = [ftsLiteral(term), ownerKind, ownerId];
+      if (excludeTiers.length > 0) {
+        conds.push(`m.tier NOT IN (${tierPlaceholders})`);
+        args.push(...excludeTiers);
+      }
       if (opts.since) {
         conds.push('m.created_at >= ?');
         args.push(opts.since);
@@ -822,6 +962,10 @@ export function retrieve(
     const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
     const conds = ['owner_kind=?', 'owner_id=?', 'superseded_by IS NULL', "text LIKE ? ESCAPE '\\'"];
     const args: unknown[] = [ownerKind, ownerId, like];
+    if (excludeTiers.length > 0) {
+      conds.push(`tier NOT IN (${tierPlaceholders})`);
+      args.push(...excludeTiers);
+    }
     if (opts.since) {
       conds.push('created_at >= ?');
       args.push(opts.since);
@@ -869,11 +1013,15 @@ export function retrieve(
   // ★ 标签命中（DESIGN §9.6：「agent 的记忆条目带 tags，等价于 World Info 的 key」）
   {
     const samples = [...keys, q];
+    const tagConds = ['owner_kind=?', 'owner_id=?', 'superseded_by IS NULL', 'tags_json IS NOT NULL', "tags_json <> '[]'"];
+    const tagArgs: unknown[] = [ownerKind, ownerId];
+    if (excludeTiers.length > 0) {
+      tagConds.push(`tier NOT IN (${tierPlaceholders})`);
+      tagArgs.push(...excludeTiers);
+    }
     const rows = db
-      .prepare(
-        "SELECT id, tags_json, created_at FROM memories WHERE owner_kind=? AND owner_id=? AND superseded_by IS NULL AND tags_json IS NOT NULL AND tags_json <> '[]'",
-      )
-      .all(ownerKind, ownerId) as unknown as { id: string; tags_json: string; created_at: number }[];
+      .prepare(`SELECT id, tags_json, created_at FROM memories WHERE ${tagConds.join(' AND ')}`)
+      .all(...(tagArgs as never[])) as unknown as { id: string; tags_json: string; created_at: number }[];
     for (const r of rows) {
       let tags: unknown;
       try {

@@ -148,12 +148,12 @@ export function relativeTime(ts: number, now = Date.now()): string {
  *      （`memory_insert` 不带 tier 时默认就是 archival，可检索、可遗忘）。
  */
 export function renderCoreBlocks(agent: Agent): string {
-  const blocks = readCoreBlocks(agent).filter((b) => b.block !== 'persona');
+  const blocks = readCoreBlocks(agent).filter((b) => !b.disabled && b.text.trim().length > 0);
   if (blocks.length === 0) return '';
   const body = blocks
     .map(
       (b) =>
-        `  <${b.block} description="${b.description}" owner="${b.owner}"${b.owner === 'user' ? ' read_only="true"' : ''} chars_current="${b.text.length}" chars_limit="${b.limit}">${b.text || '（空）'}</${b.block}>`,
+        `  <${b.block} description="${b.description}" owner="${b.owner}" chars_current="${b.text.length}" chars_limit="${b.limit}">${b.text}</${b.block}>`,
     )
     .join('\n');
   return `<memory_blocks>\n${body}\n</memory_blocks>`;
@@ -533,7 +533,7 @@ function buildStatic(
     '它比这一轮对话活得久。按下面两类记，别自我审查：',
     '- **该记**：偏好/雷区/口头禅、群里的共识与不同观点、跨天的近况（这周在赶论文）、约定与梗（蒸馏成「谁 + 什么事」，如「阿明怕香菜」）、你给自己定的规矩 —— 新事直接 `memory_insert`，改旧事才先 `memory_search`。',
     '- **别记**：读了哪个文件、调了什么工具、任务第几步、把这一轮原文整段贴进去、一次就过气的状态（刚查了天气）—— 这些是流水账；值得留的那句蒸馏成一句再记。',
-    '- `relation` / `rules` 是 L3 核心块，**只有你自己能写**：随手记的进 L2，高频或铁律才升格进 L3；空着就用 `memory_rethink` 写一版。',
+    '- `relation`（关系沉淀）与 `rules`（纠偏守则）是 L3 核心块，**只有你自己能写**：随手记的进 L2，只有沉淀出长期默契或被明确纠偏后的约束，才用 `memory_rethink` 写入；没有就留空，不复述「## 人设」与用户资料卡已有内容。',
   ].join('\n');
 
   const profile = userSection(me).join('\n');
@@ -869,7 +869,7 @@ function searchSegment(
   if (!query.trim()) return { text: '', ids: [], used: 0 };
   let hits: ReturnType<typeof retrieve> = [];
   try {
-    hits = retrieve('agent', agent.id, query, { limit: 6 });
+    hits = retrieve('agent', agent.id, query, { limit: 6, excludeTiers: ['L3_core'] });
   } catch {
     hits = [];
   }
@@ -1244,7 +1244,7 @@ export function assemble(args: {
   ];
   void outReserve;
 
-  // ★ 三层用量（DESIGN §8.7 的三层用量条）：L1 原文窗 / L2 摘要+archival / L3 core 四块
+  // ★ 三层用量（DESIGN §8.7 的三层用量条）：L1 原文窗 / L2 摘要+archival / L3 core 两块（relation / rules）
   const coreBlocks = readCoreBlocks(agent);
   const tiers: WhyInjected['tiers'] = {
     l1: { messages: picked.length, tokens: usedVerbatim },

@@ -148,11 +148,12 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
      *   写进库后 prompt 用全文、抽屉只显示前 800，一编辑就切尾巴。
      */
     if (!ext) {
-      const { coreLimit } = await import('../../core/memory.js');
+      const { coreLimit } = await import('../../core/core-limits.js');
       const persona = String(b.persona);
-      if (persona.length > coreLimit('persona')) {
+      const limit = coreLimit('persona');
+      if (persona.length > limit) {
         reply.code(400);
-        return { error: `人设超过 ${coreLimit('persona')} 字上限（当前 ${persona.length} 字），请压缩后再保存` };
+        return { error: `人设超过 ${limit} 字上限（当前 ${persona.length} 字），请压缩后再保存` };
       }
     }
     /**
@@ -243,12 +244,22 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
     if (b.persona_extra !== undefined) patch.persona_extra_json = JSON.stringify(b.persona_extra);
     if (b.params !== undefined) patch.params_json = JSON.stringify(b.params);
     if (b.memory_policy !== undefined) patch.memory_policy_json = JSON.stringify(b.memory_policy);
-    // ★ v0.14.4：编辑 agent 也是 persona 的写入路径，800 字上限同样要拦
+    // ★ v1.20.2：beforeAgent 前移，未修改人设（仅 normEol 归一化，不做 trim）时跳过超限校验放行其他字段
+    const beforeAgent = getAgent(req.params.id);
+    if (!beforeAgent) {
+      reply.code(404);
+      return { error: 'agent 不存在' };
+    }
     if (typeof patch.persona === 'string') {
-      const { coreLimit } = await import('../../core/memory.js');
-      if (patch.persona.length > coreLimit('persona')) {
-        reply.code(400);
-        return { error: `人设超过 ${coreLimit('persona')} 字上限（当前 ${patch.persona.length} 字），请压缩后再保存` };
+      const { coreLimit, normEol } = await import('../../core/core-limits.js');
+      if (normEol(patch.persona) === normEol(beforeAgent.persona)) {
+        delete patch.persona;
+      } else {
+        const limit = coreLimit('persona');
+        if (patch.persona.length > limit) {
+          reply.code(400);
+          return { error: `人设超过 ${limit} 字上限（当前 ${patch.persona.length} 字），请压缩后再保存` };
+        }
       }
     }
     /**
@@ -264,7 +275,6 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
         return { error: `handle "@${h}" 已被占用，换一个`, conflict: 'handle' };
       }
     }
-    const beforeAgent = getAgent(req.params.id);
     try {
       const a = updateAgent(req.params.id, patch as never);
       if (!a) {
@@ -600,19 +610,12 @@ export function registerAgentsRoutes(app: FastifyInstance, deps: ServerDeps): vo
       reply.code(404);
       return { error: 'agent 不存在' };
     }
-    const { writeCoreBlock, coreLimit } = await import('../../core/memory.js');
+    const { writeCoreBlock } = await import('../../core/memory.js');
     const block = req.params.block as never;
     const text = String(req.body?.text ?? '');
     if (block === 'persona') {
-      // persona 落在 agents.persona（用户维护的只读块）
-      // ★ v0.14.4：这条路径以前直接 updateAgent、完全绕过 writeCoreBlock 的上限校验
-      const limit = coreLimit('persona');
-      if (text.length > limit) {
-        reply.code(400);
-        return { error: `超出 ${limit} 字上限（当前 ${text.length} 字），请压缩后再写` };
-      }
-      updateAgent(agent.id, { persona: text });
-      return { ok: true, block: 'persona', text };
+      reply.code(400);
+      return { error: 'persona 已归属 Agent 人设字段，请改用 PUT /api/agents/:id 修改' };
     }
     const r = writeCoreBlock(agent.id, block, text, { by: 'user', reason: 'UI 编辑' });
     if (!r.ok) {

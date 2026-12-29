@@ -13,16 +13,10 @@
 // Executive Produced by June
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { coreBlockStatus } from '../lib/corelimits.ts';
 import { useStore } from '../lib/store.ts';
+import type { CoreBlockItem } from '../lib/types.ts';
 import styles from './MemoryBody.module.css';
-
-interface CoreBlock {
-  block: 'persona' | 'relation' | 'rules';
-  owner: 'user' | 'agent';
-  text: string;
-  limit: number;
-  description: string;
-}
 
 interface MemoryItem {
   id: string;
@@ -51,16 +45,15 @@ interface Hit extends MemoryItem {
  *   观察到的那些现在走 L2 archival（下面那个页签里能看见、能删）。
  */
 const BLOCK_LABEL: Record<string, string> = {
-  persona: 'persona（我的人设，你维护）',
-  relation: 'relation（约定、梗、雷区）',
-  rules: 'rules（我给自己定的规矩）',
+  relation: 'relation（关系沉淀）',
+  rules: 'rules（纠偏守则）',
 };
 
 export function MemoryBody({ agentId }: { agentId: string }) {
   /** ★ v1.7.3：外部 agent 的记忆由它自己在外面管，抽屉里要说明，别让人以为是丢了 */
   const isExternal = useStore((s) => s.agents.find((a) => a.id === agentId)?.kind === 'external');
   const [tab, setTab] = useState<'core' | 'l2' | 'test'>('core');
-  const [blocks, setBlocks] = useState<CoreBlock[]>([]);
+  const [blocks, setBlocks] = useState<CoreBlockItem[]>([]);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   /**
    * ★ v0.15.2：已遗忘（软删）的条数。
@@ -103,7 +96,7 @@ export function MemoryBody({ agentId }: { agentId: string }) {
     setHits([]);
   }, [agentId]);
 
-  async function saveBlock(b: CoreBlock) {
+  async function saveBlock(b: CoreBlockItem) {
     setMsg('');
     try {
       await api.writeCoreBlock(agentId, b.block, draft);
@@ -116,7 +109,7 @@ export function MemoryBody({ agentId }: { agentId: string }) {
     }
   }
 
-  async function rollback(b: CoreBlock) {
+  async function rollback(b: CoreBlockItem) {
     setMsg('');
     try {
       const r = await api.rollbackCoreBlock(agentId, b.block);
@@ -182,58 +175,78 @@ export function MemoryBody({ agentId }: { agentId: string }) {
       <div className={styles.body}>
         {tab === 'core' && (
           <>
-            {blocks.map((b) => (
-              <div key={b.block} className={styles.block}>
-                <div className={styles.blockHead}>
-                  <span className={styles.blockName}>{BLOCK_LABEL[b.block] ?? b.block}</span>
-                  <span className={b.owner === 'user' ? styles.ownerUser : styles.ownerAgent}>{b.owner === 'user' ? '你维护' : 'agent 可写'}</span>
-                </div>
-                <div className={styles.blockMeta}>
-                  {b.text.length} / {b.limit} 字
-                  <div className={styles.limitBar}>
-                    <div style={{ width: `${Math.min(100, (b.text.length / b.limit) * 100)}%` }} />
+            {blocks.map((b) => {
+              const status = coreBlockStatus(b.text.length, b.limit);
+              const isDisabled = b.disabled || status.disabled;
+              const isOver = b.overLimit || status.overLimit;
+              const overBy = isOver ? Math.max(0, b.text.length - b.limit) : 0;
+              return (
+                <div key={b.block} className={styles.block}>
+                  <div className={styles.blockHead}>
+                    <span className={styles.blockName}>{BLOCK_LABEL[b.block] ?? b.block}</span>
+                    <span className={isDisabled ? styles.ownerUser : styles.ownerAgent}>
+                      {isDisabled ? '已禁用' : 'agent 可写'}
+                    </span>
                   </div>
-                </div>
-                {editing === b.block ? (
-                  <>
-                    <textarea className={styles.textarea} rows={5} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
-                    <div className={styles.row}>
-                      <button className={styles.primary} onClick={() => void saveBlock(b)}>
-                        保存
-                      </button>
-                      <button className={styles.small} onClick={() => setEditing(null)}>
-                        取消
-                      </button>
-                      <span className={styles.counter}>
-                        {draft.length}/{b.limit}
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p className={styles.blockText}>{b.text || '（空）'}</p>
-                    <div className={styles.row}>
-                      <button
-                        className={styles.small}
-                        onClick={() => {
-                          setEditing(b.block);
-                          setDraft(b.text);
-                        }}
-                      >
-                        编辑
-                      </button>
-                      {b.owner === 'agent' && (
-                        <button className={styles.small} onClick={() => void rollback(b)}>
-                          回滚上一版
+                  <div className={styles.blockMeta} style={isOver ? { color: 'var(--warn)' } : undefined}>
+                    {isDisabled ? (
+                      <>已禁用（保留存量，调回 &gt;0 恢复）{b.text.length > 0 ? ` · 存量 ${b.text.length} 字` : ''}</>
+                    ) : (
+                      <>
+                        {b.text.length} / {b.limit} 字
+                        {isOver && `（已超限 ${overBy} 字，下次保存需压缩至 ${b.limit} 字以内）`}
+                        <div className={styles.limitBar}>
+                          <div
+                            style={{
+                              width: `${Math.min(100, b.limit > 0 ? (b.text.length / b.limit) * 100 : 0)}%`,
+                              ...(isOver ? { background: 'var(--warn)' } : {}),
+                            }}
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  {!isDisabled && editing === b.block ? (
+                    <>
+                      <textarea className={styles.textarea} rows={5} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
+                      <div className={styles.row}>
+                        <button className={styles.primary} onClick={() => void saveBlock(b)}>
+                          保存
                         </button>
+                        <button className={styles.small} onClick={() => setEditing(null)}>
+                          取消
+                        </button>
+                        <span className={styles.counter} style={draft.length > b.limit ? { color: 'var(--warn)' } : undefined}>
+                          {draft.length}/{b.limit}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className={styles.blockText}>{b.text || '（空）'}</p>
+                      {!isDisabled && (
+                        <div className={styles.row}>
+                          <button
+                            className={styles.small}
+                            onClick={() => {
+                              setEditing(b.block);
+                              setDraft(b.text);
+                            }}
+                          >
+                            编辑
+                          </button>
+                          <button className={styles.small} onClick={() => void rollback(b)}>
+                            回滚上一版
+                          </button>
+                        </div>
                       )}
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
+                    </>
+                  )}
+                </div>
+              );
+            })}
             <p className={styles.note}>
-              persona 是你的人设，agent 改不动（服务端直接拒）。每次编辑都留 diff，可一键回滚——这是记忆系统出问题时唯一的救命绳。
+              每次编辑都留 diff，可一键回滚——这是记忆系统出问题时唯一的救命绳。
             </p>
           </>
         )}
