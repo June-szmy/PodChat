@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.20.1**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.20.2**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-29（沿用知理整理版）
+
+## v1.20.2 · 2026-12-29
+
+L3 记忆分类重组、去重治理与可调字数上限（by 知鱼；DESIGN v2 定稿，小白/小嘎/小咪 2 轮前置讨论 + 2 轮正式评审 3/3「能」、阻塞项 0，六月拍板「按默认开」5 条默认项全采纳；零 DB schema 变更维持 v15、零新增 npm 依赖）：新建 `core/core-limits.ts`（默认 800/2500/1500、总顶 8,000 为配置预算与写入硬顶且降限超长存量完整注入为例外态、单块顶 4,000、`persona` 下限 1、`relation`/`rules` 支持设 `0` 禁用、`BEGIN IMMEDIATE` 单事务部分更新 + `version` / `409 VERSION_CONFLICT`、`normEol`）；`memory.ts` 将 `persona` 移出 `CORE_BLOCKS` 仅留 `relation`（关系沉淀）+ `rules`（纠偏守则）两块零迁移，彻底移除 `readCoreBlocks` 的 `.slice` 静默截断并补 `disabled`/`overLimit`/`description`，`rollbackCoreBlock` 合并禁用检查+正文+`revisions`+FTS 入单事务同步，`retrieve` 新增 `excludeTiers` 覆 FTS/LIKE/tags 三路，新增 `checkCoreDedupe`（trigram `>= 0.55` / `>= 6` 字）；`context.ts` 空块/禁用块不渲染、删去催写句、`memoryRules` 377 字含防重指引、群聊最坏骨架 1027/1280、`searchSegment` 传 `excludeTiers:['L3_core']`、`why.tiers.l3` 仅含 `relation`/`rules`；`tools.ts` 增动态 `buildMemoryTools` 与落盘后软去重提示（`userBio` 取 `readUserProfile().bio.trim()`），`turn.ts` 接入 `buildMemoryTools` 三态均守 21 工具且总字数 2154/2139/2075 < 2600，`turn/tool-loop.ts` 对 `memory_rethink` 广播 `memory_op` `layer:'L3'`；`routes/system.ts` 新增 `GET`/`PUT /api/memory/core-limits`（`routes-snapshot.json` 156 → 158）且 `/api/bootstrap` 透出 `coreLimits` & `coreLimitsVersion`，`routes/agents.ts` `core` 仅返 2 块、`PUT core/persona` 返 400、`PUT /api/agents/:id` 按 `normEol` 判未改人设放行其他字段；前端新建 `lib/corelimits.ts`，更新 `types.ts`/`api.ts`/`store.ts`（乐观版本号与 409 刷新），`shared.tsx` 删除 `PERSONA_LIMIT`，`LimitsCards.tsx` 新增 `CoreLimitsCard`，`AgentsTab`/`AgentProfileForm`/`MemoryBody`/`WhyPanel` 接入动态上限与去 `persona`；同步 `settings-decls.json`（仍 55 项）、`CONFIG.md`（10/10，全局设置 37→38 键）与 `TOOL-PROMPTS.md`。新增 `scripts/accept-l3-memory-reorg.mjs` **20 项**，同步 `accept-memory-rethink`/`accept-memory-rules`/`accept-p2a`/`accept-user-profile`/`accept-interactions` 及 `accept-config-doc`（10/10）/`accept-route-split`（44/44）/`accept-settings-split`（24/24）/`accept-ux-prompt`（36/36）/`accept-image-gen`（32/32）全绿；全量 **166 套 / 5167 项**全绿（473.3s），`typecheck` 0 错、`build` 通过、`accept-count` 0 漂移、`check-promises` 0 违规；`dist` 已重启至 `v1.20.2`（`pid=37216`，已解锁，`/api/bootstrap` 与 `/api/memory/core-limits` 实测返回 800/2500/1500、v=0、totalMax=8000、personaMin=1）；收尾断言通过后打包签名并发布 GitHub Release `v1.20.2`（只挂 zip）；未手测浏览器内 `CoreLimitsCard` 表单、超限标红与 `MemoryBody` / `WhyPanel` 展示。
 
 ## v1.20.1 · 2026-12-29
 

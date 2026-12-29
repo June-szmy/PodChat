@@ -48,7 +48,7 @@
 | model_tier | primary | 无 | apps/server/src/core/types.ts:585 |
 | external_admin | false | 无 | apps/server/src/core/types.ts:597 |
 
-## ② 全局设置（settings 表，37 键）
+## ② 全局设置（settings 表，38 键）
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
@@ -89,6 +89,7 @@
 | budget.daily.byProviderCny | {} | 0..64 项，每项 0..100000 | apps/server/src/core/daily-budget.ts:34 |
 | budget.daily.includeBackground | false | 无 | apps/server/src/core/daily-budget.ts:35 |
 | budget.daily.unit | CNY | CNY / USD | apps/server/src/core/daily-budget.ts:36 |
+| memory.core_limits | {"persona":800,"relation":2500,"rules":1500} | persona 1..4000，relation/rules 0..4000，总和 <= 8000 | apps/server/src/core/core-limits.ts:26；校验 apps/server/src/core/core-limits.ts:42 |
 
 ## ③ 环境变量（process.env，25 个）
 
@@ -99,7 +100,7 @@
 | GOOGLE_APPLICATION_CREDENTIALS | 空（仅 Gemini adc_file 的 env 模式按此路径读取本机 ADC JSON） | 无 | apps/server/src/providers/google-auth.ts:475 |
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
-| PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:51 |
+| PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:52 |
 | PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1527 |
 | PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:373 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
