@@ -169,6 +169,132 @@ export interface FileTreeResult {
   quota?: { bytes: number; files: number };
 }
 
+/** 视频理解（v1.21.0）：4 档配置 / 预检 / 缓存 / 远端 Files API 统计 */
+export type VideoMode = 'off' | 'vlm' | 'self' | 'both';
+export type VideoVlmStrategy = 'auto' | 'native' | 'frames';
+export type VideoDelivery = 'native' | 'keyframes' | 'none';
+export type VideoFallback =
+  | 'native_to_keyframes'
+  | 'no_video_vlm'
+  | 'no_video_off'
+  | 'vlm_unavailable'
+  | 'vlm_failed';
+
+export interface VideoConfigDto {
+  mode: VideoMode;
+  provider_id: string | null;
+  model_id: string | null;
+  vlmStrategy: VideoVlmStrategy;
+  maxUploadBytes: number;
+  inlineMaxBytes: number;
+  inlineVideosPerTurn: number;
+  windowTurns: number;
+  keyframeCount: number;
+  keyframeMaxBytes: number;
+  maxPerTurn: number;
+  timeoutMs: number;
+  maxTokens: number;
+  prompt: string;
+  cacheLimit: number;
+}
+
+export interface VideoLimitsDto {
+  maxUploadBytesMin: number;
+  maxUploadBytesMax: number;
+  inlineMaxBytesMin: number;
+  inlineMaxBytesMax: number;
+  inlineVideosPerTurnMin: number;
+  inlineVideosPerTurnMax: number;
+  windowTurnsAllowed: readonly number[];
+  keyframeCountMin: number;
+  keyframeCountMax: number;
+  keyframeMaxBytesMin: number;
+  keyframeMaxBytesMax: number;
+  maxPerTurnMin: number;
+  maxPerTurnMax: number;
+  timeoutMsMin: number;
+  timeoutMsMax: number;
+  maxTokensMin: number;
+  maxTokensMax: number;
+  cacheLimitMin: number;
+  cacheLimitMax: number;
+}
+
+export interface VideoCacheStatsDto {
+  entries: number;
+  hits: number;
+  cost: number;
+}
+
+export interface VideoProviderFilesStatsDto {
+  total: number;
+  active: number;
+  expired: number;
+}
+
+export interface VideoStatusResponse {
+  config: VideoConfigDto;
+  configured: boolean;
+  vaultLocked: boolean;
+  ready: boolean;
+  cache: VideoCacheStatsDto;
+  providerFiles: VideoProviderFilesStatsDto;
+  defaultPrompt: string;
+  limits: VideoLimitsDto;
+  modes: VideoMode[];
+  strategies: VideoVlmStrategy[];
+}
+
+export interface VideoSaveResponse extends VideoStatusResponse {
+  ok: boolean;
+}
+
+export interface VideoPrecheckAgentDto {
+  id: string;
+  name: string;
+  provider_id: string | null;
+  model_id: string | null;
+  modelSupportsVideo: boolean;
+  adapterSupportsVideo: boolean;
+  modelSupportsVision: boolean;
+  adapterSupportsImage: boolean;
+  effective: VideoMode;
+  delivery: VideoDelivery;
+  fallback: VideoFallback | null;
+  willFallback: boolean;
+}
+
+export interface VideoPrecheckResponse {
+  mode: VideoMode;
+  nativeInSelf: boolean;
+  vlmReady: boolean;
+  vaultLocked: boolean;
+  agents: VideoPrecheckAgentDto[];
+}
+
+export interface VideoCacheClearResponse {
+  ok: boolean;
+  cleared: number;
+  cache: VideoCacheStatsDto;
+}
+
+export interface VideoFilesPruneResponse {
+  ok: boolean;
+  pruned: number;
+  remoteDeleted: number;
+  remoteFailed: number;
+  providerFiles: VideoProviderFilesStatsDto;
+}
+
+/** 已知原生视频模型提示判定（对齐服务端 core/modeltier.ts，仅作 UI 提示，不覆写用户勾选） */
+export function isKnownVideoModel(providerKind: string, modelId: string): boolean {
+  if (String(providerKind ?? '').trim().toLowerCase() !== 'gemini') return false;
+  const normalized = String(modelId ?? '').trim().replace(/^models\//i, '').toLowerCase();
+  if (!normalized) return false;
+  if (/(?:^|[-_/])(imagen|embedding|tts|veo)(?:[-_/.]|$)/i.test(normalized)) return false;
+  return /^gemini-(?:1\.5|2\.|3\.|4\.)/i.test(normalized);
+}
+
 /**
  * 局域网模式下的令牌（DESIGN §11.3 / §25）。
  *
@@ -1130,6 +1256,17 @@ export const api = {
     req<ImageGenStateResponse>('/api/image-gen', { method: 'PUT', body: JSON.stringify(patch) }),
   testImageGen: (body: Record<string, unknown> = {}) =>
     req<ImageGenTestResponse>('/api/image-gen/test', { method: 'POST', body: JSON.stringify(body) }),
+
+  // ★ v1.21.0：视频理解配置 / 切档预检 / 缓存与远端文件管理
+  getVideo: () => req<VideoStatusResponse>('/api/video'),
+  saveVideo: (patch: Partial<VideoConfigDto>) =>
+    req<VideoSaveResponse>('/api/video', { method: 'PUT', body: JSON.stringify(patch) }),
+  precheckVideo: (mode?: VideoMode) =>
+    req<VideoPrecheckResponse>(`/api/video/precheck${mode ? `?mode=${encodeURIComponent(mode)}` : ''}`),
+  clearVideoCache: () => req<VideoCacheClearResponse>('/api/video/cache/clear', { method: 'POST', body: '{}' }),
+  pruneVideoFiles: (all = false) =>
+    req<VideoFilesPruneResponse>(`/api/video/files/prune${all ? '?all=1' : ''}`, { method: 'POST', body: '{}' }),
+
   getDailyBudget: () => req<DailyBudgetResponse>('/api/cost/budget'),
   putDailyBudget: (patch: Record<string, unknown>) =>
     req<DailyBudgetResponse>('/api/cost/budget', { method: 'PUT', body: JSON.stringify(patch) }),

@@ -61,6 +61,9 @@ export function AgentsTab() {
   const [visionCap, setVisionCap] = useState<'unknown' | 'yes' | 'no'>('unknown');
   const [visionBusy, setVisionBusy] = useState(false);
   const [visionMsg, setVisionMsg] = useState('');
+  const [videoCap, setVideoCap] = useState(false);
+  const [videoBusy, setVideoBusy] = useState(false);
+  const [videoMsg, setVideoMsg] = useState('');
   /**
    * ★★ v0.21.6：**省电档模型的视觉能力**（和主档分开，各存各的 `models` 行）。
    *
@@ -77,6 +80,9 @@ export function AgentsTab() {
   const [altVisionCap, setAltVisionCap] = useState<'unknown' | 'yes' | 'no'>('unknown');
   const [altVisionBusy, setAltVisionBusy] = useState(false);
   const [altVisionMsg, setAltVisionMsg] = useState('');
+  const [altVideoCap, setAltVideoCap] = useState(false);
+  const [altVideoBusy, setAltVideoBusy] = useState(false);
+  const [altVideoMsg, setAltVideoMsg] = useState('');
   /** 主档思考值是不是自定义（选择「自定义…」或存着的值不在预设里） */
   const [reasoningCustom, setReasoningCustom] = useState(false);
   /**
@@ -202,108 +208,76 @@ export function AgentsTab() {
    *   换 agent / 换模型都要重读 —— 它跟着「这个模型」走，不跟着 agent 走。
    */
   useEffect(() => {
-    const pid = draft?.provider_id;
-    const mid = draft?.model_id;
-    setVisionMsg('');
-    if (!pid || !mid) {
-      setVisionCap('unknown');
-      return;
-    }
+    const pid = draft?.provider_id, mid = draft?.model_id;
+    setVisionMsg(''); setVideoMsg('');
+    if (!pid || !mid) { setVisionCap('unknown'); setVideoCap(false); return; }
     let alive = true;
-    void api
-      .prices()
-      .then((r) => {
-        if (!alive) return;
-        const row = r.prices.find((p) => p.provider_id === pid && p.model_id === mid);
-        setVisionCap(row?.supports_vision === 1 ? 'yes' : row?.supports_vision === 0 ? 'no' : 'unknown');
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+    void api.prices().then((r) => {
+      if (!alive) return;
+      const row = r.prices.find((p) => p.provider_id === pid && p.model_id === mid);
+      setVisionCap(row?.supports_vision === 1 ? 'yes' : row?.supports_vision === 0 ? 'no' : 'unknown');
+      setVideoCap(row?.supports_video === 1 || row?.supports_video === true);
+    }).catch(() => {});
+    return () => { alive = false; };
   }, [draft?.provider_id, draft?.model_id]);
 
-  /** ★ v0.21：写视觉能力（unknown = 清成 NULL） */
   async function saveVisionCap(value: 'unknown' | 'yes' | 'no') {
-    const pid = draft?.provider_id;
-    const mid = draft?.model_id;
-    if (!pid || !mid) {
-      setVisionMsg('先选供应商和模型');
-      return;
-    }
-    setVisionBusy(true);
-    setVisionMsg('');
+    const pid = draft?.provider_id, mid = draft?.model_id;
+    if (!pid || !mid) { setVisionMsg('先选供应商和模型'); return; }
+    setVisionBusy(true); setVisionMsg('');
     try {
-      await api.setPrice({
-        provider_id: pid,
-        model_id: mid,
-        supports_vision: value === 'unknown' ? null : value === 'yes',
-      });
+      await api.setPrice({ provider_id: pid, model_id: mid, supports_vision: value === 'unknown' ? null : value === 'yes' });
       setVisionCap(value);
       setVisionMsg(value === 'unknown' ? '已设为未知（识图时按「看不了」处理）' : value === 'yes' ? '已设为支持（self 档会带原图）' : '已设为不支持（识图会退描述）');
-    } catch (e) {
-      setVisionMsg(`保存失败：${(e as Error).message}`);
-    } finally {
-      setVisionBusy(false);
-    }
+    } catch (e) { setVisionMsg(`保存失败：${(e as Error).message}`); } finally { setVisionBusy(false); }
   }
 
-  /**
-   * ★★ v0.21.6：读省电档模型的视觉能力。
-   *   ★ 跟着 **altModel + provider** 走，不跟着 draft.model_id 走 —— 这是两行不同的 `models`。
-   *   ★ 省电档没配（altModel 为空）就什么都不显示：这时候它本来就走主档。
-   */
+  async function saveVideoCap(value: boolean) {
+    const pid = draft?.provider_id, mid = draft?.model_id;
+    if (!pid || !mid) { setVideoMsg('先选供应商和模型'); return; }
+    setVideoBusy(true); setVideoMsg('');
+    try {
+      await api.setPrice({ provider_id: pid, model_id: mid, supports_video: value });
+      setVideoCap(value);
+      setVideoMsg(value ? '已设为支持原生视频直传' : '已设为不支持原生视频（将回退关键帧或 VLM）');
+    } catch (e) { setVideoMsg(`保存失败：${(e as Error).message}`); } finally { setVideoBusy(false); }
+  }
+
   useEffect(() => {
     const pid = draft?.provider_id;
     const mid = altModel;
-    setAltVisionMsg('');
-    if (!pid || !mid) {
-      setAltVisionCap('unknown');
-      return;
-    }
+    setAltVisionMsg(''); setAltVideoMsg('');
+    if (!pid || !mid) { setAltVisionCap('unknown'); setAltVideoCap(false); return; }
     let alive = true;
-    void api
-      .prices()
-      .then((r) => {
-        if (!alive) return;
-        const row = r.prices.find((p) => p.provider_id === pid && p.model_id === mid);
-        setAltVisionCap(row?.supports_vision === 1 ? 'yes' : row?.supports_vision === 0 ? 'no' : 'unknown');
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+    void api.prices().then((r) => {
+      if (!alive) return;
+      const row = r.prices.find((p) => p.provider_id === pid && p.model_id === mid);
+      setAltVisionCap(row?.supports_vision === 1 ? 'yes' : row?.supports_vision === 0 ? 'no' : 'unknown');
+      setAltVideoCap(row?.supports_video === 1 || row?.supports_video === true);
+    }).catch(() => {});
+    return () => { alive = false; };
   }, [draft?.provider_id, altModel]);
 
-  /** ★ v0.21.6：写省电档模型的视觉能力（和主档同一个 `models` 表，只是另一行） */
   async function saveAltVisionCap(value: 'unknown' | 'yes' | 'no') {
-    const pid = draft?.provider_id;
-    const mid = altModel;
-    if (!pid || !mid) {
-      setAltVisionMsg('先选省电档模型');
-      return;
-    }
-    setAltVisionBusy(true);
-    setAltVisionMsg('');
+    const pid = draft?.provider_id, mid = altModel;
+    if (!pid || !mid) { setAltVisionMsg('先选省电档模型'); return; }
+    setAltVisionBusy(true); setAltVisionMsg('');
     try {
-      await api.setPrice({
-        provider_id: pid,
-        model_id: mid,
-        supports_vision: value === 'unknown' ? null : value === 'yes',
-      });
+      await api.setPrice({ provider_id: pid, model_id: mid, supports_vision: value === 'unknown' ? null : value === 'yes' });
       setAltVisionCap(value);
-      setAltVisionMsg(
-        value === 'unknown'
-          ? '已设为未知（切省电档时识图会退成描述）'
-          : value === 'yes'
-            ? '已设为支持（切省电档 + self 档时会带原图）'
-            : '已设为不支持（切省电档时识图会退描述）',
-      );
-    } catch (e) {
-      setAltVisionMsg(`保存失败：${(e as Error).message}`);
-    } finally {
-      setAltVisionBusy(false);
-    }
+      setAltVisionMsg(value === 'unknown' ? '已设为未知（切省电档时识图会退成描述）' : value === 'yes' ? '已设为支持（切省电档 + self 档时会带原图）' : '已设为不支持（切省电档时识图会退描述）');
+    } catch (e) { setAltVisionMsg(`保存失败：${(e as Error).message}`); } finally { setAltVisionBusy(false); }
+  }
+
+  async function saveAltVideoCap(value: boolean) {
+    const pid = draft?.provider_id, mid = altModel;
+    if (!pid || !mid) { setAltVideoMsg('先选省电档模型'); return; }
+    setAltVideoBusy(true); setAltVideoMsg('');
+    try {
+      await api.setPrice({ provider_id: pid, model_id: mid, supports_video: value });
+      setAltVideoCap(value);
+      setAltVideoMsg(value ? '已设为支持原生视频直传（省电档）' : '已设为不支持原生视频（省电档将回退关键帧或 VLM）');
+    } catch (e) { setAltVideoMsg(`保存失败：${(e as Error).message}`); } finally { setAltVideoBusy(false); }
   }
 
   /** ★ v0.19：保存省电档（新建态本地暂存随创建写入；已有 agent 即时落盘） */
@@ -458,28 +432,15 @@ export function AgentsTab() {
               onRefreshModels={() => loadModels(true)}
               reasoningCustom={reasoningCustom}
               setReasoningCustom={setReasoningCustom}
-              visionCap={visionCap}
-              visionBusy={visionBusy}
-              visionMsg={visionMsg}
-              onSaveVisionCap={saveVisionCap}
-              altModel={altModel}
-              altModelCustom={altModelCustom}
-              setAltModelCustom={setAltModelCustom}
-              altModelDraft={altModelDraft}
-              setAltModelDraft={setAltModelDraft}
-              altIsCustom={altIsCustom}
-              altReasoning={altReasoning}
-              setAltReasoning={setAltReasoning}
-              altReasoningCustom={altReasoningCustom}
-              setAltReasoningCustom={setAltReasoningCustom}
-              altMsg={altMsg}
-              altBusy={altBusy}
-              onSaveAltModel={saveAltModel}
-              onSyncUtilityTier={syncUtilityTier}
-              altVisionCap={altVisionCap}
-              altVisionBusy={altVisionBusy}
-              altVisionMsg={altVisionMsg}
-              onSaveAltVisionCap={saveAltVisionCap}
+              visionCap={visionCap} visionBusy={visionBusy} visionMsg={visionMsg} onSaveVisionCap={saveVisionCap}
+              videoCap={videoCap} videoBusy={videoBusy} videoMsg={videoMsg} onSaveVideoCap={saveVideoCap}
+              altModel={altModel} altModelCustom={altModelCustom} setAltModelCustom={setAltModelCustom}
+              altModelDraft={altModelDraft} setAltModelDraft={setAltModelDraft} altIsCustom={altIsCustom}
+              altReasoning={altReasoning} setAltReasoning={setAltReasoning}
+              altReasoningCustom={altReasoningCustom} setAltReasoningCustom={setAltReasoningCustom}
+              altMsg={altMsg} altBusy={altBusy} onSaveAltModel={saveAltModel} onSyncUtilityTier={syncUtilityTier}
+              altVisionCap={altVisionCap} altVisionBusy={altVisionBusy} altVisionMsg={altVisionMsg} onSaveAltVisionCap={saveAltVisionCap}
+              altVideoCap={altVideoCap} altVideoBusy={altVideoBusy} altVideoMsg={altVideoMsg} onSaveAltVideoCap={saveAltVideoCap}
             />
           </AgentProfileForm>
         )}

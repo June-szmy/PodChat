@@ -5,6 +5,7 @@
 // by 知鱼 · v1.14.1 从 AgentsTab.tsx 拆出（高档主档与省电档双栏配置卡）
 
 import type { Dispatch, SetStateAction } from 'react';
+import { isKnownVideoModel } from '../../../lib/api.ts';
 import type { Provider } from '../../../lib/types.ts';
 import styles from '../../Settings.module.css';
 import { isReasoningPreset } from '../shared.tsx';
@@ -24,66 +25,34 @@ export interface AgentModelTierCardsProps {
   onRefreshModels: () => void | Promise<void>;
   reasoningCustom: boolean;
   setReasoningCustom: (v: boolean) => void;
-  visionCap: 'unknown' | 'yes' | 'no';
-  visionBusy: boolean;
-  visionMsg: string;
+  visionCap: 'unknown' | 'yes' | 'no'; visionBusy: boolean; visionMsg: string;
   onSaveVisionCap: (value: 'unknown' | 'yes' | 'no') => void | Promise<void>;
-  altModel: string;
-  altModelCustom: boolean;
-  setAltModelCustom: (v: boolean) => void;
-  altModelDraft: string;
-  setAltModelDraft: (v: string) => void;
-  altIsCustom: boolean;
-  altReasoning: string;
-  setAltReasoning: (v: string) => void;
-  altReasoningCustom: boolean;
-  setAltReasoningCustom: (v: boolean) => void;
-  altMsg: string;
-  altBusy: boolean;
+  videoCap: boolean; videoBusy: boolean; videoMsg: string;
+  onSaveVideoCap: (value: boolean) => void | Promise<void>;
+  altModel: string; altModelCustom: boolean; setAltModelCustom: (v: boolean) => void;
+  altModelDraft: string; setAltModelDraft: (v: string) => void; altIsCustom: boolean;
+  altReasoning: string; setAltReasoning: (v: string) => void;
+  altReasoningCustom: boolean; setAltReasoningCustom: (v: boolean) => void;
+  altMsg: string; altBusy: boolean;
   onSaveAltModel: (value: string, reasoning?: string, isCustom?: boolean) => void | Promise<void>;
   onSyncUtilityTier: (next: UtilityTierState) => void;
-  altVisionCap: 'unknown' | 'yes' | 'no';
-  altVisionBusy: boolean;
-  altVisionMsg: string;
+  altVisionCap: 'unknown' | 'yes' | 'no'; altVisionBusy: boolean; altVisionMsg: string;
   onSaveAltVisionCap: (value: 'unknown' | 'yes' | 'no') => void | Promise<void>;
+  altVideoCap: boolean; altVideoBusy: boolean; altVideoMsg: string;
+  onSaveAltVideoCap: (value: boolean) => void | Promise<void>;
 }
 
 export function AgentModelTierCards({
-  draft,
-  setDraft,
-  providers,
-  modelOptions,
-  modelsBusy,
-  modelHint,
-  modelChoice,
-  modelCustom,
-  setModelCustom,
-  onRefreshModels,
-  reasoningCustom,
-  setReasoningCustom,
-  visionCap,
-  visionBusy,
-  visionMsg,
-  onSaveVisionCap,
-  altModel,
-  altModelCustom,
-  setAltModelCustom,
-  altModelDraft,
-  setAltModelDraft,
-  altIsCustom,
-  altReasoning,
-  setAltReasoning,
-  altReasoningCustom,
-  setAltReasoningCustom,
-  altMsg,
-  altBusy,
-  onSaveAltModel,
-  onSyncUtilityTier,
-  altVisionCap,
-  altVisionBusy,
-  altVisionMsg,
-  onSaveAltVisionCap,
+  draft, setDraft, providers, modelOptions, modelsBusy, modelHint, modelChoice, modelCustom, setModelCustom,
+  onRefreshModels, reasoningCustom, setReasoningCustom, visionCap, visionBusy, visionMsg, onSaveVisionCap,
+  videoCap, videoBusy, videoMsg, onSaveVideoCap, altModel, altModelCustom, setAltModelCustom, altModelDraft,
+  setAltModelDraft, altIsCustom, altReasoning, setAltReasoning, altReasoningCustom, setAltReasoningCustom,
+  altMsg, altBusy, onSaveAltModel, onSyncUtilityTier, altVisionCap, altVisionBusy, altVisionMsg,
+  onSaveAltVisionCap, altVideoCap, altVideoBusy, altVideoMsg, onSaveAltVideoCap,
 }: AgentModelTierCardsProps) {
+  const providerKind = providers.find((p) => p.id === draft.provider_id)?.kind ?? '';
+  const primaryKnownVideo = isKnownVideoModel(providerKind, draft.model_id);
+  const altKnownVideo = isKnownVideoModel(providerKind, altModel);
   const currentUtilityState: UtilityTierState = {
     utility_provider_id: draft.provider_id || null,
     utility_model_id: altModel || null,
@@ -232,10 +201,23 @@ export function AgentModelTierCards({
             {visionMsg && <span className={styles.hint}>{visionMsg}</span>}
           </div>
           <span className={styles.hint}>
-            {draft.provider_id && draft.model_id
-              ? `当前模型：${draft.model_id}（勾「支持」后本群切 self 才会带原图）`
-              : '先选供应商和模型，才能设视觉能力'}
+            {draft.provider_id && draft.model_id ? `当前模型：${draft.model_id}（勾「支持」后本群切 self 才会带原图）` : '先选供应商和模型，才能设视觉能力'}
           </span>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.label}>
+            原生视频（能不能直传原视频） <span className={styles.hint}>视频理解选「agent 自己看 / 两者共用」时靠这个判断</span>
+          </span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label className={styles.checkboxRow}>
+              <input type="checkbox" checked={videoCap} disabled={!draft.provider_id || !draft.model_id || videoBusy} onChange={(e) => void onSaveVideoCap(e.target.checked)} />
+              支持原生视频直传（supports_video）
+            </label>
+            {primaryKnownVideo && <span className={styles.chip} style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>已知支持原生视频</span>}
+            {videoBusy && <span className={styles.hint}>…</span>}
+            {videoMsg && <span className={styles.hint}>{videoMsg}</span>}
+          </div>
         </div>
       </div>
 
@@ -380,34 +362,37 @@ export function AgentModelTierCards({
 
         {altModel && altModel === draft.model_id && (
           <p className={styles.note}>
-            省电档和主档是同一个模型 —— 视觉能力共用上面「视觉」那一行，不用单独配。
-            这样配的意义是<b>只降思考强度</b>（同模型 high → low，输出 token 变少）。
+            省电档和主档是同一个模型 —— 视觉与原生视频能力共用上面主档设置，不用单独配。这样配的意义是<b>只降思考强度</b>（同模型 high → low，输出 token 变少）。
           </p>
         )}
         {altModel && altModel !== draft.model_id && (
-          <div className={styles.field}>
-            <span className={styles.label}>
-              省电档视觉 <span className={styles.hint}>切到省电档 + 识图选「自己看/共用」时靠它判断</span>
-            </span>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <select
-                className={styles.input}
-                style={{ flex: 1, minWidth: 160 }}
-                value={altVisionCap}
-                disabled={!draft.provider_id || altVisionBusy}
-                onChange={(e) => void onSaveAltVisionCap(e.target.value as 'unknown' | 'yes' | 'no')}
-              >
-                <option value="unknown">未知（按不支持处理）</option>
-                <option value="yes">支持看图</option>
-                <option value="no">不支持</option>
-              </select>
-              {altVisionBusy && <span className={styles.hint}>…</span>}
-              {altVisionMsg && <span className={styles.hint}>{altVisionMsg}</span>}
+          <>
+            <div className={styles.field}>
+              <span className={styles.label}>省电档视觉 <span className={styles.hint}>切到省电档 + 识图选「自己看/共用」时靠它判断</span></span>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <select className={styles.input} style={{ flex: 1, minWidth: 160 }} value={altVisionCap} disabled={!draft.provider_id || altVisionBusy} onChange={(e) => void onSaveAltVisionCap(e.target.value as 'unknown' | 'yes' | 'no')}>
+                  <option value="unknown">未知（按不支持处理）</option>
+                  <option value="yes">支持看图</option>
+                  <option value="no">不支持</option>
+                </select>
+                {altVisionBusy && <span className={styles.hint}>…</span>}
+                {altVisionMsg && <span className={styles.hint}>{altVisionMsg}</span>}
+              </div>
+              <span className={styles.hint}>{`当前省电模型：${altModel}（不勾 = 切省电档时识图会退成 vlm 描述，气泡上会写「配置是自看」）`}</span>
             </div>
-            <span className={styles.hint}>
-              {`当前省电模型：${altModel}（不勾 = 切省电档时识图会退成 vlm 描述，气泡上会写「配置是自看」）`}
-            </span>
-          </div>
+            <div className={styles.field}>
+              <span className={styles.label}>省电档原生视频 <span className={styles.hint}>切到省电档 + 视频选「自己看/共用」时靠它判断</span></span>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label className={styles.checkboxRow}>
+                  <input type="checkbox" checked={altVideoCap} disabled={!draft.provider_id || altVideoBusy} onChange={(e) => void onSaveAltVideoCap(e.target.checked)} />
+                  支持原生视频直传（supports_video）
+                </label>
+                {altKnownVideo && <span className={styles.chip} style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>已知支持原生视频</span>}
+                {altVideoBusy && <span className={styles.hint}>…</span>}
+                {altVideoMsg && <span className={styles.hint}>{altVideoMsg}</span>}
+              </div>
+            </div>
+          </>
         )}
       </div>
     </div>
