@@ -494,9 +494,9 @@ try {
   ok('项 4 不存在会话与重复删除均返 404 NOT_FOUND', false, `异常: ${err instanceof Error ? err.message : String(err)}`);
 }
 
-// ================================================================ 项 5：单会话段不可删
+// ================================================================ 项 5：未归档活跃会话段不可删且归档段区块不误调 deleteChat
 try {
-  const chat5 = createTestChat('单会话段不可删测试群');
+  const chat5 = createTestChat('未归档活跃会话段不可删测试群');
   const s5 = activeSession(chat5.id);
   const delSess = await apiJson('DELETE', `/api/sessions/${s5.id}`);
 
@@ -504,15 +504,16 @@ try {
   const segStart = chatListSrc.indexOf('archivedSessions.length > 0');
   const segEnd = segStart >= 0 ? chatListSrc.indexOf('archiveMsg', segStart) : -1;
   const segBlock = segStart >= 0 && segEnd > segStart ? chatListSrc.slice(segStart, segEnd) : '';
-  const noSegDelete = segBlock.length > 0 && !/deleteChat/.test(segBlock) && !/<button\b/.test(segBlock);
+  const segUsesDeleteSessionOnly =
+    segBlock.length > 0 && !/deleteChat/.test(segBlock) && /api\.deleteSession/.test(chatListSrc);
 
   ok(
-    '项 5 单会话段不可删（DELETE /api/sessions/:id 返 404 且 ChatList.tsx archivedSessions 无删除按钮/调用）',
-    delSess.status === 404 && noSegDelete,
-    `status=${delSess.status} segBlockFound=${segBlock.length > 0} noSegDelete=${noSegDelete}`,
+    '项 5 未归档活跃段不可删（DELETE /api/sessions/:id 返 409 SESSION_NOT_ARCHIVED，且 ChatList.tsx archivedSessions 仅调 deleteSession 不误调 deleteChat）',
+    delSess.status === 409 && delSess.json?.error === 'SESSION_NOT_ARCHIVED' && segUsesDeleteSessionOnly,
+    `status=${delSess.status} err=${delSess.json?.error} segBlockFound=${segBlock.length > 0} segUsesDeleteSessionOnly=${segUsesDeleteSessionOnly}`,
   );
 } catch (err) {
-  ok('项 5 单会话段不可删（DELETE /api/sessions/:id 返 404 且 ChatList.tsx archivedSessions 无删除按钮/调用）', false, `异常: ${err instanceof Error ? err.message : String(err)}`);
+  ok('项 5 未归档活跃段不可删（DELETE /api/sessions/:id 返 409 SESSION_NOT_ARCHIVED，且 ChatList.tsx archivedSessions 仅调 deleteSession 不误调 deleteChat）', false, `异常: ${err instanceof Error ? err.message : String(err)}`);
 }
 
 // ================================================================ 项 6：真慢 mock 流在途硬中止与 epoch 永不归零
@@ -995,7 +996,7 @@ try {
       Array.isArray(rGone?.sessions) &&
       rGone.sessions.length === 0 &&
       rGone?.activeSessionId === null &&
-      rGone?.writeTarget === null &&
+      rGone?.sessionFilter === 'auto' &&
       rGone?.replyTo === null &&
       rGone?.streaming != null &&
       typeof rGone.streaming === 'object' &&
@@ -1017,7 +1018,7 @@ try {
   const segStart = chatListSrc.indexOf('archivedSessions.length > 0');
   const segEnd = segStart >= 0 ? chatListSrc.indexOf('archiveMsg', segStart) : -1;
   const segBlock = segStart >= 0 && segEnd > segStart ? chatListSrc.slice(segStart, segEnd) : '';
-  const segSafe = segBlock.length > 0 && !/deleteChat/.test(segBlock) && !/<button\b/.test(segBlock);
+  const segSafe = segBlock.length > 0 && !/deleteChat/.test(segBlock);
 
   ok(
     '项 15 前端 reconcileActiveChatOnBootstrap 行为单测 + api.ts/ChatList.tsx 接线检查',

@@ -254,6 +254,8 @@ export const SUITES = [
   { name: 'v1.19.0 便携版二期（三重安全门与零泄露 / 并发单飞202 / 503与长轮询早退 / 2s排空落库 / WAL截断归零与busy告警 / launcher 10s梯度 / needsSetup三键与portable.json）', file: 'scripts/accept-portable-shutdown.mjs', tsx: true },
   // ★ v1.20.0（多模型候选生图与按日预算硬闸）：OpenAI/Gemini/Imagen 双协议 / 外链四路SSRF与5MiB流式截断 / 多候选动态白名单model参数 / 四阶段事务与stickyDebt原子持久化 / 跨午夜假时钟与每跳重查 / /test零价绕闸门禁与前端UI（by 知鱼）
   { name: 'v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁）', file: 'scripts/accept-image-gen.mjs', tsx: true },
+  // ★ v1.20.1（会话段交互精简、已归档段查看拦截与安全删除）：单一状态机三态防串段 / 已归档拦截文案与取消归档直入 / DELETE /api/sessions/:id 与零Schema seq_floor 防回退 / 四道段级并发守卫 / 双入口二次确认（by 知鱼）
+  { name: 'v1.20.1 会话段交互精简与安全删除（三态resolveSendSessionId防串段 / preview与retry归档拦截 / DELETE事务清理与账本记忆留存 / seq_floor防回退与纯净maxSeq / 段级并发零误刹 / 纯函数行为实测与双入口接线）', file: 'scripts/accept-session-ux-delete.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

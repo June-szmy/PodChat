@@ -27,7 +27,7 @@ import { freePort } from './lib/port.mjs';
 import {
   anchorTailHint,
   newestActiveId,
-  resolveWriteSessionId,
+  resolveSendSessionId,
   shouldWarnAnchorTail,
   writeTargetLabel,
 } from '../apps/web/src/lib/sendtarget.ts';
@@ -110,10 +110,37 @@ console.log('\n=== v0.21.16 验收：往指定会话段发消息 ===\n');
 
 // ================================================================ A 纯函数
 console.log('--- A 纯函数（sendtarget.ts）---');
-ok('目标属于当前 chat → 返回 sessionId', resolveWriteSessionId({ chatId: 'c1', sessionId: 's1' }, 'c1') === 's1');
-ok('★ 目标属于别的 chat → null（别把 A 的段 id 带去 B 吃 400）', resolveWriteSessionId({ chatId: 'c1', sessionId: 's1' }, 'c2') === null);
-ok('没有目标 → null', resolveWriteSessionId(null, 'c1') === null);
-ok('没有当前 chat → null', resolveWriteSessionId({ chatId: 'c1', sessionId: 's1' }, null) === null);
+const sampleSessions = [
+  { id: 's1', status: 'active' },
+  { id: 's2', status: 'archived' },
+];
+ok(
+  'auto / all / null → { kind: "default" }',
+  resolveSendSessionId('auto', sampleSessions).kind === 'default' &&
+    resolveSendSessionId('all', sampleSessions).kind === 'default' &&
+    resolveSendSessionId(null, sampleSessions).kind === 'default',
+);
+ok(
+  '★ 指向活跃段 → { kind: "explicit", sessionId }',
+  (() => {
+    const r = resolveSendSessionId({ sessionId: 's1' }, sampleSessions);
+    return r.kind === 'explicit' && r.sessionId === 's1';
+  })(),
+);
+ok(
+  '★ 指向已归档段 → { kind: "blocked", reason: "archived" }（绝不折叠为 default 静默串段）',
+  (() => {
+    const r = resolveSendSessionId({ sessionId: 's2' }, sampleSessions);
+    return r.kind === 'blocked' && r.sessionId === 's2' && r.reason === 'archived';
+  })(),
+);
+ok(
+  '★ 指向不存在段 → { kind: "blocked", reason: "missing" }',
+  (() => {
+    const r = resolveSendSessionId({ sessionId: 's_missing' }, sampleSessions);
+    return r.kind === 'blocked' && r.sessionId === 's_missing' && r.reason === 'missing';
+  })(),
+);
 
 ok('没摘要 → 不提示', shouldWarnAnchorTail({ summary: null, after_anchor: 0 }) === false);
 ok('有摘要 + 原文剩 0 条 → 提示', shouldWarnAnchorTail({ summary: 'x', after_anchor: 0 }) === true);
@@ -361,20 +388,20 @@ ok('preview-round 也收 sessionId', routes.includes('req.body?.sessionId'));
 ok('★ L1 排除表只有一个真源（repo 导出、context import）', repo.includes('export const L1_QUERY_EXCLUDED_KINDS') && ctx.includes('L1_QUERY_EXCLUDED_KINDS'));
 ok('after_anchor 的 SQL 用同一份「最终看不到」清单', repo.includes('L1_EFFECTIVE_KIND_SQL') && repo.includes('AS after_anchor'));
 
-ok('★ store 的 send 带 sessionId', store.includes('resolveWriteSessionId(get().writeTarget, chatId)'));
+ok('★ store 的 send 走单一状态机 resolveSendSessionId', store.includes('resolveSendSessionId(get().sessionFilter, get().sessions)'));
 ok('★ 发完切到落点段', store.includes('sessionFilter: { sessionId: landed }'));
-ok('★ 切 chat / 新会话 / 分叉 都清写目标', (store.match(/writeTarget: null/g) ?? []).length >= 3);
-ok('★ WS 归档目标段时就地清（不靠 409 兜底）', store.includes('const drop = !!want && !stillActive'));
-ok('★ 设写目标会切视图', store.includes('focusSessionId: sessionId') && store.includes('sessionFilter: { sessionId }'));
+ok('★ store 已彻底移除 writeTarget / setWriteTarget 双轨状态', !store.includes('writeTarget') && !store.includes('setWriteTarget'));
+ok('★ WS session_changed 走统一 refreshSessionsAndReconcile + reconcileSessionFilter', store.includes('refreshSessionsAndReconcile') && store.includes('reconcileSessionFilter'));
+ok('★ setSessionFilter 同步设置 focusSessionId 与 sessionFilter', store.includes('focusSessionId: sessionId ?? null') && store.includes('sessionFilter: sessionId ? { sessionId } :'));
 
-ok('Composer 有「将发到」那行', composer.includes('将发到'));
-ok('Composer 把 sessionId 传给 preview', composer.includes('previewRound(activeChatId, text, undefined, writeSessionId'));
+ok('Composer 有「当前会话段：」与「回最新段」提示条', composer.includes('当前会话段：') && composer.includes('回最新段'));
+ok('Composer 把 sessionId 传给 preview', composer.includes('previewRound(activeChatId, text, undefined, explicitSessionId'));
 ok('★ Composer 显式渲染 sessionError（别显示成「没人会回」）', composer.includes('r.sessionError'));
 
-ok('SessionBar 有「在这段里继续」', bar.includes('在这段里继续'));
-ok('SessionBar 的归档段是「取消归档并继续」', bar.includes('取消归档并继续'));
-ok('SessionBar 标出「正在往这段写」', bar.includes('正在往这段写'));
-ok('★ 最新 active 段不给「继续」按钮（writeTarget≠null 才等价于非最新段）', bar.includes('isNewest') && bar.includes('默认'));
+ok('SessionBar 已移除旧双轨按钮文案', !bar.includes('在这段里继续') && !bar.includes('取消归档并继续') && !bar.includes('正在往这段写'));
+ok('SessionBar 已归档段提供「取消归档」与「删除」按钮', bar.includes('取消归档') && bar.includes('DeleteSessionConfirmModal'));
+ok('SessionBar 点击条目经 onSelectSessionItem 拦截已归档段', bar.includes('onSelectSessionItem'));
+ok('★ 最新 active 段保留「默认」标徽', bar.includes('isNewest') && bar.includes('默认'));
 
 /**
  * ★★ v0.22.2 翻面：StickerPicker **不再发消息**了（点格子改成把 `[标签]` 插进输入框）。
@@ -384,7 +411,7 @@ ok('★ 最新 active 段不给「继续」按钮（writeTarget≠null 才等价
  *     ① picker 里**不许再出现 `api.send`**（真绕过去就说明改漏了）；
  *     ② 发送这条路只剩 `store.send`，它带着 `sessionId`（上面那条还在）。
  */
-ok('★★ StickerPicker 不再直接发消息（v0.22.2：点格子只插进输入框）', !picker.includes('api.send') && !picker.includes('resolveWriteSessionId'));
+ok('★★ StickerPicker 不再直接发消息（v0.22.2：点格子只插进输入框）', !picker.includes('api.send') && !picker.includes('resolveSendSessionId'));
 ok('★ 而且它确实是「插进输入框」（回调名 onInsert）', picker.includes('onInsert'));
 
 // ================================================================ 收尾

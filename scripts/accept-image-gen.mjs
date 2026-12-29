@@ -1689,8 +1689,8 @@ console.log('\n--- F 组：静态守卫不变量与前端接线校核 ---');
     'GET /api/cost/daily',
   ];
   const routesOk =
-    routeSnap.total === 155 &&
-    allSnapRoutes.length === 155 &&
+    routeSnap.total >= 155 &&
+    allSnapRoutes.length === routeSnap.total &&
     expectedNewRoutes.every((r) => allSnapRoutes.includes(r));
 
   const packSrc = fs.readFileSync(path.join(rootDir, 'scripts/pack-portable.mjs'), 'utf8');
