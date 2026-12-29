@@ -184,6 +184,32 @@ async function main() {
   const same = fixtures.every((f) => JSON.stringify(judgeAttachments(f.atts, f.descs)) === JSON.stringify(webJudge(f.atts, f.descs)));
   ok('★★ 同一批 fixture，两边输出逐字节相同', same, same ? '一致' : '漂了');
   ok('★ leftoverDescs 两边也一致', fixtures.every((f) => JSON.stringify(leftoverDescs(f.atts, f.descs)) === JSON.stringify(leftoverDescs(f.atts, f.descs))), '');
+  {
+    const triAtts = [
+      { blob: 'img11111', name: 'a.png', mime: 'image/png', image: true },
+      { blob: 'vid11111', name: 'clip.mp4', mime: 'video/mp4', video: true, durationSec: 18, width: 1920, height: 1080, posterBlob: 'pos11111' },
+      { blob: 'doc11111', name: 'spec.pdf', mime: 'application/pdf' },
+      { blob: 'img22222', name: 'b.jpg', mime: 'image/jpeg', image: true },
+      { blob: 'vid22222', name: 'demo.webm', mime: 'video/webm', video: true },
+    ];
+    const triImgDescs = ['[图片：猫]', '[图片：狗]'];
+    const triVidDescs = ['[视频：开箱演示]'];
+    const srvTri = judgeAttachments(triAtts, triImgDescs, triVidDescs);
+    const webTri = webJudge(triAtts, triImgDescs, triVidDescs);
+    const srvCompat = judgeAttachments(triAtts, triImgDescs);
+    const webCompat = webJudge(triAtts, triImgDescs);
+    const triOk =
+      JSON.stringify(srvTri) === JSON.stringify(webTri) &&
+      JSON.stringify(srvCompat) === JSON.stringify(webCompat) &&
+      JSON.stringify(srvTri.map((s) => s.kind)) === JSON.stringify(['image', 'video', 'file', 'image', 'video']) &&
+      JSON.stringify(srvTri.map((s) => s.imageIdx)) === JSON.stringify([0, -1, -1, 1, -1]) &&
+      JSON.stringify(srvTri.map((s) => s.videoIdx)) === JSON.stringify([-1, 0, -1, -1, 1]) &&
+      JSON.stringify(srvTri.map((s) => s.desc)) === JSON.stringify(['[图片：猫]', '[视频：开箱演示]', null, '[图片：狗]', null]) &&
+      srvCompat[1].desc === null &&
+      srvCompat[1].videoIdx === 0 &&
+      srvCompat[4].videoIdx === 1;
+    ok('★★ v1.21.0 图片+视频+文件混排：双端输出 JSON 100% 全等、imageIdx/videoIdx 严格独立且 2 参调用向后兼容', triOk, triOk ? '一致' : JSON.stringify({ srvTri, webTri }));
+  }
 
   // ================================================================ ② 四条读路径（纯函数）
   console.log('\n--- ② 路径①：L1 / prompt ---');

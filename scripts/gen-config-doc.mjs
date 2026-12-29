@@ -20,6 +20,8 @@ import { AUTOLOCK_OPTIONS, DEFAULT_AUTOLOCK_MINUTES } from '../apps/server/src/c
 import { DEFAULT_PREFS } from '../apps/server/src/core/prefs.ts';
 import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
 import { DEFAULT_VISION, INLINE_PER_TURN_MIN, INLINE_PER_TURN_MAX } from '../apps/server/src/core/vision.ts';
+import { DEFAULT_VIDEO, VIDEO_LIMITS, VIDEO_VLM_STRATEGIES } from '../apps/server/src/core/video.ts';
+import { VIDEO_MODES } from '../apps/server/src/core/videomode.ts';
 import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
 import { DEFAULT_DAILY_BUDGET } from '../apps/server/src/core/daily-budget.ts';
 import {
@@ -40,6 +42,7 @@ const F = {
   prefs: 'apps/server/src/core/prefs.ts',
   websearch: 'apps/server/src/core/websearch.ts',
   vision: 'apps/server/src/core/vision.ts',
+  video: 'apps/server/src/core/video.ts',
   imagegen: 'apps/server/src/core/imagegen.ts',
   dailyBudget: 'apps/server/src/core/daily-budget.ts',
   coreLimits: 'apps/server/src/core/core-limits.ts',
@@ -273,6 +276,29 @@ export function buildDoc() {
       `${F.vision}:${blockKeyLine(F.vision, 'export const DEFAULT_VISION', key)}`,
     ]);
   }
+  const VIDEO_CLAMP = {
+    mode: VIDEO_MODES.join(' / '),
+    vlmStrategy: VIDEO_VLM_STRATEGIES.join(' / '),
+    maxUploadBytes: `${VIDEO_LIMITS.maxUploadBytesMin}..${VIDEO_LIMITS.maxUploadBytesMax}`,
+    inlineMaxBytes: `${VIDEO_LIMITS.inlineMaxBytesMin}..${VIDEO_LIMITS.inlineMaxBytesMax}`,
+    inlineVideosPerTurn: `${VIDEO_LIMITS.inlineVideosPerTurnMin}..${VIDEO_LIMITS.inlineVideosPerTurnMax}`,
+    windowTurns: VIDEO_LIMITS.windowTurnsAllowed.join(' / '),
+    keyframeCount: `${VIDEO_LIMITS.keyframeCountMin}..${VIDEO_LIMITS.keyframeCountMax}`,
+    keyframeMaxBytes: `${VIDEO_LIMITS.keyframeMaxBytesMin}..${VIDEO_LIMITS.keyframeMaxBytesMax}`,
+    maxPerTurn: `${VIDEO_LIMITS.maxPerTurnMin}..${VIDEO_LIMITS.maxPerTurnMax}`,
+    timeoutMs: `${VIDEO_LIMITS.timeoutMsMin}..${VIDEO_LIMITS.timeoutMsMax}`,
+    maxTokens: `${VIDEO_LIMITS.maxTokensMin}..${VIDEO_LIMITS.maxTokensMax}`,
+    prompt: '0..4000 字符',
+    cacheLimit: `${VIDEO_LIMITS.cacheLimitMin}..${VIDEO_LIMITS.cacheLimitMax}`,
+  };
+  for (const key of Object.keys(DEFAULT_VIDEO)) {
+    globalRows.push([
+      `video.config.${key}`,
+      show(DEFAULT_VIDEO[key]),
+      VIDEO_CLAMP[key] ?? '无',
+      `${F.video}:${blockKeyLine(F.video, 'export const DEFAULT_VIDEO', key)}`,
+    ]);
+  }
   const IMAGEGEN_CLAMP = {
     timeoutMs: '10000..300000',
     maxPerTurn: '1..4',
@@ -323,7 +349,7 @@ export function buildDoc() {
     '',
     '- 三节分工：',
     '  - **① 会话规则**：`DEFAULT_RULES` 的键，按声明顺序；落在 `chat.rules_json`，读取时经 `normalizeRules()` 归一化。',
-    '  - **② 全局设置**：`settings` 表的设置项。`ui.prefs` / `search.config` / `vision.config` / `imagegen.config` / `budget.daily` 是 JSON，子键逐行展开。',
+    '  - **② 全局设置**：`settings` 表的设置项。`ui.prefs` / `search.config` / `vision.config` / `video.config` / `imagegen.config` / `budget.daily` 是 JSON，子键逐行展开。',
     '  - **③ 环境变量**：`process.env.<名字>` 的具名读取点（`process.env[...]` 动态下标不计），按名字字母序；默认值列写未设置时的口径。',
     '- 四个列：',
     '  - `键`：会话规则名 / 设置键 / 环境变量名。',

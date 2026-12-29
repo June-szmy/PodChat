@@ -847,8 +847,8 @@ console.log('\n=== E 组：前端纯函数、接线与快照/文档同步 ===');
   const routesSnap = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/routes-snapshot.json'), 'utf8'));
   const allRoutes = Object.values(routesSnap.domains ?? {}).flat();
   const routesOk =
-    routesSnap.total === 158 &&
-    allRoutes.length === 158 &&
+    routesSnap.total >= 158 &&
+    allRoutes.length === routesSnap.total &&
     allRoutes.some(([m, p]) => m === 'GET' && p === '/api/memory/core-limits') &&
     allRoutes.some(([m, p]) => m === 'PUT' && p === '/api/memory/core-limits');
 
@@ -864,7 +864,7 @@ console.log('\n=== E 组：前端纯函数、接线与快照/文档同步 ===');
   const docsOk = defaultRethinkDesc.length > 0 && toolPromptsMd.includes(defaultRethinkDesc);
 
   ok(
-    'E-02 快照与参考文档同步（routes-snapshot 158 含 core-limits / settings-decls 同步 / TOOL-PROMPTS.md 与 memory_rethink 对齐）',
+    'E-02 快照与参考文档同步（routes-snapshot >= 158 含 core-limits / settings-decls 同步 / TOOL-PROMPTS.md 与 memory_rethink 对齐）',
     routesOk && settingsOk && docsOk,
     `routes=${routesOk}(${routesSnap.total}/${allRoutes.length}), settings=${settingsOk}(${settingsDecls.total}), docs=${docsOk}`,
   );

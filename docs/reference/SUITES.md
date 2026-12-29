@@ -62,7 +62,7 @@
 | 文件页四件（排序 / 上一级 / md 渲染 / 右键菜单 / 本机限制） | 32 | `scripts/accept-file-manager.mjs` |
 | v0.13.4 占位三态（pass / noop_with_trace / empty_completion / L1 留痕 / 重试三边界 / 存量迁移） | 53 | `scripts/accept-turn-outcome.mjs` |
 | v0.13.4 epoch（依赖面 / 假时钟 / 链内逐字节一致 / why 快照 / 重启不变） | 52 | `scripts/accept-epoch.mjs` |
-| v0.13.4 附件级判据（四条读路径 / 两处实现不漂 / 混合附件） | 32 | `scripts/accept-attachments.mjs` |
+| v0.13.4 附件级判据（四条读路径 / 两处实现不漂 / 混合附件） | 33 | `scripts/accept-attachments.mjs` |
 | v0.13.5 幻觉传染（UNTRUSTED 围栏 / 来源标记 / 别人的话带说话人 / 视角不同角色不同） | 41 | `scripts/accept-provenance.mjs` |
 | v0.14 文件能力（路径沙盒 / 配额回收站 / 编码 / 索引 / 围栏 / 长回复兜底 / 存量回填） | 70 | `scripts/accept-files.mjs` |
 | v0.14.5 共享区（用户侧：发布 / 直传 / 浏览 / 软删 / 索引当场生效 / agent 仍只读） | 49 | `scripts/accept-shared.mjs` |
@@ -174,5 +174,6 @@
 | v1.20.1 会话段交互精简与安全删除（三态resolveSendSessionId防串段 / preview与retry归档拦截 / DELETE事务清理与账本记忆留存 / seq_floor防回退与纯净maxSeq / 段级并发零误刹 / 纯函数行为实测与双入口接线） | 18 | `scripts/accept-session-ux-delete.mjs` |
 | v1.20.2 L3 记忆分类重组、去重治理与可调字数上限（20 项：persona 剥离收口 / core-limits 8000 硬顶与原子并发 / 0 禁用与降限存量护栏 / 防重组合拳与 trigram 软去重 / 动态 21 工具与回滚 FTS·L3 层级修复 / 前端纯函数与 UI 接线） | 20 | `scripts/accept-l3-memory-reorg.mjs` |
 | v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 24 | `scripts/accept-tool-loop-guard.mjs` |
+| v1.21.0 视频理解一期（16 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / 12MiB 共享墙抽疏 / 四列缓存与原子日预算 / 纯异步后台 VLM 与刹车中止 / 163 路由·53 配置键·双端 attachments 防漂） | 16 | `scripts/accept-video.mjs` |
 
-**合计：167 套 / 5191 项**
+**合计：168 套 / 5208 项**

@@ -161,7 +161,7 @@ try {
   v14err = e;
 }
 
-await step(1, 'v14 fixture 迁到 v15：schema_version=15，messages 有 completed_at 列，可读写', () => {
+await step(1, 'v14 fixture 迁到 v16：schema_version=16，messages 有 completed_at 列，可读写', () => {
   if (v14err) throw v14err;
   const cols = v14db.prepare('PRAGMA table_info(messages)').all().map((c) => String(c.name));
   const version = v14db.prepare('SELECT version FROM schema_version LIMIT 1').get()?.version;
@@ -172,7 +172,7 @@ await step(1, 'v14 fixture 迁到 v15：schema_version=15，messages 有 complet
     v14db.prepare('UPDATE messages SET completed_at=NULL WHERE id=?').run('old-user');
   }
   return {
-    pass: dbmod.SCHEMA_VERSION === 15 && Number(version) === 15 && cols.includes('completed_at') && wrote === T3,
+    pass: dbmod.SCHEMA_VERSION === 16 && Number(version) === 16 && cols.includes('completed_at') && wrote === T3,
     detail: `SCHEMA_VERSION=${dbmod.SCHEMA_VERSION} schema_version=${version} hasCol=${cols.includes('completed_at')} wrote=${wrote}`,
   };
 });

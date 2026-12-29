@@ -22,6 +22,7 @@ import { DEFAULT_AUTOLOCK_MINUTES } from '../apps/server/src/core/autolock.ts';
 import { DEFAULT_PREFS } from '../apps/server/src/core/prefs.ts';
 import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
 import { DEFAULT_VISION } from '../apps/server/src/core/vision.ts';
+import { DEFAULT_VIDEO } from '../apps/server/src/core/video.ts';
 import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
 import { DEFAULT_DAILY_BUDGET } from '../apps/server/src/core/daily-budget.ts';
 import { CORE_LIMIT_DEFAULTS } from '../apps/server/src/core/core-limits.ts';
@@ -284,6 +285,7 @@ const envMap = byKey(envRows);
     ...Object.entries(DEFAULT_PREFS).map(([k, v]) => [`ui.prefs.${k}`, v]),
     ...Object.entries(DEFAULT_SEARCH).map(([k, v]) => [`search.config.${k}`, v]),
     ...Object.entries(DEFAULT_VISION).map(([k, v]) => [`vision.config.${k}`, v]),
+    ...Object.entries(DEFAULT_VIDEO).map(([k, v]) => [`video.config.${k}`, v]),
     ...Object.entries(DEFAULT_IMAGEGEN).map(([k, v]) => [`imagegen.config.${k}`, v]),
     ...Object.entries(DEFAULT_DAILY_BUDGET).map(([k, v]) => [`budget.daily.${k}`, v]),
     ['memory.core_limits', CORE_LIMIT_DEFAULTS],
