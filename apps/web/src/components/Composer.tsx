@@ -7,6 +7,7 @@ import { StickerPicker } from './StickerPicker.tsx';
 
 import { api } from '../lib/api.ts';
 import { filesFromClipboard } from '../lib/image.ts';
+import { extractVideoMetaAndFrames } from '../lib/videoExtract.ts';
 import { useStore } from '../lib/store.ts';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draft.ts';
 import {
@@ -16,8 +17,54 @@ import {
   writeTargetLabel,
 } from '../lib/sendtarget.ts';
 import { enterAction, isCoarsePointer } from '../lib/enterkey.ts';
-import type { Attachment } from '../lib/types.ts';
+import type { Attachment, VideoKeyframe } from '../lib/types.ts';
 import styles from './Composer.module.css';
+
+interface PendingVideoTask {
+  id: string;
+  name: string;
+  size: number;
+  progress: number;
+  durationSec?: number;
+  posterUrl?: string;
+  frameCount?: number;
+  extractDone: boolean;
+  extractWarning?: string;
+  abortCtrl: AbortController;
+}
+
+function isVideoFile(f: File): boolean {
+  if (f.type && f.type.startsWith('video/')) return true;
+  return /\.(mp4|mov|webm)$/i.test(f.name);
+}
+
+function formatDuration(sec?: number): string {
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return '';
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function formatFileSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, idx: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!, i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
 
 /** 输入框高度：自动增高，也可手动拖拽覆盖（存 localStorage） */
 const MIN_H = 68;
@@ -64,6 +111,10 @@ export function Composer() {
   const [hint, setHint] = useState('');
   /** 待发送的附件（拖进来 / 粘贴 / 选文件）——发送成功后清空 */
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  /** ★ v1.21.0：正在上传/抽帧中的视频任务 */
+  const [pendingVideos, setPendingVideos] = useState<PendingVideoTask[]>([]);
+  const pendingVideosRef = useRef<PendingVideoTask[]>([]);
+  pendingVideosRef.current = pendingVideos;
   const [uploading, setUploading] = useState(0);
   const [uploadErr, setUploadErr] = useState('');
   /** 发送后的一句话反馈（「已放进共享区 N 个文件」）——和提示条分开，别被正文变化冲掉 */
@@ -192,6 +243,11 @@ export function Composer() {
     const d = loadDraft(activeChatId);
     setText(d?.text ?? '');
     setAttachments([]); // 附件跨会话不带（见上）
+    for (const v of pendingVideosRef.current) {
+      v.abortCtrl.abort();
+      if (v.posterUrl) URL.revokeObjectURL(v.posterUrl);
+    }
+    setPendingVideos([]);
     setReplyTo(d?.replyTo ?? null);
     setHint('');
     setUploadErr('');
@@ -216,7 +272,28 @@ export function Composer() {
     return () => window.removeEventListener('beforeunload', flush);
   }, [text, replyTo, activeChatId]);
 
+  /** 组件卸载时中止未完成的视频上传并释放本地封面 URL */
+  useEffect(() => {
+    return () => {
+      for (const v of pendingVideosRef.current) {
+        v.abortCtrl.abort();
+        if (v.posterUrl) URL.revokeObjectURL(v.posterUrl);
+      }
+    };
+  }, []);
+
   // ---------------------------------------------------------------- 附件（拖拽 / 粘贴 / 选文件）
+  const cancelPendingVideo = useCallback((taskId: string) => {
+    setPendingVideos((list) => {
+      const target = list.find((v) => v.id === taskId);
+      if (target) {
+        target.abortCtrl.abort();
+        if (target.posterUrl) URL.revokeObjectURL(target.posterUrl);
+      }
+      return list.filter((v) => v.id !== taskId);
+    });
+  }, []);
+
   /**
    * 上传一批文件。
    * ★ 只上传、不发送：用户可能还要补一句话，所以先进「待发送区」，点发送才一起走。
@@ -224,27 +301,145 @@ export function Composer() {
    */
   const addFiles = useCallback(async (files: File[]) => {
     if (!files.length) return;
-    const room = MAX_ATTACH - attachments.length;
+    if (sendTarget.kind === 'blocked') {
+      setUploadErr(blockedSendReasonText(sendTarget.reason));
+      return;
+    }
+    const room = MAX_ATTACH - attachments.length - pendingVideosRef.current.length;
     if (room <= 0) {
       setUploadErr(`最多带 ${MAX_ATTACH} 个附件`);
       return;
     }
     const take = files.slice(0, room);
-    setUploading((n) => n + take.length);
     setUploadErr('');
-    const added: Attachment[] = [];
+
+    const normalFiles: File[] = [];
+    const videoFiles: File[] = [];
     for (const f of take) {
-      try {
-        const up = await api.upload(f, f.name);
-        added.push({ blob: up.blob, name: up.name, mime: up.mime, size: up.size, image: up.image });
-      } catch (e) {
-        setUploadErr(`${f.name}：${(e as Error).message}`);
-      } finally {
-        setUploading((n) => Math.max(0, n - 1));
-      }
+      if (isVideoFile(f)) videoFiles.push(f);
+      else normalFiles.push(f);
     }
-    if (added.length) setAttachments((a) => [...a, ...added].slice(0, MAX_ATTACH));
-  }, [attachments.length]);
+
+    const normalJob = (async () => {
+      if (!normalFiles.length) return;
+      setUploading((n) => n + normalFiles.length);
+      const added: Attachment[] = [];
+      for (const f of normalFiles) {
+        try {
+          const up = await api.upload(f, f.name);
+          added.push({ blob: up.blob, name: up.name, mime: up.mime, size: up.size, image: up.image });
+        } catch (e) {
+          setUploadErr(`${f.name}：${(e as Error).message}`);
+        } finally {
+          setUploading((n) => Math.max(0, n - 1));
+        }
+      }
+      if (added.length) setAttachments((a) => [...a, ...added].slice(0, MAX_ATTACH));
+    })();
+
+    const videoJobs = videoFiles.map(async (f) => {
+      const taskId = `vid_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const abortCtrl = new AbortController();
+      let localPosterUrl: string | undefined;
+
+      setPendingVideos((list) => [
+        ...list,
+        {
+          id: taskId,
+          name: f.name,
+          size: f.size,
+          progress: 0,
+          extractDone: false,
+          abortCtrl,
+        },
+      ]);
+
+      try {
+        const extractPromise = extractVideoMetaAndFrames(f).then((res) => {
+          if (abortCtrl.signal.aborted) return res;
+          if (res.posterBlob) {
+            localPosterUrl = URL.createObjectURL(res.posterBlob);
+          }
+          setPendingVideos((list) =>
+            list.map((v) =>
+              v.id === taskId
+                ? {
+                    ...v,
+                    durationSec: res.durationSec,
+                    posterUrl: localPosterUrl ?? v.posterUrl,
+                    frameCount: res.keyframes.length,
+                    extractDone: true,
+                    extractWarning: res.extractWarning,
+                  }
+                : v,
+            ),
+          );
+          return res;
+        });
+
+        const uploadPromise = api.uploadVideo(
+          f,
+          (pct) => {
+            if (abortCtrl.signal.aborted) return;
+            setPendingVideos((list) => list.map((v) => (v.id === taskId ? { ...v, progress: pct } : v)));
+          },
+          abortCtrl.signal,
+        );
+
+        const [up, meta] = await Promise.all([uploadPromise, extractPromise]);
+        if (abortCtrl.signal.aborted) return;
+
+        // 抽出的封面与关键帧走既有 api.upload，并发上限 3
+        let posterBlobHash: string | undefined;
+        if (meta.posterBlob && !abortCtrl.signal.aborted) {
+          try {
+            const pExt = meta.posterBlob.type === 'image/jpeg' ? 'jpg' : 'webp';
+            const pUp = await api.upload(meta.posterBlob, `${f.name}.poster.${pExt}`);
+            posterBlobHash = pUp.blob;
+          } catch {
+            /* 封面上传失败不阻断视频发送 */
+          }
+        }
+
+        const uploadedFramesRaw = await mapLimit(meta.keyframes, 3, async (kf, idx): Promise<VideoKeyframe | null> => {
+          if (abortCtrl.signal.aborted) return null;
+          try {
+            const ext = kf.mime === 'image/jpeg' ? 'jpg' : 'webp';
+            const kfUp = await api.upload(kf.blob, `${f.name}.kf${idx}.${ext}`);
+            return { blob: kfUp.blob, tsSec: kf.tsSec, mime: kfUp.mime || kf.mime, size: kfUp.size || kf.size };
+          } catch {
+            return null;
+          }
+        });
+        if (abortCtrl.signal.aborted) return;
+
+        const keyframes = uploadedFramesRaw.filter((x): x is VideoKeyframe => x !== null);
+        const att: Attachment = {
+          blob: up.blob,
+          name: up.name,
+          mime: up.mime,
+          size: up.size,
+          video: true,
+          ...(meta.durationSec !== undefined ? { durationSec: meta.durationSec } : {}),
+          ...(meta.width !== undefined ? { width: meta.width } : {}),
+          ...(meta.height !== undefined ? { height: meta.height } : {}),
+          ...(meta.hasAudio !== undefined ? { hasAudio: meta.hasAudio } : {}),
+          ...(posterBlobHash ? { posterBlob: posterBlobHash } : {}),
+          keyframes,
+        };
+        setAttachments((a) => [...a, att].slice(0, MAX_ATTACH));
+      } catch (e) {
+        if ((e as Error)?.name !== 'AbortError' && !abortCtrl.signal.aborted) {
+          setUploadErr(`${f.name}：${(e as Error).message}`);
+        }
+      } finally {
+        if (localPosterUrl) URL.revokeObjectURL(localPosterUrl);
+        setPendingVideos((list) => list.filter((v) => v.id !== taskId));
+      }
+    });
+
+    await Promise.all([normalJob, ...videoJobs]);
+  }, [attachments.length, sendTarget]);
 
   /** 拖拽：整个窗口都能接，不只是输入框 —— 拖图进来时人会随手往屏幕中间扔 */
   useEffect(() => {
@@ -524,7 +719,7 @@ export function Composer() {
 
   async function doSend() {
     const v = text.trim();
-    if ((!v && attachments.length === 0) || sending) return;
+    if ((!v && attachments.length === 0) || sending || uploading > 0 || pendingVideos.length > 0) return;
     if (sendTarget.kind === 'blocked') {
       useStore.getState().setError(blockedSendReasonText(sendTarget.reason));
       if (activeChatId) void useStore.getState().refreshSessionsAndReconcile(activeChatId);
@@ -655,17 +850,67 @@ export function Composer() {
 
       {uploadErr && <div className={styles.uploadErr}>{uploadErr}</div>}
       {notice && <div className={styles.notice}>{notice}</div>}
-      {/* 待发送的附件（拖拽发图 / 粘贴图片）：发送前能一个个摘掉 */}
-      {(attachments.length > 0 || uploading > 0) && (
+      {/* 待发送的附件（拖拽发图 / 粘贴图片 / 视频）：发送前能一个个摘掉 */}
+      {(attachments.length > 0 || uploading > 0 || pendingVideos.length > 0) && (
         <div className={styles.staged}>
-          {attachments.map((a) => (
-            <div key={a.blob} className={styles.stagedItem} title={a.name}>
-              {a.image ? (
-                <img className={styles.stagedThumb} src={`/api/blobs/${a.blob}?size=thumb`} alt={a.name ?? ''} />
+          {attachments.map((a) =>
+            a.video ? (
+              <div key={a.blob} className={styles.stagedVideoCard} title={a.name}>
+                {a.posterBlob ? (
+                  <img className={styles.stagedVideoPoster} src={`/api/blobs/${a.posterBlob}`} alt={a.name ?? ''} />
+                ) : (
+                  <span className={styles.stagedVideoPlaceholder}>🎬</span>
+                )}
+                <div className={styles.stagedVideoInfo}>
+                  <span className={styles.stagedVideoName}>{a.name ?? a.blob.slice(0, 8)}</span>
+                  <span className={styles.stagedVideoMeta}>
+                    {[formatDuration(a.durationSec), formatFileSize(a.size)].filter(Boolean).join(' · ') || '视频'}
+                  </span>
+                  <span className={styles.stagedVideoBadge}>
+                    {a.keyframes && a.keyframes.length > 0 ? `已抽 ${a.keyframes.length} 帧` : '无预览帧，将原视频上传'}
+                  </span>
+                </div>
+                <button className={styles.stagedRemove} onClick={() => setAttachments((list) => list.filter((x) => x.blob !== a.blob))} title="移除">
+                  ×
+                </button>
+              </div>
+            ) : (
+              <div key={a.blob} className={styles.stagedItem} title={a.name}>
+                {a.image ? (
+                  <img className={styles.stagedThumb} src={`/api/blobs/${a.blob}?size=thumb`} alt={a.name ?? ''} />
+                ) : (
+                  <span className={styles.stagedFile}>📄 {a.name ?? a.blob.slice(0, 6)}</span>
+                )}
+                <button className={styles.stagedRemove} onClick={() => setAttachments((list) => list.filter((x) => x.blob !== a.blob))} title="移除">
+                  ×
+                </button>
+              </div>
+            ),
+          )}
+          {pendingVideos.map((v) => (
+            <div key={v.id} className={styles.stagedVideoCard} title={v.name}>
+              {v.posterUrl ? (
+                <img className={styles.stagedVideoPoster} src={v.posterUrl} alt={v.name} />
               ) : (
-                <span className={styles.stagedFile}>📄 {a.name ?? a.blob.slice(0, 6)}</span>
+                <span className={styles.stagedVideoPlaceholder}>🎬</span>
               )}
-              <button className={styles.stagedRemove} onClick={() => setAttachments((list) => list.filter((x) => x.blob !== a.blob))} title="移除">
+              <div className={styles.stagedVideoInfo}>
+                <span className={styles.stagedVideoName}>{v.name}</span>
+                <span className={styles.stagedVideoMeta}>
+                  {[formatDuration(v.durationSec), formatFileSize(v.size), `${v.progress}%`].filter(Boolean).join(' · ')}
+                </span>
+                <div className={styles.stagedVideoBar}>
+                  <div className={styles.stagedVideoBarFill} style={{ width: `${v.progress}%` }} />
+                </div>
+                <span className={styles.stagedVideoBadge}>
+                  {!v.extractDone
+                    ? '抽帧中…'
+                    : v.frameCount && v.frameCount > 0
+                      ? `已抽 ${v.frameCount} 帧`
+                      : '无预览帧，将原视频上传'}
+                </span>
+              </div>
+              <button className={styles.stagedRemove} onClick={() => cancelPendingVideo(v.id)} title="取消上传">
                 ×
               </button>
             </div>
@@ -762,7 +1007,7 @@ export function Composer() {
             type="file"
             multiple
             hidden
-            accept="image/png,image/jpeg,image/webp,image/gif,text/plain,application/pdf,application/zip,text/markdown,text/csv,application/json"
+            accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,text/plain,application/pdf,application/zip,text/markdown,text/csv,application/json"
             onChange={(e) => {
               const files = Array.from(e.target.files ?? []);
               e.target.value = '';
@@ -777,7 +1022,7 @@ export function Composer() {
         <button
           className={styles.sendButton}
           onClick={() => void doSend()}
-          disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0 || sendTarget.kind === 'blocked'}
+          disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0 || pendingVideos.length > 0 || sendTarget.kind === 'blocked'}
         >
           发送
         </button>
@@ -786,7 +1031,7 @@ export function Composer() {
       {/* 拖拽遮罩：拖文件到窗口任意位置都能看到「松手就发」 */}
       {dragOver && (
         <div className={styles.dropMask}>
-          <div className={styles.dropHint}>松手就加进这条消息（图片 / 文件都行）</div>
+          <div className={styles.dropHint}>松手就加进这条消息（图片 / 视频 / 文件都行）</div>
         </div>
       )}
     </div>

@@ -17,27 +17,43 @@ export interface AttachmentLike {
   mime?: string;
   size?: number;
   image?: boolean;
+  video?: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  hasAudio?: boolean;
+  posterBlob?: string;
+  keyframes?: Array<{ blob: string; tsSec: number; mime?: string; size?: number; bytes?: number }>;
 }
 
 export interface AttachmentSlot {
   index: number;
   imageIdx: number;
-  kind: 'image' | 'file';
+  videoIdx: number;
+  kind: 'image' | 'video' | 'file';
   name: string;
   desc: string | null;
 }
 
 /** 逐个附件判断（口径见 server 版文件头） */
-export function judgeAttachments(atts: AttachmentLike[] | undefined, descs: unknown = []): AttachmentSlot[] {
+export function judgeAttachments(
+  atts: AttachmentLike[] | undefined,
+  descs: unknown = [],
+  videoDescs: unknown = [],
+): AttachmentSlot[] {
   const list = Array.isArray(atts) ? atts : [];
   const notes = Array.isArray(descs) ? descs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
+  const vNotes = Array.isArray(videoDescs) ? videoDescs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
   let imageIdx = 0;
+  let videoIdx = 0;
   return list.map((a, index) => {
     const isImage = String(a.mime ?? '').startsWith('image/');
+    const isVideo = !isImage && a.video === true;
     const slot: AttachmentSlot = {
       index,
       imageIdx: -1,
-      kind: isImage ? 'image' : 'file',
+      videoIdx: -1,
+      kind: isImage ? 'image' : isVideo ? 'video' : 'file',
       name: a.name ?? String(a.blob ?? '').slice(0, 8),
       desc: null,
     };
@@ -45,17 +61,29 @@ export function judgeAttachments(atts: AttachmentLike[] | undefined, descs: unkn
       slot.imageIdx = imageIdx;
       slot.desc = notes[imageIdx] ?? null;
       imageIdx += 1;
+    } else if (isVideo) {
+      slot.videoIdx = videoIdx;
+      slot.desc = vNotes[videoIdx] ?? null;
+      videoIdx += 1;
     }
     return slot;
   });
 }
 
-/** 没用上的描述 */
+/** 没用上的图片描述 */
 export function leftoverDescs(atts: AttachmentLike[] | undefined, descs: unknown): string[] {
   const list = Array.isArray(atts) ? atts : [];
   const notes = Array.isArray(descs) ? descs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
   const imageCount = list.filter((a) => String(a.mime ?? '').startsWith('image/')).length;
   return notes.slice(imageCount);
+}
+
+/** 没用上的视频描述 */
+export function leftoverVideoDescs(atts: AttachmentLike[] | undefined, videoDescs: unknown): string[] {
+  const list = Array.isArray(atts) ? atts : [];
+  const notes = Array.isArray(videoDescs) ? videoDescs.map((d) => String(d ?? '').trim()).filter(Boolean) : [];
+  const videoCount = list.filter((a) => !String(a.mime ?? '').startsWith('image/') && a.video === true).length;
+  return notes.slice(videoCount);
 }
 
 /**

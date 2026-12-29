@@ -3,7 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 export type MessageStatus = 'queued' | 'streaming' | 'done' | 'error' | 'interrupted' | 'aborted';
-export type MessageKind = 'text' | 'pass' | 'image' | 'file' | 'tool_call' | 'tool_result' | 'system_note' | 'summary_marker' | 'memory_op' | 'sticker';
+export type MessageKind = 'text' | 'pass' | 'image' | 'video' | 'file' | 'tool_call' | 'tool_result' | 'system_note' | 'summary_marker' | 'memory_op' | 'sticker';
 
 export interface Usage {
   model?: string;
@@ -54,7 +54,15 @@ export interface WhyInjected {
   } | null;
 }
 
-/** 消息附件（拖拽发图 / 粘贴图片，DESIGN §10.3）：blob 是内容寻址 hash，读走 /api/blobs/:blob */
+export interface VideoKeyframe {
+  blob: string;
+  tsSec: number;
+  mime?: string;
+  size?: number;
+  bytes?: number;
+}
+
+/** 消息附件（拖拽发图 / 粘贴图片 / 视频，DESIGN §10.3）：blob 是内容寻址 hash，读走 /api/blobs/:blob */
 export interface Attachment {
   blob: string;
   name?: string;
@@ -65,8 +73,16 @@ export interface Attachment {
    *   用户上传 / 旧消息没有就是没有（不按名字猜、不回填）。
    */
   path?: string;
-  /** 只有图片有；非图片走 file 卡片 */
+  /** 只有图片有；非图片走 video / file 卡片 */
   image?: boolean;
+  /** ★ v1.21.0：视频附件标记与元数据 */
+  video?: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  hasAudio?: boolean;
+  posterBlob?: string;
+  keyframes?: VideoKeyframe[];
   /** 前端算出来的展示尺寸（可选，避免抖动） */
   w?: number;
   h?: number;
@@ -116,6 +132,21 @@ export interface Message {
     };
     /** 识图描述（DESIGN §22）：和 text 并列，气泡上要显示 */
     imageText?: string[];
+    /** ★ v1.21.0：视频转述数组（按视频序列 videoIdx 对齐） */
+    videoText?: string[];
+    /** ★ v1.21.0：视频理解状态 / 审计元数据 */
+    video?: {
+      mode?: 'off' | 'vlm' | 'self' | 'both';
+      effective?: 'off' | 'vlm' | 'self' | 'both';
+      delivery?: 'native' | 'keyframes' | 'none';
+      keyframes?: number;
+      status?: 'pending' | 'done' | 'skipped' | 'error';
+      skippedReason?: string;
+      reason?: string;
+      fallback?: string;
+      error?: string;
+      [key: string]: unknown;
+    };
     why?: WhyInjected;
     /**
      * ★★ v0.13.4：这一轮的产出状态（三态），替代 v0.13.2 的布尔 `noop`。

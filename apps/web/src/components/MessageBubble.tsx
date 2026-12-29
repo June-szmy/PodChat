@@ -85,6 +85,14 @@ function humanSize(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function formatDuration(sec?: number): string {
+  if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '';
+  const total = Math.round(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export type AttachmentOpenTarget =
   | { kind: 'preview'; path: string; agent?: string }
   | { kind: 'blob-preview'; messageId: string; index: number; name?: string };
@@ -108,7 +116,19 @@ export function attachmentOpenTarget(
   return { kind: 'blob-preview', messageId: msg.id, index, ...(name ? { name } : {}) };
 }
 
-function Attachments({ items, mine, descs, msg }: { items: Attachment[]; mine: boolean; descs?: string[]; msg: Message }) {
+function Attachments({
+  items,
+  mine,
+  descs,
+  videoDescs,
+  msg,
+}: {
+  items: Attachment[];
+  mine: boolean;
+  descs?: string[];
+  videoDescs?: string[];
+  msg: Message;
+}) {
   const [lightbox, setLightbox] = useState<string | null>(null);
   /** v1.17.4 5b：右键 / 长按 / 键盘三个入口共用这一份菜单（每气泡一份） */
   const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement | null; items: FileActionItem[]; ctx: FileActionContext } | null>(null);
@@ -127,7 +147,7 @@ function Attachments({ items, mine, descs, msg }: { items: Attachment[]; mine: b
   );
 
   if (!items?.length) return null;
-  const slots = judgeAttachments(items as unknown as Parameters<typeof judgeAttachments>[0], descs ?? []);
+  const slots = judgeAttachments(items as unknown as Parameters<typeof judgeAttachments>[0], descs ?? [], videoDescs ?? []);
 
   /**
    * 打开附件菜单（鼠标右键 / 触屏 500ms 长按 / 键盘共用）。
@@ -185,6 +205,57 @@ function Attachments({ items, mine, descs, msg }: { items: Attachment[]; mine: b
                   </span>
                 )}
               </button>
+            );
+          }
+          if (slots[i]?.kind === 'video') {
+            const videoSrc = `/api/blobs/${a.blob}`;
+            const poster = a.posterBlob ? `/api/blobs/${a.posterBlob}` : undefined;
+            const fileName = a.name ?? a.blob.slice(0, 8);
+            const dur = formatDuration(a.durationSec);
+            const res = a.width && a.height ? `${a.width}×${a.height}` : '';
+            const sizeText = a.size ? humanSize(a.size) : '';
+            return (
+              <div
+                key={a.blob}
+                style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: '100%', width: 320 }}
+              >
+                <video
+                  controls
+                  preload="metadata"
+                  playsInline
+                  poster={poster}
+                  src={videoSrc}
+                  style={{ width: '100%', maxWidth: '100%', maxHeight: 280, borderRadius: 8, background: '#000', display: 'block' }}
+                />
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '4px 8px',
+                    fontSize: 11,
+                    color: 'var(--text-sub)',
+                  }}
+                >
+                  <span
+                    title={fileName}
+                    style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}
+                  >
+                    {fileName}
+                  </span>
+                  {dur && <span>{dur}</span>}
+                  {res && <span>{res}</span>}
+                  {sizeText && <span>{sizeText}</span>}
+                  <a
+                    href={videoSrc}
+                    download={fileName}
+                    style={{ marginLeft: 'auto', color: 'var(--accent)', textDecoration: 'none' }}
+                    title="下载原视频"
+                  >
+                    下载
+                  </a>
+                </div>
+              </div>
             );
           }
           return (
@@ -353,6 +424,76 @@ function VisionNotes({ msg }: { msg: Message }) {
         <button className={styles.visionRetry} onClick={() => void retry()} disabled={busy} title="重新识图（跳过缓存）">
           {busy ? '…' : '重试'}
         </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * ★ v1.21.0：视频理解状态条（对称 VisionNotes）。
+ *   无视频元信息且无 videoText 时返回 null。
+ */
+function VideoNotes({ msg }: { msg: Message }) {
+  const [expanded, setExpanded] = useState(false);
+  const meta = msg.body.video;
+  const notes = (msg.body.videoText ?? []).map((t) => String(t ?? '').trim()).filter(Boolean);
+  if (!meta && notes.length === 0) return null;
+
+  const badges: string[] = [];
+  if (meta?.delivery === 'native') {
+    badges.push('原生视频直传');
+  } else if (meta?.delivery === 'keyframes') {
+    badges.push(typeof meta.keyframes === 'number' ? `关键帧（${meta.keyframes} 帧）` : '关键帧');
+  }
+  const pending = meta?.status === 'pending';
+  if (pending) badges.push('后台 VLM 分析中…');
+
+  const skippedReason =
+    meta?.status === 'skipped' || meta?.skippedReason || meta?.reason
+      ? String(meta?.skippedReason ?? meta?.reason ?? meta?.error ?? '').trim()
+      : '';
+  const failedReason = meta?.status === 'error' || (!skippedReason && meta?.error) ? String(meta?.error ?? '分析失败').trim() : '';
+  if (skippedReason) {
+    badges.push(`已跳过：${skippedReason}`);
+  } else if (meta?.status === 'skipped') {
+    badges.push('已跳过');
+  } else if (failedReason) {
+    badges.push(`分析失败：${failedReason}`);
+  } else if (meta?.fallback && !meta.delivery && !pending) {
+    badges.push(`已跳过：${String(meta.fallback)}`);
+  }
+
+  if (badges.length === 0 && notes.length === 0) return null;
+
+  return (
+    <div className={styles.visionNotes} style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+        {badges.map((b, idx) => (
+          <span
+            key={idx}
+            className={pending ? styles.visionPending : failedReason ? styles.visionFailed : styles.visionText}
+          >
+            {b}
+          </span>
+        ))}
+        {notes.length > 0 && (
+          <button
+            type="button"
+            className={styles.reasonToggle}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? '▾ 收起视频转述' : '▸ 已分析（点击展开转述）'}
+          </button>
+        )}
+      </div>
+      {expanded && notes.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
+          {notes.map((t, i) => (
+            <span key={i} className={styles.visionText} style={{ whiteSpace: 'pre-wrap' }}>
+              {t}
+            </span>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -920,11 +1061,14 @@ export function MessageBubble({ msg, showName }: Props) {
             </div>
           )}
 
-          {/* 附件（图片 / 文件）：拖拽发图与粘贴图片都落在这里 */}
-          <Attachments items={(msg.body.attachments ?? []) as Attachment[]} mine={mine} descs={msg.body.imageText ?? []} msg={msg} />
+          {/* 附件（图片 / 视频 / 文件）：拖拽发图、视频与粘贴图片都落在这里 */}
+          <Attachments items={(msg.body.attachments ?? []) as Attachment[]} mine={mine} descs={msg.body.imageText ?? []} videoDescs={msg.body.videoText ?? []} msg={msg} />
 
           {/* 识图描述（DESIGN §22）：描述是异步回来的，晚于气泡本身出现 */}
           <VisionNotes msg={msg} />
+
+          {/* ★ v1.21.0：视频理解状态条（对称 VisionNotes） */}
+          <VideoNotes msg={msg} />
 
           {isInterrupted && <div className={styles.notice}>已中断（服务重启）</div>}
           {isAborted && <div className={styles.notice}>已停止生成</div>}

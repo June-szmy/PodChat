@@ -720,6 +720,7 @@ export const api = {
         context_window?: number | null;
         supports_tools?: number | null;
         supports_vision?: number | null;
+        supports_video?: boolean | number | null;
         price_in: number | null;
         price_out: number | null;
         price_cached: number | null;
@@ -739,6 +740,7 @@ export const api = {
     /** ★ v0.21：模型能力三态；传 null = 未知，不传 = 不动 */
     supports_tools?: boolean | null;
     supports_vision?: boolean | null;
+    supports_video?: boolean | number | null;
     /** ★ v0.21.9：这个单价录入时用的币种（不传 = 不动） */
     price_currency?: string | null;
     /**
@@ -788,6 +790,84 @@ export const api = {
     if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
     return body as { ok: boolean; blob: string; url: string; name: string; mime: string; size: number; image: boolean };
   },
+  /** ★ v1.21.0：流式视频上传（XMLHttpRequest 进度回调 + AbortSignal 联动服务端清 .part） */
+  uploadVideo: (
+    file: File,
+    onProgress?: (pct: number) => void,
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; blob: string; url: string; ext: string; mime: string; size: number; name: string; video: true }> =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('已取消视频上传', 'AbortError'));
+        return;
+      }
+      const xhr = new XMLHttpRequest();
+      const qs = `name=${encodeURIComponent(file.name || 'video.mp4')}`;
+      xhr.open('POST', `/api/upload/video?${qs}`);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      if (lanToken) xhr.setRequestHeader('Authorization', `Bearer ${lanToken}`);
+
+      const onAbortSignal = () => xhr.abort();
+      if (signal) signal.addEventListener('abort', onAbortSignal, { once: true });
+      const detach = () => {
+        if (signal) signal.removeEventListener('abort', onAbortSignal);
+      };
+
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress?.(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        detach();
+        let body: Record<string, unknown> = {};
+        try {
+          body = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>;
+        } catch {
+          body = { error: xhr.responseText };
+        }
+        if (xhr.status === 413) {
+          const limit = Number(body.limit ?? body.maxBytes);
+          const mb = Number.isFinite(limit) && limit > 0 ? Math.round(limit / (1024 * 1024)) : 0;
+          reject(new Error(mb ? `视频体积超过上限（最大 ${mb} MB）` : '视频体积超过上限'));
+          return;
+        }
+        if (xhr.status === 415) {
+          reject(new Error('不支持的视频格式，仅支持 MP4 / MOV / WebM'));
+          return;
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error(String(body.error ?? `HTTP ${xhr.status}`)));
+          return;
+        }
+        onProgress?.(100);
+        resolve(
+          body as {
+            ok: boolean;
+            blob: string;
+            url: string;
+            ext: string;
+            mime: string;
+            size: number;
+            name: string;
+            video: true;
+          },
+        );
+      };
+
+      xhr.onerror = () => {
+        detach();
+        reject(new Error('视频上传网络中断'));
+      };
+
+      xhr.onabort = () => {
+        detach();
+        reject(new DOMException('已取消视频上传', 'AbortError'));
+      };
+
+      xhr.send(file);
+    }),
   /**
    * 自定义头像：先把前端 Canvas 预缩的 200×200 webp 走 /api/upload 存成 blob，
    * 再带 `?thumb=<那个 hash>` 把原图传上去。服务端一张图都不用处理（DESIGN §16 第 9 条）。
