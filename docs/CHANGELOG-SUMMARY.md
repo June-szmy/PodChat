@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.21.0**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.0**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-29（沿用知理整理版）
+
+## v1.22.0 · 2026-12-29
+
+视频理解二期（批 3 + 批 4 全量收官，by 知鱼；承接 `v1.21.0` 拍板 `1A / 2A / 3A / 4A / 5B` 与定稿设计 `DESIGN-20261229-video-understanding-draft.md`，六月原话「先照基线检查一遍然后直接起手干二期吧」；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖，路由 `163 → 164`（+1），全局设置键维持 `53`，设置页 UI 声明 `55 → 56`（+1），基础工具基线维持 `21`）：扩展 `ContentPart` 支持 `video_inline` / `video_file_uri`，`GeminiNativeAdapter.capabilities.videoParts = true` 映射 `inlineData` / `fileData.fileUri`，OpenAI / Anthropic / Ollama 遇视频 part 安全降级占位文本（修复 `ollama.ts` 抛 `TypeError` 隐患），Mock 支持 `[视频:inline]` / `[视频:uri]` 回显，后台 VLM（`runDefaultVideoVlm`）同步支持 `strategy === 'native'` 与 403/404 自愈重传；新建 `providers/gemini-files.ts`（`ensureGeminiFileUri` 整段单飞去重 + `46h` 有效窗 + Resumable Start + 反 SSRF 同源/HTTPS 校验 + 流式 Upload Finalize + `PROCESSING → ACTIVE` 指数退避轮询 + OAuth 401 单次刷新 + `FAILED` 远端清理 + `invalidateGeminiFileUri` 403/404 自愈 + 全走 `outbound.ts` `purpose: 'video_upload'` 过 AST C1~C6），`routes/vision.ts` 新增 `POST /api/video/files/prune`（支持 `?all=1` 尽力远端 `DELETE` 容忍 404），同步 `routes-snapshot.json`（164 条）；抽离 `core/turn-finalize.ts` 将 `core/turn.ts` 从 `1,499` 行压至 `1,295` 行（净减 204 行，保留 `core/turn/` 3 文件目录结构），`core/videoinline.ts` 升级 `applyTurnVideo` 异步直传（`15 MiB` 切分 + `20 MiB` 内联墙 + 反注入头注 + `300 tok/s` 预留 + 403/404 单次自愈重试），新建 `core/viewvideo.ts` 独立导出 `VIDEO_TOOLS`（不污染 21 基础工具基线、不进残渣恢复白名单，仅 `mode !== 'off'` 且当前 chat 含视频时按需挂载，复用 `resolveMessageRef`、同轮 `msgId#videoIndex` 去重、共享 `12 MiB` 关键帧墙并写入 `turnMetaBody.video.reviewed[]`）；前端 `api.ts` 补齐 `getVideo`/`saveVideo`/`precheckVideo`/`clearVideoCache`/`pruneVideoFiles` 与 `isKnownVideoModel`，新建 `VideoCard.tsx` + `VideoCardBody.tsx` 挂载至 `VisionTab.tsx`（4 档切换 + 预检表 + VLM 模型/策略 + Vault 锁定提示 + 全护栏参数 + 缓存与远端文件统计/清理按钮），`AgentsTab.tsx` + `AgentModelTierCards.tsx` 主档/省电档补齐 `supports_video` 开关与已知 Gemini 视频模型徽标（不自动覆写用户勾选）。`scripts/accept-video.mjs` 从一期 16 项补齐至 **28/28 全绿**（更新 `A-05` 与 `F-02`，新增 `C-01~C-05`、`D-01`、`E-01~E-04`、`F-01`、`F-04`），全量回归 **168/168 套 / 5,220/5,220 项**全绿，`typecheck` 0 错、`build` 通过；本机线上 `http://127.0.0.1:2333` 已重启平滑升级至 `v1.22.0 / schema v16 / pid=115208 / locked=false`（`/api/video`、`/api/video/precheck` 13 个托管 agent、`POST /api/video/files/prune` 冒烟通过）；浏览器实机点验视频上传/播放/离线抽帧、`VideoCard` / `AgentsTab` 交互以及真实上游 Gemini 原生视频直传与 Files API 调用尚未实机手测。
 
 ## v1.21.0 · 2026-12-29
 

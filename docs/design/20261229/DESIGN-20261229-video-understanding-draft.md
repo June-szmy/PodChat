@@ -1,7 +1,7 @@
 # v1.21.0 设计草案：视频理解（4 种模式：off / vlm / self / both）
 
 > 规划基线：**`v1.20.3` / schema `v15` / 167 套 5191 项全绿**（原基于 `v1.20.0` 起稿，已对齐 `v1.20.3` 实测基线；本版 `v1.21.0` 将 schema 升级至 **`v16`**）
-> 状态：**已定稿 · 六月拍板 `1A / 2A / 3A / 4A / 5B` · 一期（`v1.21.0` 批 1+2，schema `v16`）已落地验收，二期（批 3+4：Gemini 原生直传 / Files API / `view_video` / 设置页 UI）待下一版交付**（评审记录 → [REVIEW-20261229-v1.21.0-video-understanding.md](../../reviews/20261229/REVIEW-20261229-v1.21.0-video-understanding.md)）
+> 状态：**已定稿 · 六月拍板 `1A / 2A / 3A / 4A / 5B` · 一期（`v1.21.0` 批 1+2，schema `v16`）+ 二期（`v1.22.0` 批 3+4）全部 4 批 / 28 项已实现并通过验收**（评审记录 → [REVIEW-20261229-v1.21.0-video-understanding.md](../../reviews/20261229/REVIEW-20261229-v1.21.0-video-understanding.md)）
 > 来源：六月 2026-12-29 新路线图与 [`REVIEW-20261229-roadmap-v1.20-to-v2.x.md`](../../reviews/20261229/REVIEW-20261229-roadmap-v1.20-to-v2.x.md) 后续排期 + 第 1~3 轮三方设计评审（小嘎 / 小克 / 小白）
 > by 知鱼 · 生成于 2026-12-29 09:15 · 更新于 2026-12-29 09:42（v4 对齐方案 B 子表 10 行口径）
 
