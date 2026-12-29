@@ -32,6 +32,13 @@ export type MessageKind =
 
 export type SenderKind = 'user' | 'agent' | 'system';
 
+export interface LoopGuardInfo {
+  reason: 'repeat_spoken_with_tools' | 'repeat_identical_tool_calls' | 'dedup_final_text';
+  hop: number;
+  blocked_tools?: string[];
+  repeat_count?: number;
+}
+
 export interface MessageBody {
   text: string;
   /**
@@ -200,6 +207,8 @@ export interface MessageBody {
    * 目前只有 `empty_after_tools`（催过一次）。成败看正文有没有出来，别只看这个字段。
    */
   self_healed?: string;
+  /** ★ v1.20.3：多跳工具循环防抽风熔断 / 终态重复正文去重留痕 */
+  loop_guard?: LoopGuardInfo;
   /**
    * ★ v0.21.5：这条是被「续写」接上的 —— 值是接着写的那条消息 id。
    *   只是时间线上的指针（让人看出两截是同一次发言），不影响任何读路径。

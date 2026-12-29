@@ -100,7 +100,7 @@ export class OllamaAdapter implements Adapter {
         ...(numPredict !== undefined ? { num_predict: numPredict } : {}),
       },
     };
-    if (caps.tools === 'native') {
+    if (caps.tools === 'native' && req.toolChoice !== 'none') {
       const tools = toOllamaTools(req.tools);
       if (tools) body.tools = tools;
     }

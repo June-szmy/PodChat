@@ -78,6 +78,7 @@ export function toApiMessages(messages: ChatMessage[]): unknown[] {
       return {
         role: 'assistant',
         content: m.content || null,
+        ...(m.reasoningContent ? { reasoning_content: m.reasoningContent } : {}),
         tool_calls: m.toolCalls.map((c) => {
           const extra = isPlainObject(c.extraContent) && Object.keys(c.extraContent).length > 0 ? c.extraContent : undefined;
           return {
@@ -181,7 +182,11 @@ export class OpenAiCompatAdapter implements Adapter {
     const tools = toApiTools(req.tools);
     if (tools) {
       body.tools = tools;
-      body.tool_choice = 'auto';
+      if (req.toolChoice === 'none') {
+        body.tool_choice = 'none';
+      } else if (req.toolChoice !== 'omit') {
+        body.tool_choice = 'auto';
+      }
     }
 
     const secrets = cfg.apiKey ? [cfg.apiKey] : [];

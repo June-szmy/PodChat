@@ -8,12 +8,12 @@ import type { TurnBudget } from '../files.js';
 import type { HandoffSink } from '../handoff.js';
 import type { ResolvedModel } from '../modeltier.js';
 import type { ResidueRecoverReason } from '../residue-recover.js';
-import type { Agent, Chat, MessageBody, Usage } from '../types.js';
+import type { Agent, Chat, LoopGuardInfo, MessageBody, Usage } from '../types.js';
 import type { BrakeEpoch } from '../brake-control.js';
 import type { BudgetLease } from '../daily-budget.js';
 import type { GeneratedImageRecord } from '../imagegen.js';
 
-export type { ResidueRecoverReason };
+export type { LoopGuardInfo, ResidueRecoverReason };
 
 /** ★ v1.10.0（R2b）：单轮残渣解析恢复执行轨迹 */
 export interface ResidueRecoverTrace {
@@ -215,4 +215,6 @@ export interface TurnLoopState {
   selfHealed: string | undefined;
   /** ★ v1.10.0（R2b）：本轮残渣解析恢复轨迹（未触发时为 null） */
   residueRecoverTrace?: ResidueRecoverTrace | null;
+  /** ★ v1.20.3：本轮循环守卫熔断/去重留痕 */
+  loopGuard?: LoopGuardInfo;
 }

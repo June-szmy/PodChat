@@ -231,6 +231,9 @@ export function buildAnthropicBody(
   const tools = normalizeTools(req.tools, promptCache);
   if (tools) {
     body.tools = tools;
+    if (req.toolChoice === 'none') {
+      body.tool_choice = { type: 'none' };
+    }
   }
 
   // 4. 思考参数与防 400 护栏

@@ -89,6 +89,8 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
   /** 仅用于当前 turn 内存多跳回灌，绝不落库 */
   providerBlocks?: ProviderOpaqueBlock[];
+  /** ★ v1.20.3：openai-compat 同轮多跳思考回传缓冲，仅用于当前 turn 内存，绝不落库 */
+  reasoningContent?: string;
 }
 
 function extractPlainText(content: string | ContentPart[]): string {
@@ -181,6 +183,8 @@ export interface StreamRequest {
   purpose?: 'llm_stream' | 'vision';
   /** 可选单次出站超时覆盖（ms） */
   timeoutMs?: number;
+  /** ★ v1.20.3：单跳工具调用策略（'omit' 专供 400 降级后彻底省略 tool_choice 字段） */
+  toolChoice?: 'auto' | 'none' | 'omit';
 }
 
 export interface StreamChunk {

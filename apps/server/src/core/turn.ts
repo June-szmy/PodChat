@@ -759,6 +759,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   budgetExhausted = loopState.budgetExhausted;
   selfHealed = loopState.selfHealed;
   const residueRecoverTrace = loopState.residueRecoverTrace ?? null;
+  const loopGuard = loopState.loopGuard;
 
   /**
    * ★★ v0.21.17：**把这一整轮说过的话拼成正文**（工具轮之前那几段 + 最后一跳）。
@@ -1054,6 +1055,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
             recovered: residueRecoverTrace,
           }
         : undefined,
+    ...(loopGuard ? { loop_guard: loopGuard } : {}),
   };
   /**
    * ★★ v0.21.5：失败也要落进 `body`，而且要带「已经说到哪儿了」。

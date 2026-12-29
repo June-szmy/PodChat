@@ -14,6 +14,16 @@ import { isFileTool, renderFileOutcomeForModel, runFileTool } from '../filetools
 import { costForCall } from '../cost.js';
 import { acquireDailyBudget, estimateTurnReserveCny } from '../daily-budget.js';
 import { isImageGenTool, runImageGenTool } from '../imagegen.js';
+import {
+  canonicalToolSignature,
+  decide400Downgrade,
+  isAdjacentRepeatSpoken,
+  LOOP_FINAL_DEDUP_MIN_CHARS,
+  LOOP_REPEAT_TEXT_MIN_CHARS,
+  projectMessagesForHop,
+  REPEAT_TOOL_CALL_LIMIT,
+  TURN_REASONING_REPLAY_BUDGET_CHARS,
+} from '../loop-guard.js';
 import { appendMessage, getMessage } from '../repo.js';
 import { buildCodeMask, findFirstMarker } from '../residue.js';
 import { MAX_RECOVER_ROUNDS, parseToolResidue } from '../residue-recover.js';
@@ -25,6 +35,7 @@ import { addUsage, runStreamHop, type HopAccumulator } from './stream-hop.js';
 import {
   REASONING_KEEP_CHARS,
   TRUNCATED_FINISH,
+  type LoopGuardInfo,
   type ParsedToolCall,
   type ResidueRecoverTrace,
   type SentFile,
@@ -122,6 +133,14 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
   let recoverRounds = 0;
   let lastHopWasRecovered = false;
   let hopIndex = 0;
+  let nextHopNoTools = false;
+  let reasoningReplayDisabled = false;
+  let toolChoiceNoneDisabled = false;
+  let turnReasoningReplayChars = 0;
+  let lastToolSig: string | null = null;
+  let sameToolCallStreak = 0;
+  let repeatNoTextFinalHopUsed = false;
+  let loopGuard: LoopGuardInfo | undefined = state.loopGuard;
   let residueRecoverTrace: ResidueRecoverTrace | null = state.residueRecoverTrace ?? null;
   const ensureRecoverTrace = (): ResidueRecoverTrace => {
     if (!residueRecoverTrace) {
@@ -135,6 +154,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
   const hopAcc: HopAccumulator = {
     text,
     reasoning,
+    hopReasoningRaw: '',
     rawToolAcc,
     providerBlocks: [],
     roundUsage: null,
@@ -146,8 +166,17 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
     while (true) {
       let hopWasRecovered = false;
       hopIndex += 1;
+      const isForcedNoToolsHop = nextHopNoTools;
+      nextHopNoTools = false;
+      const hopToolChoice: 'auto' | 'none' | 'omit' | undefined = isForcedNoToolsHop
+        ? (toolChoiceNoneDisabled ? 'omit' : 'none')
+        : undefined;
+      const hopMessages = projectMessagesForHop(ctx.messages, reasoningReplayDisabled);
+      const hopSentReasoning =
+        !reasoningReplayDisabled && ctx.messages.some((m) => m.role === 'assistant' && Boolean(m.reasoningContent));
       hopAcc.text = text;
       hopAcc.reasoning = reasoning;
+      hopAcc.hopReasoningRaw = '';
       hopAcc.streamDebug = streamDebug;
 
       // ★ v1.20.0：每跳流式发起前按保守估算做日预算预占与轻量重查
@@ -202,8 +231,9 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           chatId: chat.id,
           msgId,
           model,
-          messages: ctx.messages,
+          messages: hopMessages,
           tools: toolsForNative,
+          ...(hopToolChoice ? { toolChoice: hopToolChoice } : {}),
           params: requestParams,
           signal: controller.signal,
           toolMode,
@@ -240,7 +270,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         reasoning = hopAcc.reasoning;
         streamDebug = hopAcc.streamDebug;
 
-        const err = e as { code?: string; name?: string; status?: number; maxTokensLimit?: number };
+        const err = e as { code?: string; name?: string; status?: number; maxTokensLimit?: number; message?: string; detail?: string };
         // ★ 顺位 0：中止 / 超时优先透传，不重试、不降级
         if (controller.signal.aborted || err.code === 'ABORTED' || err.name === 'AbortError') {
           throw e;
@@ -294,6 +324,37 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           lastHopWasRecovered = false;
           markTurn(msgId, 'residue recover feedback rejected -> downgrade', { status: imgStatus, textChars: text.length });
           break;
+        }
+        // ★ v1.20.3：精准 400/422 协议降级（排除上下文超长，双单调开关各自至多翻转 1 次，绝不改写 ctx.messages）
+        if (imgStatus === 400 || imgStatus === 422) {
+          const errText = [err.message, err.detail].filter(Boolean).join('\n');
+          const { flipReason, flipTool } = decide400Downgrade({
+            errText,
+            reasoningReplayDisabled,
+            toolChoiceNoneDisabled,
+            hopSentReasoning,
+            sentToolChoiceNone: hopToolChoice === 'none',
+          });
+          if (flipReason || flipTool) {
+            if (flipReason) reasoningReplayDisabled = true;
+            if (flipTool) toolChoiceNoneDisabled = true;
+            if (isForcedNoToolsHop) nextHopNoTools = true;
+            rawToolAcc.clear();
+            hopAcc.providerBlocks = [];
+            hopAcc.hopReasoningRaw = '';
+            text = '';
+            if (reasoning.trim()) {
+              thoughtAll = thoughtAll ? `${thoughtAll}\n\n${reasoning}` : reasoning;
+              thoughtAll = thoughtAll.slice(0, REASONING_KEEP_CHARS);
+            }
+            reasoning = '';
+            markTurn(msgId, 'http 400/422 protocol downgrade -> retry', {
+              status: imgStatus,
+              flipReason,
+              flipTool,
+            });
+            continue;
+          }
         }
         if (
           toolRound === 0 &&
@@ -407,7 +468,80 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         }
       }
 
+      // ★ v1.20.3 ①：禁工具硬闸（含降级重试后的防偷调兜底）
+      if (isForcedNoToolsHop && toolCalls.length) {
+        if (spoken.length > 0 && text.trim() && isAdjacentRepeatSpoken(text, spoken, LOOP_FINAL_DEDUP_MIN_CHARS)) {
+          text = '';
+        }
+        markTurn(msgId, 'forced no-tools hop -> ignore tool calls', {
+          hop: hopIndex,
+          ignored: toolCalls.map((c) => c.name),
+        });
+        break;
+      }
+
       if (toolCalls.length && toolRound < allowRounds()) {
+        // ★ v1.20.3 ②：规则 A（与紧邻上一段重复正文 + 仍发工具调用 → 执行前零副作用熔断）
+        if (isAdjacentRepeatSpoken(text, spoken, LOOP_REPEAT_TEXT_MIN_CHARS)) {
+          loopGuard = {
+            reason: 'repeat_spoken_with_tools',
+            hop: hopIndex,
+            blocked_tools: toolCalls.map((c) => c.name),
+            repeat_count: 2,
+          };
+          text = '';
+          markTurn(msgId, 'loop guard tripped -> repeat_spoken_with_tools', {
+            hop: hopIndex,
+            blocked_tools: loopGuard.blocked_tools,
+          });
+          break;
+        }
+        // ★ v1.20.3 ③：规则 B（连续同参重复调用 → 第 3 次执行前熔断）
+        const toolSig = canonicalToolSignature(toolCalls);
+        if (toolSig !== null && toolSig === lastToolSig) {
+          sameToolCallStreak += 1;
+        } else {
+          lastToolSig = toolSig;
+          sameToolCallStreak = toolSig !== null ? 1 : 0;
+        }
+        if (sameToolCallStreak >= REPEAT_TOOL_CALL_LIMIT) {
+          loopGuard = {
+            reason: 'repeat_identical_tool_calls',
+            hop: hopIndex,
+            blocked_tools: toolCalls.map((c) => c.name),
+            repeat_count: sameToolCallStreak,
+          };
+          markTurn(msgId, 'loop guard tripped -> repeat_identical_tool_calls', {
+            hop: hopIndex,
+            blocked_tools: loopGuard.blocked_tools,
+            repeat_count: sameToolCallStreak,
+          });
+          if (spoken.length > 0 || text.trim()) {
+            if (text.trim() && spoken.length > 0 && isAdjacentRepeatSpoken(text, spoken, LOOP_FINAL_DEDUP_MIN_CHARS)) {
+              text = '';
+            }
+            break;
+          }
+          if (!repeatNoTextFinalHopUsed) {
+            repeatNoTextFinalHopUsed = true;
+            ctx.messages.push({
+              role: 'user',
+              content:
+                '【系统提示】你连续多次以完全相同的参数调用了同一工具，刚才的重复调用已拦截未执行。请停止调用工具，直接基于已有信息回答用户；如果缺少必要信息，请直接说明。',
+            });
+            rawToolAcc.clear();
+            hopAcc.providerBlocks = [];
+            hopAcc.hopReasoningRaw = '';
+            if (reasoning.trim()) {
+              thoughtAll = thoughtAll ? `${thoughtAll}\n\n${reasoning}` : reasoning;
+              thoughtAll = thoughtAll.slice(0, REASONING_KEEP_CHARS);
+            }
+            reasoning = '';
+            nextHopNoTools = true;
+            continue;
+          }
+          break;
+        }
         toolRound++;
         const outcomes: ToolOutcome[] = [];
         const filesToSend: SentFile[] = [];
@@ -552,9 +686,15 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               : toolText,
           });
         };
+        const replayRem = TURN_REASONING_REPLAY_BUDGET_CHARS - turnReasoningReplayChars;
+        const hopReplay =
+          !hopWasRecovered && useNativeToolRole && !reasoningReplayDisabled && hopAcc.hopReasoningRaw.trim() && replayRem > 0
+            ? hopAcc.hopReasoningRaw.slice(0, replayRem)
+            : '';
         if (hopWasRecovered) {
           pushTextFeedback();
         } else if (useNativeToolRole) {
+          if (hopReplay) turnReasoningReplayChars += hopReplay.length;
           ctx.messages.push({
             role: 'assistant',
             content: text || '',
@@ -565,6 +705,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               ...(c.extraContent ? { extraContent: c.extraContent } : {}),
             })),
             ...(providerBlocks.length ? { providerBlocks } : {}),
+            ...(hopReplay ? { reasoningContent: hopReplay } : {}),
           });
           for (const o of outcomes) {
             ctx.messages.push({ role: 'tool', toolCallId: o.callId, content: o.modelText });
@@ -615,6 +756,8 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
           markTurn(msgId, 'tool budget exhausted -> notice once', { toolRound, allow: allowRounds(), calls: toolCalls.length });
           if (!useNativeToolRole) {
             ctx.messages.push({ role: 'assistant', content: text || '（我这一轮调用了工具，结果见下一条）' });
+          } else if (text.trim()) {
+            ctx.messages.push({ role: 'assistant', content: text.trim() });
           }
           ctx.messages.push({
             role: 'user',
@@ -623,8 +766,10 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               '不要再调用工具，请基于已有信息直接回答用户；还缺什么就明说缺什么。' +
               '也不要把「调用工具」这几个字当正文写出来 —— 用户要看的是结论，不是你的动作。',
           });
+          nextHopNoTools = true;
           rawToolAcc.clear();
           hopAcc.providerBlocks = [];
+          hopAcc.hopReasoningRaw = '';
           if (text.trim() && !startsWithPass(text)) {
             spoken.push(text.trim());
             spokenBreaks.push(spoken.reduce((n, s) => n + s.length, 0) + 2 * (spoken.length - 1));
@@ -643,6 +788,16 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         break;
       }
 
+      // ★ v1.20.3：无工具终态重复正文去重（位于 emptyNudges 之前，避免误触催答 / empty_completion）
+      if (spoken.length > 0 && text.trim() && isAdjacentRepeatSpoken(text, spoken, LOOP_FINAL_DEDUP_MIN_CHARS)) {
+        text = '';
+        if (!loopGuard) {
+          loopGuard = { reason: 'dedup_final_text', hop: hopIndex };
+        }
+        markTurn(msgId, 'loop guard -> dedup final repeated text', { hop: hopIndex });
+        break;
+      }
+
       if (toolRound > 0 && !text.trim() && sentFiles.length === 0 && generatedImages.length === 0 && emptyNudges < 1) {
         emptyNudges += 1;
         selfHealed = 'empty_after_tools';
@@ -655,8 +810,10 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               : '【系统提示】你上一轮调用了工具，但**正文是空的**。用户看不到工具结果，只能看到你说出来的话。\n') +
             '请直接用两三句话回答用户的问题：把查到的关键结论说出来；如果确实答不了，就说清缺什么。不要再调用工具，也不要把「调用工具」这几个字当正文写出来。',
         });
+        nextHopNoTools = true;
         rawToolAcc.clear();
         hopAcc.providerBlocks = [];
+        hopAcc.hopReasoningRaw = '';
         if (text.trim() && !startsWithPass(text)) {
           spoken.push(text.trim());
           spokenBreaks.push(spoken.reduce((n, s) => n + s.length, 0) + 2 * (spoken.length - 1));
@@ -693,6 +850,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
     state.budgetExhausted = budgetExhausted;
     state.selfHealed = selfHealed;
     state.residueRecoverTrace = residueRecoverTrace;
+    state.loopGuard = loopGuard;
   }
 }
 

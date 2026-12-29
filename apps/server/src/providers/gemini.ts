@@ -382,6 +382,9 @@ export function buildGeminiBody(req: StreamRequest): Record<string, unknown> {
   const tools = normalizeTools(req.tools);
   if (tools) {
     body.tools = tools;
+    if (req.toolChoice === 'none') {
+      body.toolConfig = { functionCallingConfig: { mode: 'NONE' } };
+    }
   }
 
   const generationConfig: Record<string, unknown> = {};
