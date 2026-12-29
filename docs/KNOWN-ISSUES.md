@@ -1,6 +1,6 @@
 # podchat 已知问题与不做的事
 
-> 对照 DESIGN.md **v1.20.3**（schema v15）· 更新于 2026-12-29 · by 知鱼（原稿 by 知理）
+> 对照 DESIGN.md **v1.21.0**（schema v16）· 更新于 2026-12-29 · by 知鱼（原稿 by 知理）
 >
 > 定稿文档 + 这一份，比一份「全绿」的表更值得信任。
 > 这里只写**现在就有意识留着**的东西：已知缺陷、明确的边界、按设计不做的功能。
@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 167 套 / 5191 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 168 套 / 5208 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -563,15 +563,26 @@
 |---|---|---|---|
 | 1 | **语义改写式复读超出字面与同参守卫范围** | 若模型在多跳循环中每跳改写措辞（`normalizeSpokenForLoop` 归一化字面不同）并持续发起不同参数的工具调用，不触发 `repeat_spoken_with_tools` 或 `repeat_identical_tool_calls` 提前熔断，运行至 `allowRounds` 上限后由 `budgetNoticeSent` + `toolChoice: 'none'` 兜底收口 | 规则 A 仅比对归一化后 `>= 24` 字的紧邻上一段，规则 B 仅比对规范化完全相同的 `(toolName, args)` 连续 3 次调用，避免引入语义相似度依赖或误杀正常分片翻页与模板句复用 |
 | 2 | **非标代理返 HTTP 500 或 200 内嵌错帧不触发 400/422 降级** | 当第三方代理拒收 `reasoning_content` 或 `tool_choice: 'none'` 时返回 HTTP 500 或 HTTP 200 内嵌错误帧而非 400/422，`tool-loop.ts` 的 400/422 双单调开关降级分支不触发，按既有错误路径透传（`accept-tool-loop-guard` E7 为 HTTP 500 阴性对照）；同轮 `reasoning_content` 回传亦受单跳 `4,096` 字 / 整轮 `12,000` 字双上限约束 | HTTP 500 属上游服务端故障而非字段 schema 拒收，盲目剥离字段重试会掩盖真实故障并产生重复计费；双上限用于防止长思考多跳输入膨胀并维持前序 Prompt Cache 前缀稳定 |
-| 3 | **真实上游推理模型活体收敛率待线上复测** | 多跳熔断、规则 B 切段自洽、终态去重、四家 `toolChoice: 'none'` 协议映射、`openai-compat` 同轮思考回传与 400/422 分步双拒状态机已由 `accept-tool-loop-guard`（24 项）及全量 **167 套 / 5191 项**覆盖，但真实上游推理模型（如 `kimi-k3.2-flash-eco` 等）在活体多跳对话中的收敛率与费用表现尚未线上复测 | 自动化验收采用隔离假端点校验确定性协议与状态机，活体解码收敛效果取决于真实上游模型行为 |
+| 3 | **真实上游推理模型活体收敛率待线上复测** | 多跳熔断、规则 B 切段自洽、终态去重、四家 `toolChoice: 'none'` 协议映射、`openai-compat` 同轮思考回传与 400/422 分步双拒状态机已由 `accept-tool-loop-guard`（24 项）及全量 **168 套 / 5208 项**覆盖，但真实上游推理模型（如 `kimi-k3.2-flash-eco` 等）在活体多跳对话中的收敛率与费用表现尚未线上复测 | 自动化验收采用隔离假端点校验确定性协议与状态机，活体解码收敛效果取决于真实上游模型行为 |
+
+---
+
+## 二·三十七、v1.21.0 视频理解一期已知边界与二期预留（2026-12-29 · by 知鱼）
+
+| # | 边界 | 影响 | 说明 / 二期预留 |
+|---|---|---|---|
+| 1 | **一期保持 `GeminiNativeAdapter.videoParts = false`** | 真实 Gemini 模型在 `self` / `both` 档暂不直传原视频字节或远端 URI，而是按模式引擎真值表平滑降级为预抽关键帧（`frames` 策略）送入模型 | 原视频 `video_inline` / `video_file_uri` 直传与 Files API 46h 单飞缓存（复用 schema `v16` 已建的 `video_provider_files` 表）及 `POST /api/video/files/prune` 归二期批 3 |
+| 2 | **`view_video` 回看工具与设置页视频表单 UI 归二期批 4** | 一期暂未注册 `view_video` 回看工具（21 工具基线不变），设置页 UI 声明维持 55 不变；一期经 `GET/PUT /api/video` 配置全部 15 个 `video.config.*` 键，默认 `mode = 'off'`、`maxUploadBytes = 50 MiB` | 独立 `VIDEO_TOOLS`（`view_video`）、`VisionTab.tsx` 视频卡片与 `AgentsTab.tsx` `supports_video` 开关 UI 以及 `accept-video.mjs` 余下 12 项归二期批 4 |
+| 3 | **浏览器离线抽帧依赖原生解码器** | 前端 `apps/web/src/lib/videoExtract.ts` 零 `ffmpeg` 离线抽帧依赖宿主机浏览器内置视频解码能力；遇到浏览器无法解码的编解码器（如部分 HEVC）时，自动降级为无预览帧并放行原视频上传 | 保持零原生编译分发前提，不阻断原视频上传与落盘存储 |
+| 4 | **`core/turn.ts` 当前 1,500 行顶满行数红线** | 本版落地视频理解一期后 `core/turn.ts` 达到 1,500 行上限 | 二期批 4 接入 `view_video` 工具前，须先由辅助模块承接部分逻辑为 `core/turn.ts` 腾出行数空间 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 167 套 / 5191 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「167 套 / 5191 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 168 套 / 5208 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「168 套 / 5208 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
