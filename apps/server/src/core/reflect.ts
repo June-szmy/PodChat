@@ -12,6 +12,7 @@ import { resolvePrimaryModel } from './modeltier.js';
 import { insertMemory, replaceMemory, dedupe, supersedeMemory, bumpMemory, retrieve } from './memory.js';
 import { userName } from './user.js';
 import { readTurnTimeoutMs, sendBackgroundTemperature } from './limits.js';
+import { checkBackgroundBudget } from './daily-budget.js';
 import type { Agent, Chat } from './types.js';
 
 // ★★ v0.21.12：反思**全局开关**（六月拍板）。存 `settings['llm.reflect_enabled']`（'1'/'0'，默认开）。
@@ -282,6 +283,11 @@ export async function reflect(chatId: string, opts: { source: ReflectSource; age
    */
   const choice = agent ? resolvePrimaryModel(agent) : null;
   if (!agent || !choice?.providerId || !choice.modelId) return { ok: false, error: '没有可用模型' };
+
+  const reflectBgBudget = checkBackgroundBudget(choice.providerId, 'reflect');
+  if (!reflectBgBudget.allowed) {
+    return { ok: false, skipped: `日预算已达上限（${reflectBgBudget.code}），已跳过反思` };
+  }
 
   let cfg;
   try {

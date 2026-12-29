@@ -171,10 +171,19 @@ function Attachments({ items, mine, descs, msg }: { items: Attachment[]; mine: b
           const src = a.image ? `/api/blobs/${a.blob}` : null;
           const hint = imageHint(slots[i]!);
           if (src) {
+            const gen = msg.body.generated;
+            const genModel = gen ? (gen.modelKey ? `${gen.modelKey} (${gen.modelId})` : gen.modelId) : '';
+            const genPrompt = gen?.prompt ? (gen.prompt.length > 120 ? `${gen.prompt.slice(0, 120)}…` : gen.prompt) : '';
+            const genTitle = gen ? `AI 生成 · ${genModel}${genPrompt ? `\n${genPrompt}` : ''}` : '';
             return (
-              <button key={a.blob} className={styles.attachImageButton} onClick={() => setLightbox(src)} title={hint}>
+              <button key={a.blob} className={styles.attachImageButton} onClick={() => setLightbox(src)} title={genTitle || hint}>
                 <img className={styles.attachImage} src={src} alt={hint} loading="lazy" />
                 {!slots[i]!.desc && <span className={styles.attachUnread}>?</span>}
+                {gen && (
+                  <span className={styles.attachGeneratedBadge} title={genTitle}>
+                    AI 生成
+                  </span>
+                )}
               </button>
             );
           }
@@ -992,6 +1001,18 @@ export function MessageBubble({ msg, showName }: Props) {
             const done = clean.length;
             const partial = e ? !!e.partial || done > 0 : done > 0;
             const isTimeout = e?.code === 'TIMEOUT';
+            const isDailyBudgetErr =
+              (e?.code === 'DAILY_BUDGET_EXCEEDED' || e?.code === 'PROVIDER_DAILY_BUDGET_EXCEEDED') &&
+              typeof e.retryAfterMidnightSec === 'number';
+            const resetHint = (() => {
+              if (!isDailyBudgetErr || typeof e?.retryAfterMidnightSec !== 'number') return '';
+              const totalMin = Math.max(1, Math.ceil(e.retryAfterMidnightSec / 60));
+              const h = Math.floor(totalMin / 60);
+              const m = totalMin % 60;
+              if (h > 0 && m > 0) return `约 ${h} 小时 ${m} 分钟后重置`;
+              if (h > 0) return `约 ${h} 小时后重置`;
+              return `约 ${m} 分钟后重置`;
+            })();
             const est = partial ? estimateContinueTokens({ text: clean, tokensIn: msg.usage?.tokens_in ?? null }) : 0;
             return (
               <div className={styles.errorBox}>
@@ -1007,6 +1028,7 @@ export function MessageBubble({ msg, showName }: Props) {
                     {e.message}
                   </span>
                 )}
+                {resetHint && <span className={styles.errorDetail}>日预算限制：{resetHint}</span>}
                 <span className={styles.errorActions}>
                   {partial && (
                     <button

@@ -11,6 +11,9 @@ import { emit } from '../bus.js';
 import { notifyExtMessageFinalized } from '../ext-events.js';
 import { toMessageDtoForWire } from '../dto.js';
 import { isFileTool, renderFileOutcomeForModel, runFileTool } from '../filetools.js';
+import { costForCall } from '../cost.js';
+import { acquireDailyBudget, estimateTurnReserveCny } from '../daily-budget.js';
+import { isImageGenTool, runImageGenTool } from '../imagegen.js';
 import { appendMessage, getMessage } from '../repo.js';
 import { buildCodeMask, findFirstMarker } from '../residue.js';
 import { MAX_RECOVER_ROUNDS, parseToolResidue } from '../residue-recover.js';
@@ -82,6 +85,8 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
     badArgCalls,
     reviewed,
     sentFiles,
+    generatedImages = [],
+    chatLeases = [],
   } = state;
 
   let {
@@ -145,6 +150,49 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
       hopAcc.reasoning = reasoning;
       hopAcc.streamDebug = streamDebug;
 
+      // ★ v1.20.0：每跳流式发起前按保守估算做日预算预占与轻量重查
+      const promptChars = ctx.messages.reduce((sum, m) => {
+        if (typeof m.content === 'string') return sum + m.content.length;
+        if (Array.isArray(m.content)) {
+          return sum + m.content.reduce((s, p) => s + (p.type === 'text' ? p.text.length : 1200), 0);
+        }
+        return sum;
+      }, 0);
+      const hopReserve = estimateTurnReserveCny(
+        providerRow.id,
+        model,
+        promptChars,
+        requestParams.max_tokens ?? caps.maxOutput ?? 512,
+      );
+      const hopBudget = await acquireDailyBudget({
+        providerId: providerRow.id,
+        reserveCny: hopReserve.reserveCny,
+        kind: 'chat',
+      });
+      if (!hopBudget.ok) {
+        const exceeded = {
+          code: hopBudget.code,
+          message: hopBudget.message,
+          retryAfterMidnightSec: hopBudget.retryAfterMidnightSec,
+        };
+        state.dailyBudgetExceeded = exceeded;
+        const hasVisibleSoFar =
+          !!text.trim() || spoken.length > 0 || sentFiles.length > 0 || generatedImages.length > 0;
+        if (!hasVisibleSoFar) {
+          const err = new Error(hopBudget.message) as Error & {
+            code: string;
+            retryAfterMidnightSec: number;
+          };
+          err.code = hopBudget.code;
+          err.retryAfterMidnightSec = hopBudget.retryAfterMidnightSec;
+          throw err;
+        }
+        markTurn(msgId, 'daily budget exceeded mid-turn -> graceful stop', exceeded);
+        break;
+      }
+      const hopLease = hopBudget.lease;
+      let hopLeaseKept = false;
+
       let toolCalls: ParsedToolCall[] = [];
       let providerBlocks: ProviderOpaqueBlock[] = [];
       try {
@@ -166,7 +214,27 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         streamDebug = hopAcc.streamDebug;
         toolCalls = hop.toolCalls;
         providerBlocks = hop.providerBlocks;
+        if (hopAcc.roundUsage) {
+          const actualCost = costForCall(
+            providerRow.id,
+            model,
+            hopAcc.roundUsage.tokens_in ?? 0,
+            hopAcc.roundUsage.tokens_out ?? 0,
+            {
+              cached: Math.max(0, hopAcc.roundUsage.cached ?? 0),
+              cacheWrite: Math.max(0, hopAcc.roundUsage.tokens_cache_write ?? 0),
+            },
+          );
+          if (actualCost !== null) {
+            await hopLease.updateCost(actualCost);
+          }
+        }
+        chatLeases.push(hopLease);
+        hopLeaseKept = true;
       } catch (e) {
+        if (!hopLeaseKept) {
+          await hopLease.release();
+        }
         // 先同步这一跳抛错前已吐出的部分正文与思考（超时/断流/中止出口需要）
         text = hopAcc.text;
         reasoning = hopAcc.reasoning;
@@ -378,6 +446,20 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
             }
             continue;
           }
+          if (isImageGenTool(c.name)) {
+            const o = await runImageGenTool(c.args, {
+              chatId: chat.id,
+              sessionId,
+              agentId: agent.id,
+              roundToken,
+              brakeEpoch: opts.brakeEpoch,
+              triggerSource: opts.triggerSource,
+              generatedImages,
+              signal: controller.signal,
+            });
+            pushOutcome(outcomes, { name: o.name, ok: o.ok, brief: o.brief, result: o.result }, c.id);
+            continue;
+          }
           if (isWebTool(c.name)) {
             pushOutcome(outcomes, await runWebTool(c.name, c.args, searchBudget, controller.signal), c.id);
           } else {
@@ -555,7 +637,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         break;
       }
 
-      if (toolRound > 0 && !text.trim() && sentFiles.length === 0 && emptyNudges < 1) {
+      if (toolRound > 0 && !text.trim() && sentFiles.length === 0 && generatedImages.length === 0 && emptyNudges < 1) {
         emptyNudges += 1;
         selfHealed = 'empty_after_tools';
         markTurn(msgId, 'empty after tools -> nudge once', { toolRound, reasoningLen: reasoning.length });
@@ -807,6 +889,18 @@ function renderToolOutcomeForModel(o: { name: string; ok: boolean; brief: string
   if (isFileTool(o.name)) {
     const wrap = o.name === 'read_file' ? wrapForReadResult(o.result) : o.name === 'read_attachment' ? wrapUntrusted : (t: string) => t;
     return renderFileOutcomeForModel(o as never, wrap);
+  }
+  if (isImageGenTool(o.name)) {
+    if (!o.ok) {
+      const err = (o.result as { error?: unknown } | null)?.error;
+      return wrapUntrusted(`generate_image 调用失败：${String(err ?? '未知错误')}`);
+    }
+    const r = o.result as { modelKey?: string; shortRef?: string; name?: string; revisedPrompt?: string };
+    const base = `generate_image 已生成图片并发送到对话（模型 ${r.modelKey ?? 'default'}，消息引用 #${r.shortRef ?? ''}，文件 ${r.name ?? ''}）。`;
+    if (r.revisedPrompt) {
+      return `${base}\n${wrapUntrusted(`上游改写提示词：${r.revisedPrompt}`)}`;
+    }
+    return base;
   }
   if (isWebTool(o.name)) {
     if (!o.ok) {

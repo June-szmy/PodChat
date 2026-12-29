@@ -1,7 +1,7 @@
 {
-  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明；旧 47 条逐条仍查。",
-  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0",
-  "total": 53,
+  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明 + v1.20.0 批 3 新增 ImageGenCard / DailyBudgetCard 共 2 个声明；旧 47 条逐条仍查。",
+  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0 + ImageGenCard.tsx / DailyBudgetCard.tsx @ v1.20.0",
+  "total": 55,
   "decls": [
     {
       "name": "Tab",
@@ -317,6 +317,18 @@
     },
     {
       "name": "ProxyFields",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "ImageGenCard",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "DailyBudgetCard",
       "kind": "function",
       "exported": true,
       "async": false

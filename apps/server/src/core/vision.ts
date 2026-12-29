@@ -24,6 +24,7 @@ import { resolveBlob } from '../media/blobs.js';
 import { adapterFor, providerConfig } from '../providers/index.js';
 import { ProviderError } from '../providers/types.js';
 import { recordCost } from './cost.js';
+import { checkBackgroundBudget } from './daily-budget.js';
 import { OutboundError, outboundJson, sanitizeErrorText } from './outbound.js';
 import { getDb } from '../db/index.js';
 
@@ -333,6 +334,11 @@ export async function callVision(
     return { ok: false, failure: 'error', detail: (e as Error).message };
   }
 
+  const visionBgBudget = checkBackgroundBudget(cfg.provider_id, 'vision');
+  if (!visionBgBudget.allowed) {
+    return { ok: false, failure: 'error', detail: visionBgBudget.code };
+  }
+
   // mock provider 走一条不联网的快路径（验收不依赖真 key）
   if (prov.kind === 'mock') {
     const text = `mock 识图：${img.mime}，${Math.round(img.bytes.length / 1024)}KB 的图片内容。`;
@@ -607,6 +613,10 @@ export async function describeAttachments(
   if (!atts.length) return { described: 0, cached: 0, failed: 0, placeholders: [] };
 
   const cfg = readVisionConfig();
+  const visionBgBudget = checkBackgroundBudget(cfg.provider_id, 'vision');
+  if (!visionBgBudget.allowed) {
+    return { described: 0, cached: 0, failed: 0, placeholders: [], skipped: 'daily_budget_exceeded' };
+  }
   const out: string[] = [];
   let described = 0;
   let cached = 0;

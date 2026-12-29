@@ -31,6 +31,7 @@ export type OutboundPurpose =
   | 'llm_stream'
   | 'llm_models'
   | 'vision'
+  | 'image_gen'
   | 'web_search'
   | 'web_fetch'
   | 'oauth_token';

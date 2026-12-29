@@ -12,6 +12,7 @@ import { formatMoney, formatAmount, rateReady } from '../../lib/money.ts';
 import { DataTable } from '../DataTable.tsx';
 import type { ColSpec } from '../../lib/colresize.ts';
 import styles from '../Settings.module.css';
+import { DailyBudgetCard } from './DailyBudgetCard.tsx';
 import { money, tokens } from './shared.tsx';
 
 export type CostData = Awaited<ReturnType<typeof api.cost>>;
@@ -36,6 +37,7 @@ export const PURPOSE_LABEL: Record<string, string> = {
   summary_heal: '摘要自愈重试（多花的那次）',
   reflect: '反思',
   vision: '识图（VLM 描述）',
+  image_gen: '生图',
   other: '其它',
 };
 
@@ -805,6 +807,8 @@ export function CostTab() {
           )}
         </>
       )}
+
+      <DailyBudgetCard />
     </div>
   );
 }

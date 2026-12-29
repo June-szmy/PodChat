@@ -169,4 +169,62 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
    * 手动重跑一条消息的识图（气泡上的「重试」按钮）。
    * `force=true` 跳过缓存 —— 换成更强的模型之后想重看，就得有这条路。
    */
+
+  // ------------------------------------------------------------ 生图配置（v1.20.0 批 1）
+
+  app.get('/api/image-gen', async () => {
+    const {
+      readImageGenConfig,
+      imageGenStatus,
+      todayImageGenCount,
+      IMAGE_GEN_LIMITS,
+      IMAGE_GEN_PROTOCOLS,
+      IMAGE_GEN_SIZES,
+      IMAGE_GEN_ASPECT_RATIOS,
+      IMAGE_GEN_QUALITIES,
+    } = await import('../../core/imagegen.js');
+    const cfg = readImageGenConfig();
+    const st = imageGenStatus(cfg);
+    return {
+      config: cfg,
+      configured: st.configured,
+      vaultLocked: st.vaultLocked,
+      ready: st.ready,
+      hasUnpriced: st.hasUnpriced,
+      candidateStatuses: st.candidateStatuses,
+      todayCount: todayImageGenCount(),
+      limits: IMAGE_GEN_LIMITS,
+      protocols: IMAGE_GEN_PROTOCOLS,
+      sizes: IMAGE_GEN_SIZES,
+      aspectRatios: IMAGE_GEN_ASPECT_RATIOS,
+      qualities: IMAGE_GEN_QUALITIES,
+    };
+  });
+
+  app.put<{ Body: Record<string, unknown> }>('/api/image-gen', async (req, reply) => {
+    const { saveImageGenConfig, imageGenStatus, todayImageGenCount } = await import('../../core/imagegen.js');
+    const r = saveImageGenConfig(req.body ?? {});
+    if (!r.ok) {
+      reply.code(400);
+      return { error: r.error };
+    }
+    const st = imageGenStatus(r.config);
+    return {
+      ok: true,
+      config: r.config,
+      configured: st.configured,
+      vaultLocked: st.vaultLocked,
+      ready: st.ready,
+      hasUnpriced: st.hasUnpriced,
+      candidateStatuses: st.candidateStatuses,
+      todayCount: todayImageGenCount(),
+    };
+  });
+
+  app.post<{ Body: Record<string, unknown> }>('/api/image-gen/test', async (req, reply) => {
+    const { runImageGenTest } = await import('../../core/imagegen.js');
+    const r = await runImageGenTest(req.body ?? {});
+    if (r.httpStatus !== 200) reply.code(r.httpStatus);
+    return r.body;
+  });
 }

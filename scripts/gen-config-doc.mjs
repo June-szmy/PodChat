@@ -20,6 +20,8 @@ import { AUTOLOCK_OPTIONS, DEFAULT_AUTOLOCK_MINUTES } from '../apps/server/src/c
 import { DEFAULT_PREFS } from '../apps/server/src/core/prefs.ts';
 import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
 import { DEFAULT_VISION, INLINE_PER_TURN_MIN, INLINE_PER_TURN_MAX } from '../apps/server/src/core/vision.ts';
+import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
+import { DEFAULT_DAILY_BUDGET } from '../apps/server/src/core/daily-budget.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'docs', 'reference', 'CONFIG.md');
@@ -32,6 +34,8 @@ const F = {
   prefs: 'apps/server/src/core/prefs.ts',
   websearch: 'apps/server/src/core/websearch.ts',
   vision: 'apps/server/src/core/vision.ts',
+  imagegen: 'apps/server/src/core/imagegen.ts',
+  dailyBudget: 'apps/server/src/core/daily-budget.ts',
 };
 
 /** 会话规则里**有数值夹取**的键：范围由 `normalizeRules` 实测（-999999 / 999999 各喂一次取边界）。 */
@@ -130,6 +134,7 @@ function show(v) {
   if (v === null) return 'null';
   if (v === '') return "''";
   if (typeof v === 'string') return v;
+  if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 }
 
@@ -261,6 +266,33 @@ export function buildDoc() {
       `${F.vision}:${blockKeyLine(F.vision, 'export const DEFAULT_VISION', key)}`,
     ]);
   }
+  const IMAGEGEN_CLAMP = {
+    timeoutMs: '10000..300000',
+    maxPerTurn: '1..4',
+    maxPerDay: '0..500（任意已启用候选单价为 0 时不小于 1）',
+    candidates: '0..16 条',
+  };
+  for (const key of Object.keys(DEFAULT_IMAGEGEN)) {
+    globalRows.push([
+      `imagegen.config.${key}`,
+      show(DEFAULT_IMAGEGEN[key]),
+      IMAGEGEN_CLAMP[key] ?? '无',
+      `${F.imagegen}:${blockKeyLine(F.imagegen, 'export const DEFAULT_IMAGEGEN', key)}`,
+    ]);
+  }
+  const BUDGET_CLAMP = {
+    globalDailyCostCny: '0..100000',
+    byProviderCny: '0..64 项，每项 0..100000',
+    unit: 'CNY / USD',
+  };
+  for (const key of Object.keys(DEFAULT_DAILY_BUDGET)) {
+    globalRows.push([
+      `budget.daily.${key}`,
+      show(DEFAULT_DAILY_BUDGET[key]),
+      BUDGET_CLAMP[key] ?? '无',
+      `${F.dailyBudget}:${blockKeyLine(F.dailyBudget, 'export const DEFAULT_DAILY_BUDGET', key)}`,
+    ]);
+  }
 
   // ---------------------------------------------------------------- ③ 环境变量
   const envRows = [...env.entries()]
@@ -278,7 +310,7 @@ export function buildDoc() {
     '',
     '- 三节分工：',
     '  - **① 会话规则**：`DEFAULT_RULES` 的键，按声明顺序；落在 `chat.rules_json`，读取时经 `normalizeRules()` 归一化。',
-    '  - **② 全局设置**：`settings` 表的设置项。`ui.prefs` / `search.config` / `vision.config` 是 JSON，子键逐行展开。',
+    '  - **② 全局设置**：`settings` 表的设置项。`ui.prefs` / `search.config` / `vision.config` / `imagegen.config` / `budget.daily` 是 JSON，子键逐行展开。',
     '  - **③ 环境变量**：`process.env.<名字>` 的具名读取点（`process.env[...]` 动态下标不计），按名字字母序；默认值列写未设置时的口径。',
     '- 四个列：',
     '  - `键`：会话规则名 / 设置键 / 环境变量名。',

@@ -2,7 +2,19 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import type { Bootstrap, Chat, ChatRules, LockState, Message, Prefs, StickerDto } from './types.ts';
+import type {
+  Bootstrap,
+  Chat,
+  ChatRules,
+  DailyBudgetResponse,
+  DailyUsageSnapshotDto,
+  ImageGenStateResponse,
+  ImageGenTestResponse,
+  LockState,
+  Message,
+  Prefs,
+  StickerDto,
+} from './types.ts';
 
 /** 工具预算（v0.14.10）：三个数一起构成「实用 vs 成本」的旋钮 */
 export interface ToolBudget {
@@ -1020,6 +1032,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ force }),
     }),
+
+  // ★ v1.20.0：多模型候选生图与按日预算硬闸
+  getImageGen: () => req<ImageGenStateResponse>('/api/image-gen'),
+  putImageGen: (patch: Record<string, unknown>) =>
+    req<ImageGenStateResponse>('/api/image-gen', { method: 'PUT', body: JSON.stringify(patch) }),
+  testImageGen: (body: Record<string, unknown> = {}) =>
+    req<ImageGenTestResponse>('/api/image-gen/test', { method: 'POST', body: JSON.stringify(body) }),
+  getDailyBudget: () => req<DailyBudgetResponse>('/api/cost/budget'),
+  putDailyBudget: (patch: Record<string, unknown>) =>
+    req<DailyBudgetResponse>('/api/cost/budget', { method: 'PUT', body: JSON.stringify(patch) }),
+  getDailyUsage: () => req<DailyUsageSnapshotDto>('/api/cost/daily'),
 
   sessions: (chatId: string) =>
     req<

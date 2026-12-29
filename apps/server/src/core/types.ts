@@ -57,7 +57,18 @@ export interface MessageBody {
    * ★ v1.17.4（5a）：`path` 只由 agent `send_file` / 长回复兜底落库（虚拟路径 `self/…` `shared/…` `extra/…`）；
    *   用户上传 / 旧消息没有就是没有 —— 不回填、不按 name 猜。
    */
-  attachments?: { blob: string; name?: string; mime?: string; size?: number; extUploadId?: string; path?: string }[];
+  attachments?: { blob: string; name?: string; mime?: string; size?: number; extUploadId?: string; path?: string; image?: boolean }[];
+  /**
+   * ★ v1.20.0：AI 生图消息元数据（由 generate_image 工具落库）。
+   */
+  generated?: {
+    modelKey: string;
+    providerId: string;
+    modelId: string;
+    protocol: string;
+    prompt: string;
+    revisedPrompt?: string;
+  };
   /**
    * 图片描述（DESIGN §22，v0.7）。由识图模型看一次写回来，和 `text` 并列。
    * ★ 它**不进 FTS 索引、不进 L2/L3 记忆**：这是模型转述，可信度低于用户原话。

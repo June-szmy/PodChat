@@ -163,6 +163,8 @@ export interface LedgerEntry {
    * 缺省 false，与旧行为完全一致：tokens=0 且 cost=0 的空记账仍然不写。
    */
   recordZero?: boolean;
+  /** v1.20.0：可选落库时间戳（ms），默认 Date.now()；供按日预算模块注入统一时钟 */
+  at?: number;
 }
 
 // ---------------------------------------------------------------- 价目表（models 表）
@@ -617,7 +619,7 @@ export function recordCost(e: LedgerEntry): { cost: number; priced: boolean } {
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
-      Date.now(),
+      e.at ?? Date.now(),
       e.kind,
       e.chatId ?? null,
       e.sessionId ?? null,
@@ -748,10 +750,11 @@ export function listManualCost(limit = 100): {
  *   为了一个展示用的维度加列，等于让写入方多记一遍同一件事——
  *   以后改了 detail 的写法，列就悄悄错了。从现有字段推，错也只错在展示层。
  */
-function purposeOf(kind: string, detail: string | null): string {
+export function purposeOf(kind: string, detail: string | null): string {
   const d = String(detail ?? '');
   // ★ v0.21.9：人工补充单独一类 —— 判 `kind`，**不判 detail 前缀**（那是把结构化数据塞进自由文本）
   if (kind === 'manual') return 'manual';
+  if (kind === 'other' && d.startsWith('image_gen:')) return 'image_gen';
   if (kind === 'chat') return d.includes('gate') ? 'gate' : 'chat';
   if (kind === 'summary') return d.includes('（2 次）') || d.includes('（3 次）') ? 'summary_heal' : 'summary';
   return kind;

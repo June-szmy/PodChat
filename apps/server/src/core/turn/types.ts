@@ -10,6 +10,8 @@ import type { ResolvedModel } from '../modeltier.js';
 import type { ResidueRecoverReason } from '../residue-recover.js';
 import type { Agent, Chat, MessageBody, Usage } from '../types.js';
 import type { BrakeEpoch } from '../brake-control.js';
+import type { BudgetLease } from '../daily-budget.js';
+import type { GeneratedImageRecord } from '../imagegen.js';
 
 export type { ResidueRecoverReason };
 
@@ -100,7 +102,9 @@ export interface TurnResult {
   text: string;
   usage: Usage | null;
   pass: boolean;
-  error?: { code: string; message: string; detail?: string; note?: string };
+  error?: { code: string; message: string; detail?: string; note?: string; retryAfterMidnightSec?: number };
+  /** ★ v1.20.0：多跳中途命中日预算硬闸时记录超限信息（保留已产出可见消息） */
+  dailyBudgetExceeded?: { code: string; message: string; retryAfterMidnightSec: number };
   /**
    * ★★ 2026-11-26：这一轮**是不是真的把东西发出去了**（`max_speaks_per_agent` 的口径）。
    *
@@ -131,6 +135,8 @@ export type ToolOutcome = {
 };
 
 export type SentFile = { path: string; name: string; mime: string; bytes: number; data: Buffer };
+
+export type GeneratedImage = GeneratedImageRecord;
 
 export type HopUsage = { modelId: string | null; tokensIn: number; tokensOut: number; tokensCached: number; tokensCacheWrite?: number };
 
@@ -201,6 +207,9 @@ export interface TurnLoopState {
   badArgCalls: BadArgCall[];
   reviewed: ReviewedImage[];
   sentFiles: SentFile[];
+  generatedImages?: GeneratedImage[];
+  chatLeases?: BudgetLease[];
+  dailyBudgetExceeded?: { code: string; message: string; retryAfterMidnightSec: number } | null;
   toolRound: number;
   budgetExhausted: boolean;
   selfHealed: string | undefined;

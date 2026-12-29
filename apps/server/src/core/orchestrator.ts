@@ -36,6 +36,7 @@ import { bumpStickerUse, findStickerRefsInText, getSticker, listStickers, readSt
 import { ensureWindow } from './stickerwindow.js';
 import { userName } from './user.js';
 import { describeAttachments, readVisionConfig } from './vision.js';
+import { checkBackgroundBudget, checkGlobalDailyBudgetFast } from './daily-budget.js';
 import { resolveModel, type ResolvedModel } from './modeltier.js';
 import { pickUtility, markUtilityFailure } from './utility.js';
 import {
@@ -584,6 +585,18 @@ export function startRoundFromMessage(args: {
     emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
     releaseRound(chat.id, args.regToken);
     return { speakers: [], reason: 'safe_mode', budget: spendGate };
+  }
+  const dailyFast = checkGlobalDailyBudgetFast();
+  if (!dailyFast.allowed) {
+    void noteSystem(
+      chat.id,
+      session.id,
+      roundToken,
+      `⚠️ 日预算已达上限：${dailyFast.message}（约 ${Math.ceil(dailyFast.retryAfterMidnightSec / 60)} 分钟后重置）`,
+    );
+    emit({ t: 'turn_end', chatId: chat.id, reason: 'daily_budget_exceeded' });
+    releaseRound(chat.id, args.regToken);
+    return { speakers: [], reason: 'daily_budget_exceeded', budget: spendGate };
   }
   // 选人
   const memberIds = listMembers(chat.id);
@@ -1580,6 +1593,20 @@ export async function runGate(
     } catch {
       return { speak: true, reason: 'locked', tokens_in: 0, tokens_out: 0, latency_ms: 0, utility: utilityNote };
     }
+  }
+
+  const gateBgBudget = checkBackgroundBudget(providerId, 'gate');
+  if (!gateBgBudget.allowed) {
+    return {
+      speak: false,
+      reason: 'daily_budget_exceeded',
+      tokens_in: 0,
+      tokens_out: 0,
+      latency_ms: Date.now() - t0,
+      utility: utilityNote,
+      providerId,
+      modelId: model,
+    };
   }
 
   // ★ v1.11.0（R3a C13）：Dekker 先注册进 activeGates 再同步检查 isChatBraked（零 await）

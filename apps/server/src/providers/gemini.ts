@@ -428,6 +428,49 @@ interface GeminiModelsResponse {
   nextPageToken?: string;
 }
 
+export interface GeminiResolvedHeaders {
+  headers: Record<string, string>;
+  secrets: string[];
+  isOAuth: boolean;
+}
+
+export async function resolveGeminiHeaders(
+  cfg: ProviderConfig,
+  opts?: { signal?: AbortSignal; forceRefresh?: boolean },
+): Promise<GeminiResolvedHeaders> {
+  const authMode = getGoogleAuthMode(cfg.extra);
+  if (authMode === 'api_key') {
+    const h: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (cfg.apiKey) h['x-goog-api-key'] = cfg.apiKey;
+    const extraHeaders = cfg.extra?.headers as Record<string, string> | undefined;
+    if (extraHeaders && typeof extraHeaders === 'object') Object.assign(h, extraHeaders);
+    return { headers: h, secrets: cfg.apiKey ? [cfg.apiKey] : [], isOAuth: false };
+  }
+  if (!isKnownGoogleAuthMode(authMode)) {
+    throw new ProviderError('CONFIG', '未知的 Google 认证模式', { retryable: false });
+  }
+
+  const auth = await getGoogleAuthContext(cfg, opts);
+  const h: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  const extraHeaders = cfg.extra?.headers as Record<string, string> | undefined;
+  if (extraHeaders && typeof extraHeaders === 'object') {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      const lower = k.toLowerCase();
+      if (lower === 'authorization' || lower === 'x-goog-api-key') continue;
+      h[k] = v;
+    }
+  }
+  h['Authorization'] = `Bearer ${auth.accessToken}`;
+  if (auth.quotaProjectId) {
+    h['x-goog-user-project'] = auth.quotaProjectId;
+  }
+  return { headers: h, secrets: auth.secrets, isOAuth: true };
+}
+
 export class GeminiNativeAdapter implements Adapter {
   readonly kind = 'gemini';
   readonly capabilities: Capabilities = {
@@ -442,43 +485,6 @@ export class GeminiNativeAdapter implements Adapter {
     nativeToolRole: true,
   };
 
-  private async resolveHeaders(
-    cfg: ProviderConfig,
-    opts?: { signal?: AbortSignal; forceRefresh?: boolean },
-  ): Promise<{ headers: Record<string, string>; secrets: string[]; isOAuth: boolean }> {
-    const authMode = getGoogleAuthMode(cfg.extra);
-    if (authMode === 'api_key') {
-      const h: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (cfg.apiKey) h['x-goog-api-key'] = cfg.apiKey;
-      const extraHeaders = cfg.extra?.headers as Record<string, string> | undefined;
-      if (extraHeaders && typeof extraHeaders === 'object') Object.assign(h, extraHeaders);
-      return { headers: h, secrets: cfg.apiKey ? [cfg.apiKey] : [], isOAuth: false };
-    }
-    if (!isKnownGoogleAuthMode(authMode)) {
-      throw new ProviderError('CONFIG', '未知的 Google 认证模式', { retryable: false });
-    }
-
-    const auth = await getGoogleAuthContext(cfg, opts);
-    const h: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    const extraHeaders = cfg.extra?.headers as Record<string, string> | undefined;
-    if (extraHeaders && typeof extraHeaders === 'object') {
-      for (const [k, v] of Object.entries(extraHeaders)) {
-        const lower = k.toLowerCase();
-        if (lower === 'authorization' || lower === 'x-goog-api-key') continue;
-        h[k] = v;
-      }
-    }
-    h['Authorization'] = `Bearer ${auth.accessToken}`;
-    if (auth.quotaProjectId) {
-      h['x-goog-user-project'] = auth.quotaProjectId;
-    }
-    return { headers: h, secrets: auth.secrets, isOAuth: true };
-  }
-
   async *stream(req: StreamRequest, cfg: ProviderConfig): AsyncGenerator<StreamChunk, void, unknown> {
     const apiBase = normalizeGeminiApiBase(cfg.baseUrl);
     const bareModel = stripGeminiModelPrefix(req.model);
@@ -489,9 +495,9 @@ export class GeminiNativeAdapter implements Adapter {
     let secrets: string[] = cfg.apiKey ? [cfg.apiKey] : [];
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      let resolved: { headers: Record<string, string>; secrets: string[]; isOAuth: boolean };
+      let resolved: GeminiResolvedHeaders;
       try {
-        resolved = await this.resolveHeaders(cfg, { signal: req.signal, forceRefresh: attempt > 0 });
+        resolved = await resolveGeminiHeaders(cfg, { signal: req.signal, forceRefresh: attempt > 0 });
       } catch (e) {
         if (e instanceof VaultLockedError) throw e;
         if (e instanceof ProviderError) throw e;
@@ -744,7 +750,7 @@ export class GeminiNativeAdapter implements Adapter {
     const isOAuth = isKnownGoogleAuthMode(authMode) && authMode !== 'api_key';
     if (isOAuth) {
       try {
-        await this.resolveHeaders(cfg);
+        await resolveGeminiHeaders(cfg);
       } catch (e) {
         if (e instanceof VaultLockedError) throw e;
         const err = e as ProviderError;
@@ -789,7 +795,7 @@ export class GeminiNativeAdapter implements Adapter {
     const apiBase = normalizeGeminiApiBase(cfg.baseUrl);
     const listBase = resolveGeminiListModelsBase(apiBase);
     const maxPages = isVertexPublisherBase(listBase) ? 10 : 3;
-    let resolved = await this.resolveHeaders(cfg, { signal });
+    let resolved = await resolveGeminiHeaders(cfg, { signal });
     let secrets = resolved.secrets;
     let retried401 = false;
     const seen = new Set<string>();
@@ -823,7 +829,7 @@ export class GeminiNativeAdapter implements Adapter {
       if (res.status === 401 && resolved.isOAuth && !retried401) {
         if (keyring.locked) throw new VaultLockedError();
         invalidateGoogleTokenCache(cfg.id);
-        resolved = await this.resolveHeaders(cfg, { signal, forceRefresh: true });
+        resolved = await resolveGeminiHeaders(cfg, { signal, forceRefresh: true });
         secrets = resolved.secrets;
         retried401 = true;
         page -= 1;

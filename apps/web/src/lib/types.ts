@@ -105,6 +105,15 @@ export interface Message {
     replyTo?: string | null;
     mentions?: string[];
     attachments?: Attachment[];
+    /** ★ v1.20.0：AI 生图消息元数据（由 generate_image 工具落库） */
+    generated?: {
+      modelKey: string;
+      providerId: string;
+      modelId: string;
+      protocol: string;
+      prompt: string;
+      revisedPrompt?: string;
+    };
     /** 识图描述（DESIGN §22）：和 text 并列，气泡上要显示 */
     imageText?: string[];
     why?: WhyInjected;
@@ -129,7 +138,7 @@ export interface Message {
      * ★★ v0.21.5：这一轮失败的原因，带「已经说到第几字」。
      *   `partial=true` = 说到一半断的（上游掐流），不是零输出。
      */
-    error?: { code: string; message: string; detail?: string; chars?: number; partial?: boolean };
+    error?: { code: string; message: string; detail?: string; note?: string; chars?: number; partial?: boolean; retryAfterMidnightSec?: number };
     /**
      * ★ v0.15.1：这一次回复被输出上限截断（`finish_reason=length`）。
      *   以前截断和正常说完在界面上一样，用户只能看到下游那些误导性的错（「路径为空」）。
@@ -381,4 +390,114 @@ export interface Bootstrap {
   chatOrderRev?: number;
   /** ★ v1.9.0：会话列表布局（服务端 `ui.chat_layout` 是真源；旧服务端没有这个字段时回落 grouped） */
   chatLayout?: 'flat' | 'grouped';
+}
+
+// ---------------------------------------------------------------- v1.20.0 生图与按日预算 DTO
+
+export type ImageGenProtocolSetting = 'auto' | 'openai' | 'gemini_generate' | 'gemini_imagen';
+
+export interface ImageGenCandidateDto {
+  key: string;
+  note: string;
+  enabled: boolean;
+  provider_id: string;
+  model_id: string;
+  protocol: ImageGenProtocolSetting;
+  defaultSize: string;
+  aspectRatio: string;
+  quality: string;
+  estimatedCostCny: number;
+  priceCurrency: 'CNY' | 'USD' | null;
+}
+
+export interface ImageGenCandidateStatusDto {
+  key: string;
+  enabled: boolean;
+  configured: boolean;
+  vaultLocked: boolean;
+  ready: boolean;
+  unpriced: boolean;
+}
+
+export interface ImageGenConfigDto {
+  enabled: boolean;
+  defaultModelKey: string | null;
+  timeoutMs: number;
+  maxPerTurn: number;
+  maxPerDay: number;
+  candidates: ImageGenCandidateDto[];
+}
+
+export interface ImageGenStateResponse {
+  ok?: boolean;
+  config: ImageGenConfigDto;
+  configured: boolean;
+  vaultLocked: boolean;
+  ready: boolean;
+  hasUnpriced: boolean;
+  candidateStatuses: ImageGenCandidateStatusDto[];
+  todayCount: number;
+  limits?: {
+    maxCandidates: number;
+    timeoutMsMin: number;
+    timeoutMsMax: number;
+    maxPerTurnMin: number;
+    maxPerTurnMax: number;
+    maxPerDayMin: number;
+    maxPerDayMax: number;
+    maxCostCny: number;
+    maxPromptChars: number;
+    maxNoteChars: number;
+  };
+  protocols?: ImageGenProtocolSetting[];
+  sizes?: string[];
+  aspectRatios?: string[];
+  qualities?: string[];
+}
+
+export interface ImageGenTestResponse {
+  ok: boolean;
+  modelKey?: string;
+  protocol?: string;
+  mime?: string;
+  bytes?: number;
+  latencyMs?: number;
+  estimatedCostUsedCny?: number;
+  unpriced?: boolean;
+  code?: string;
+  error?: string;
+  message?: string;
+  retryAfterMidnightSec?: number;
+}
+
+export interface DailyBudgetConfigDto {
+  enabled: boolean;
+  globalDailyCostCny: number;
+  byProviderCny: Record<string, number>;
+  includeBackground: boolean;
+  unit: 'CNY' | 'USD';
+}
+
+export interface DailyBudgetResponse {
+  ok?: boolean;
+  config: DailyBudgetConfigDto;
+  fx: { cnyPerUsd: number };
+}
+
+export interface DailyUsageSnapshotDto {
+  dateKey: string;
+  localDayStartMs: number;
+  retryAfterMidnightSec: number;
+  totalCostCny: number;
+  reservedCostCny: number;
+  stickyDebtCostCny: number;
+  byProvider: Record<string, { spentCny: number; reservedCny: number; stickyDebtCny: number; limitCny: number }>;
+  imageGen: {
+    count: number;
+    reservedCount: number;
+    stickyDebtCount: number;
+    maxPerDay: number;
+    hasUnpriced: boolean;
+  };
+  unpricedNote: string;
 }

@@ -15,6 +15,8 @@ import { costForCall, costOfHops, recordCost } from './cost.js';
 import { resolveModel, getModelMeta, type ResolvedModel } from './modeltier.js';
 import { MEMORY_TOOLS } from './tools.js';
 import { readSearchConfig, webToolsIfReady } from './websearch.js';
+import { imageGenToolsIfReady } from './imagegen.js';
+import type { BudgetLease } from './daily-budget.js';
 import { FILE_TOOLS } from './filetools.js';
 import { createHandoff } from './handoff.js';
 import { getDb } from '../db/index.js';
@@ -33,7 +35,7 @@ import { readVisionConfig, visionReady } from './vision.js';
 import { abortBeforeStream, isChatBraked } from './brake-control.js';
 import { newViewImageState } from './viewimage.js';
 import { resolveVisionMode, type VisionDecision } from './visionmode.js';
-import { buildContentParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
+import { attachVisionParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
 import { describeStreamDebug } from './turn/stream-hop.js';
 import { EXTRA_CLOSE, EXTRA_OPEN, runToolLoop, SHARED_CLOSE, SHARED_OPEN, startsWithPass, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, wrapExtra, wrapShared, wrapUntrusted } from './turn/tool-loop.js';
 import { REASONING_KEEP_CHARS, type HopUsage, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
@@ -568,12 +570,17 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const handoff = createHandoff(agent.id, chat.id, sessionId);
   /** 这一轮要真正发出去的文件（turn 级：三态判据和落消息都要看它） */
   const sentFiles: { path: string; name: string; mime: string; bytes: number; data: Buffer }[] = [];
+  /** ★ v1.20.0：这一轮通过 generate_image 产出的图片（计入 visibleOutput / delivered） */
+  const generatedImages: { msgId: string; blob: string; name: string; modelKey: string }[] = [];
+  /** ★ v1.20.0：本轮对话各跳的日预算预占 lease（落账后统一释放） */
+  const chatLeases: BudgetLease[] = [];
+  const imageGenTools = imageGenToolsIfReady();
   /**
    * ★ v0.22：**`sentStickers` 没了** —— `send_sticker` 工具已删，表情改成正文里直接写 `[标签]`，
    *   由前端渲染成图。于是「只发表情」不再是工具副作用，它本来就是一段非空正文，
    *   下面那些 `sentStickers.length > 0` 的判据全部跟着去掉（三态判据反而更干净了）。
    */
-  const allTools = [...memoryTools, ...webTools, ...fileTools];
+  const allTools = [...memoryTools, ...webTools, ...fileTools, ...imageGenTools];
   const toolsForNative = toolMode === 'native' && allTools.length ? allTools : undefined;
   /**
    * ★★ 2026-11-26：原生 tool role 回灌是否可用。
@@ -663,6 +670,9 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     badArgCalls,
     reviewed,
     sentFiles,
+    generatedImages,
+    chatLeases,
+    dailyBudgetExceeded: null,
     toolRound,
     budgetExhausted,
     selfHealed,
@@ -687,7 +697,13 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
        *   现在：detail 进 `body.error.detail`（完整 800 字），气泡里也带前 300 字。
        */
       const detail = (e as { detail?: string }).detail;
-      error = { code: err.code ?? 'ERROR', message: err.message, ...(detail ? { detail: detail.slice(0, 800) } : {}) };
+      const retryAfterMidnightSec = (e as { retryAfterMidnightSec?: number }).retryAfterMidnightSec;
+      error = {
+        code: err.code ?? 'ERROR',
+        message: err.message,
+        ...(detail ? { detail: detail.slice(0, 800) } : {}),
+        ...(typeof retryAfterMidnightSec === 'number' ? { retryAfterMidnightSec } : {}),
+      };
       /**
        * ★★★ v0.21.18（评审 P2-R2）：占位句**不再塞进 `body.text`**，单独落 `error.note`。
        *
@@ -966,7 +982,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *      写成功了却报「没返回内容」+ 重试入口，就是「把成功报成故障」。
    *      （千问第四轮抓的就是这个：我 v0.13.4 的文档把判据写成了替换。）
    */
-  const visibleOutput = sentFiles.length > 0 || !!trimmedInfo;
+  const visibleOutput = sentFiles.length > 0 || generatedImages.length > 0 || !!trimmedInfo;
   /** 这轮真的干成了事的工具（**包括** send_file：它是可见产出，走并集那一半） */
   const succeededTools = [...new Set(toolEffects.filter((e) => e.ok).map((e) => e.name))];
   const failedTools = [...new Set(toolEffects.filter((e) => !e.ok).map((e) => e.name))];
@@ -1176,6 +1192,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   if (outcome === 'noop_with_trace') {
     const parts: string[] = [];
     if (sentFiles.length) parts.push(`发了 ${sentFiles.map((f) => f.name).join('、')}`);
+    if (generatedImages.length) parts.push(`生成了 ${generatedImages.length} 张图片`);
     if (succeededTools.length) parts.push(`调用了 ${succeededTools.join('、')}`);
     // ★ v0.14.8：催过一次仍然空 —— 把「催过」写进痕迹，别让人以为没试过
     turnMetaBody.trace =
@@ -1225,6 +1242,10 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     const downgradeHint = `残渣恢复回灌被网关拒绝（HTTP ${residueRecoverTrace.httpStatus ?? 400}），已切净留痕，未重试`;
     turnMetaBody.trace = turnMetaBody.trace ? `${turnMetaBody.trace}（${downgradeHint}）` : downgradeHint;
   }
+  if (loopState.dailyBudgetExceeded && status === 'done') {
+    const bHint = `日预算已达上限（${loopState.dailyBudgetExceeded.message}，约 ${Math.ceil(loopState.dailyBudgetExceeded.retryAfterMidnightSec / 60)} 分钟后重置），已保留本轮已产出内容并提前结束`;
+    turnMetaBody.trace = turnMetaBody.trace ? `${turnMetaBody.trace}（${bHint}）` : bHint;
+  }
 
   /**
    * ★★ v0.22：**内联表情的记账**（`send_sticker` 删掉之后，use 数就靠这里）。
@@ -1269,29 +1290,35 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   //   ★ 这里**故意不传 cost**：让 recordCost 自己按价目算。
   //     传 estimateCost() 的返回值（没配价时是 0）会被当成「已知花费 0 元」，
   //     于是 unpriced 标记永远不出现，面板会把「算不出来」显示成「免费」——实测踩到。
-  recordCost({
-    kind: 'chat',
-    chatId: chat.id,
-    sessionId,
-    providerId: agent.provider_id,
-    modelId: model,
-    tokensIn: finalUsage.tokens_in,
-    tokensOut: finalUsage.tokens_out,
-    tokensCached: finalUsage.cached,
-    tokensCacheWrite: finalUsage.tokens_cache_write ?? 0,
-    detail: isPass
-      ? 'pass（gate 未拦，agent 自己放弃）'
-      : hopUsages.length > 1
-        ? `hops=${hopUsages.length} tin=[${hopUsages.map((h) => h.tokensIn).join(',')}]`
-        : null,
-    // ★ v1.9.0：多跳按跳定档（不传 cost，保住 unpriced 语义）
-    hops: hopUsages.length > 1 ? hopUsages.map((h) => ({ providerId: agent.provider_id, ...h })) : undefined,
-    triggerSource: opts.triggerSource ?? 'user',
-  });
+  try {
+    recordCost({
+      kind: 'chat',
+      chatId: chat.id,
+      sessionId,
+      providerId: agent.provider_id,
+      modelId: model,
+      tokensIn: finalUsage.tokens_in,
+      tokensOut: finalUsage.tokens_out,
+      tokensCached: finalUsage.cached,
+      tokensCacheWrite: finalUsage.tokens_cache_write ?? 0,
+      detail: isPass
+        ? 'pass（gate 未拦，agent 自己放弃）'
+        : hopUsages.length > 1
+          ? `hops=${hopUsages.length} tin=[${hopUsages.map((h) => h.tokensIn).join(',')}]`
+          : null,
+      // ★ v1.9.0：多跳按跳定档（不传 cost，保住 unpriced 语义）
+      hops: hopUsages.length > 1 ? hopUsages.map((h) => ({ providerId: agent.provider_id, ...h })) : undefined,
+      triggerSource: opts.triggerSource ?? 'user',
+    });
+  } finally {
+    for (const lease of chatLeases) {
+      await lease.release();
+    }
+  }
   if (isPass) {
     // pass 是独立 kind（DESIGN §7.2 b）：改 kind 并从 FTS 摘掉
     changeMessageKind(msgId, 'pass');
-  } else if (text || sentFiles.length > 0) {
+  } else if (text || sentFiles.length > 0 || generatedImages.length > 0) {
     /**
      * ★ v0.14：算「发言」的判据是 **delivered** = 有正文 ∪ 发了表情 ∪ 发了文件。
      *   以前只有 `text` —— 让它写份报告、它 write_file + send_file 不吐字时，
@@ -1378,7 +1405,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *   ★ 半截那段是 11-24 拍板保留的行为（断流不重跑、保留已写出来的字），
    *     所以它得算一次发言，否则同一个人会被反复重抽。
    */
-  const delivered = !isPass && (!!text.trim() || sentFiles.length > 0 || !!trimmedInfo);
+  const delivered = !isPass && (!!text.trim() || sentFiles.length > 0 || generatedImages.length > 0 || !!trimmedInfo);
   return {
     ok: status === 'done' && !error,
     status: finalStatus,
@@ -1386,6 +1413,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     usage: finalUsage,
     pass,
     error,
+    ...(loopState.dailyBudgetExceeded ? { dailyBudgetExceeded: loopState.dailyBudgetExceeded } : {}),
     delivered,
     contextStats: { segments: ctx.stats, budget: ctx.budget },
   };
@@ -1439,27 +1467,6 @@ function findPrevUserRoundTokens(chatId: string, currentRoundToken: string, turn
     return out;
   } catch {
     return [];
-  }
-}
-
-/** 把选中的原图拼进对应消息的 content parts（L1 顺序 = picked 顺序） */
-function attachVisionParts(ctx: AssembledContext, plan: InlinePlan): void {
-  if (!plan.images.length) return;
-  const byMsg = new Map<string, typeof plan.images>();
-  for (const img of plan.images) {
-    const list = byMsg.get(img.msgId) ?? [];
-    list.push(img);
-    byMsg.set(img.msgId, list);
-  }
-  for (let i = 0; i < ctx.picked.length; i++) {
-    const m = ctx.picked[i]!;
-    const imgs = byMsg.get(m.id);
-    if (!imgs?.length) continue;
-    const target = ctx.messages[i + 1]; // messages[0] 是 system
-    if (!target) continue;
-    const text = typeof target.content === 'string' ? target.content : '';
-    const hasDesc = imgs.some((x) => (m.body.imageText?.[x.imageIndex] ?? '').trim());
-    target.content = buildContentParts(text, imgs, { conflictArbitration: hasDesc });
   }
 }
 

@@ -20,6 +20,7 @@ import { readTurnTimeoutMs, sendBackgroundTemperature } from './limits.js';
 import { summaryEnabled } from './summaryswitch.js';
 import { resolveModel } from './modeltier.js';
 import { pickUtility, markUtilityFailure } from './utility.js';
+import { checkBackgroundBudget } from './daily-budget.js';
 import { getDb } from '../db/index.js';
 import { userName } from './user.js';
 import { judgeAttachments, leftoverDescs } from './attachments.js';
@@ -386,6 +387,11 @@ async function summarizeSessionInner(
     }
   } else if (uPick) {
     utilityNote = uPick.skip;
+  }
+
+  const summaryBgBudget = checkBackgroundBudget(usedProviderId, 'summary');
+  if (!summaryBgBudget.allowed) {
+    return { ok: false, reason: 'daily_budget_exceeded', error: '日预算已达上限，已跳过摘要' };
   }
 
   const runOnce = async (prompt: string, m = useModel, c = useCfg): Promise<{ text: string; tin: number; tout: number; error?: string; code?: string }> => {

@@ -10,6 +10,7 @@ import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type A
 import { useStore } from '../../lib/store.ts';
 import { invalidateVisionMode } from '../../lib/visionState.ts';
 import styles from '../Settings.module.css';
+import { ImageGenCard } from './ImageGenCard.tsx';
 import { money } from './shared.tsx';
 
 export function VisionTab() {
@@ -294,6 +295,8 @@ export function VisionTab() {
       </div>
 
       {msg && <p className={styles.saveMsg}>{msg}</p>}
+
+      <ImageGenCard />
     </div>
   );
 }

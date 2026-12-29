@@ -193,4 +193,31 @@ export function registerCostRoutes(app: FastifyInstance, deps: ServerDeps): void
     const { deletePrice } = await import('../../core/cost.js');
     return { ok: deletePrice(req.params.provider, decodeURIComponent(req.params.model)) };
   });
+
+  // ------------------------------------------------------------ 按日预算硬闸（v1.20.0 批 1）
+
+  app.get('/api/cost/budget', async () => {
+    const { readDailyBudgetConfig } = await import('../../core/daily-budget.js');
+    const { readFx } = await import('../../core/cost.js');
+    return { config: readDailyBudgetConfig(), fx: readFx() };
+  });
+
+  app.put<{ Body: Record<string, unknown> }>('/api/cost/budget', async (req, reply) => {
+    const { saveDailyBudgetConfig } = await import('../../core/daily-budget.js');
+    const { readFx } = await import('../../core/cost.js');
+    const r = saveDailyBudgetConfig(req.body ?? {});
+    if (!r.ok) {
+      reply.code(400);
+      return { error: r.error };
+    }
+    return { ok: true, config: r.config, fx: readFx() };
+  });
+
+  app.get('/api/cost/daily', async () => {
+    const { getDailyBudgetSnapshot } = await import('../../core/daily-budget.js');
+    const { readImageGenConfig, imageGenStatus } = await import('../../core/imagegen.js');
+    const imgCfg = readImageGenConfig();
+    const imgStatus = imageGenStatus(imgCfg);
+    return getDailyBudgetSnapshot({ maxPerDay: imgCfg.maxPerDay, hasUnpriced: imgStatus.hasUnpriced });
+  });
 }

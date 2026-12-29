@@ -250,9 +250,15 @@ export function planInlineImages(args: {
    */
   const currentToken = args.roundTokens[0] ?? null;
   const prevTokens = new Set(args.roundTokens.slice(1).filter((t): t is string => !!t));
+  const isGeneratedWithText = (m: Message): boolean => {
+    if (!m.body.generated) return false;
+    const texts = Array.isArray(m.body.imageText) ? m.body.imageText : [];
+    return texts.some((t) => typeof t === 'string' && t.trim().length > 0);
+  };
   const hasCurrentImage = picked.some((m) => {
     if (m.round_token !== currentToken) return false;
     if (VLM_SKIP_KINDS.has(m.kind)) return false;
+    if (isGeneratedWithText(m)) return false;
     if (m.sender_kind === 'agent' && m.sender_id === agentId) return false;
     return imageAttachments(m).length > 0;
   });
@@ -274,9 +280,10 @@ export function planInlineImages(args: {
       (m.sender_kind === 'agent' && !m.round_token);
 
     const slots: (ImageSlotStatus | undefined)[] = new Array(atts.length).fill(undefined);
+    const skipGenerated = isGeneratedWithText(m);
     for (let i = 0; i < atts.length; i++) {
-      // sticker 等权威文本消息：交给老渲染逻辑（它直接返回 label）
-      if (skipKind) {
+      // sticker 等权威文本消息、以及带预填描述的 AI 生图消息：不自动 inline 塞原图
+      if (skipKind || skipGenerated) {
         slots[i] = undefined;
         continue;
       }
@@ -465,4 +472,28 @@ export async function prepareVisionForTurn(args: {
     else failed += 1;
   }
   return { described, failed };
+}
+
+/** 把选中的原图拼进对应消息的 content parts（L1 顺序 = picked 顺序） */
+export function attachVisionParts(
+  ctx: { picked: Message[]; messages: { content: string | ContentPart[] }[] },
+  plan: InlinePlan,
+): void {
+  if (!plan.images.length) return;
+  const byMsg = new Map<string, typeof plan.images>();
+  for (const img of plan.images) {
+    const list = byMsg.get(img.msgId) ?? [];
+    list.push(img);
+    byMsg.set(img.msgId, list);
+  }
+  for (let i = 0; i < ctx.picked.length; i++) {
+    const m = ctx.picked[i]!;
+    const imgs = byMsg.get(m.id);
+    if (!imgs?.length) continue;
+    const target = ctx.messages[i + 1]; // messages[0] 是 system
+    if (!target) continue;
+    const text = typeof target.content === 'string' ? target.content : '';
+    const hasDesc = imgs.some((x) => (m.body.imageText?.[x.imageIndex] ?? '').trim());
+    target.content = buildContentParts(text, imgs, { conflictArbitration: hasDesc });
+  }
 }
