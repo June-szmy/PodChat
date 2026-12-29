@@ -1,6 +1,6 @@
 # podchat 已知问题与不做的事
 
-> 对照 DESIGN.md **v1.19.0**（schema v15）· 更新于 2026-12-29 · by 知鱼（原稿 by 知理）
+> 对照 DESIGN.md **v1.20.0**（schema v15）· 更新于 2026-12-29 · by 知鱼（原稿 by 知理）
 >
 > 定稿文档 + 这一份，比一份「全绿」的表更值得信任。
 > 这里只写**现在就有意识留着**的东西：已知缺陷、明确的边界、按设计不做的功能。
@@ -397,7 +397,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 163 套 / 5097 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 164 套 / 5129 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -520,11 +520,24 @@
 
 ---
 
+## 二·三十三、v1.20.0 新增的边界（2026-12-29 · by 知鱼）
+
+| # | 边界 | 影响 | 为什么这样 |
+|---|---|---|---|
+| 1 | **`generate_image` 仅支持文本生图（text-to-image）** | 不支持图生图、参考图编辑或局部重绘，也不开放外部密钥直调生图端点（外部通道仅接收托管会话产图的 `notifyExtMessageFinalized` 终态通知）；工具不进入 `RECOVER_READONLY_ZERO_COST` 残渣自动恢复白名单 | 首版将副作用与计费能力收口为纯文本生图与托管工具显式调用；带外部计费的工具不属于 L0 零费用只读残渣恢复范围 |
+| 2 | **AI 生图消息默认跳过自动 inline 塞原图给其他 agent** | `visioninline.ts` 对带 `body.generated` 且已预填非空 `body.imageText` 的生图消息默认不自动内联原图 base64，同群其他 agent 默认读取 `imageText` 描述，需要查看原图细节时经 `view_image` 按需读取 | 避免 N 人群聊内单张产图在同轮或跨轮被 N 个模型重复带图放大图片 token 费用 |
+| 3 | **对话按日预算单跳保守输出预留上限为 `512 tokens`** | `estimateTurnReserveCny()` 对单跳输出的保守预留封顶为 `512 tokens`（超额输出在落账时计入实际消费，并于 `tool-loop.ts` 下一跳流式前轻量重查）；未定价模型预占为 `0` 且标 `unpriced: true`，不计入人民币费用闸 | 发前无法预知真实输出长度；过高预留易误拦短回复，`512 tokens` 配合每跳轻量重查与落账复核在防穿透与可用性间折中 |
+| 4 | **极端磁盘不可写时 `stickyDebt` 降级为进程内存滞留** | 上游产图成功但 SQLite 记账重试仍失败时，欠账转入 `stickyDebt` 桶并经 `core/atomic-store.ts` 原子落盘至 `data/budget-sticky-debt.json`；若 SQLite 与磁盘文件同时写盘失败，欠账退化为进程内存滞留并打印 `[budget] STICKY_DEBT_PERSIST_FAILED` 告警，重启后该笔内存欠账无法恢复 | 正常磁盘环境下可跨重启保留欠账且不致服务崩溃；双写同时失败属宿主机存储异常边界 |
+| 5 | **零 Schema 按日预算仅覆盖全局与按 provider 日上限，且零价生图候选强制绑定 `maxPerDay >= 1`** | 不提供按会话 / 按模型 / 按 agent 细粒度日配额；任一已启用生图候选估算单价为 `0` 时禁止将 `maxPerDay` 设为 `0`（不限），真实 provider 零价测试在 `maxPerDay === 0` 时返回 `400 UNPRICED_TEST_REQUIRES_DAILY_LIMIT`；生图流水复用 `cost_ledger.kind = 'other'` + `detail: 'image_gen:v1 ...'` 前缀 | 在维持 schema `v15` 不变前提下控制配置复杂度，并堵住未定价候选绕开费用与张数双闸的口子 |
+| 6 | **真实上游生图与前端多候选表单 UI 暂未人工实机点验** | 多候选动态白名单、OpenAI / Gemini 双协议、SSRF `minRing: 2`、四阶段事务、`stickyDebt` 原子落盘、跨午夜时钟、多跳重查与 `/test` 限流均由 `accept-image-gen`（32 项）与全量回归覆盖，但真实外部生图 API 实网出图与浏览器设置页多候选增删改查及灯箱展示尚未人工点验 | 自动化验收使用隔离假端点与静态/协议断言，不替代真实上游计费环境与浏览器视觉巡检 |
+
+---
+
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 163 套 / 5097 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「163 套 / 5097 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 164 套 / 5129 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「164 套 / 5129 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

@@ -7,7 +7,7 @@
 
 - 三节分工：
   - **① 会话规则**：`DEFAULT_RULES` 的键，按声明顺序；落在 `chat.rules_json`，读取时经 `normalizeRules()` 归一化。
-  - **② 全局设置**：`settings` 表的设置项。`ui.prefs` / `search.config` / `vision.config` 是 JSON，子键逐行展开。
+  - **② 全局设置**：`settings` 表的设置项。`ui.prefs` / `search.config` / `vision.config` / `imagegen.config` / `budget.daily` 是 JSON，子键逐行展开。
   - **③ 环境变量**：`process.env.<名字>` 的具名读取点（`process.env[...]` 动态下标不计），按名字字母序；默认值列写未设置时的口径。
 - 四个列：
   - `键`：会话规则名 / 设置键 / 环境变量名。
@@ -19,36 +19,36 @@
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
-| speak_policy | mention | 无 | apps/server/src/core/types.ts:545 |
-| mention_mode | exclusive | 无 | apps/server/src/core/types.ts:546 |
-| pool_window | 10 | 1..200 | apps/server/src/core/types.ts:547；夹取 apps/server/src/core/brakes.ts:16 |
-| pool_size | 2 | 1..8 | apps/server/src/core/types.ts:548；夹取 apps/server/src/core/brakes.ts:15 |
-| pool_mode | once | 无 | apps/server/src/core/types.ts:549 |
-| agent_can_pass | true | 无 | apps/server/src/core/types.ts:550 |
-| gate_mode | llm | 无 | apps/server/src/core/types.ts:551 |
-| summary_mode | inherit | 无 | apps/server/src/core/types.ts:552 |
-| rules_mode | custom | 无 | apps/server/src/core/types.ts:553 |
-| min_speakers | 0 | 0..5 | apps/server/src/core/types.ts:554；夹取 apps/server/src/core/brakes.ts:32 |
-| max_speakers_per_round | 5 | 1..10 | apps/server/src/core/types.ts:555；夹取 apps/server/src/core/brakes.ts:17 |
-| max_speaks_per_agent | 1 | 1..5 | apps/server/src/core/types.ts:557；夹取 apps/server/src/core/brakes.ts:28 |
-| max_agent_chain | 2 | 0..10 | apps/server/src/core/types.ts:558；夹取 apps/server/src/core/brakes.ts:29 |
-| maxAutoTurns | 6 | 1..50 | apps/server/src/core/types.ts:559；夹取 apps/server/src/core/brakes.ts:30 |
-| poolBudget | 3 | 1..10 | apps/server/src/core/types.ts:560；夹取 apps/server/src/core/brakes.ts:31 |
-| round_seed | 0 | 无 | apps/server/src/core/types.ts:561 |
-| auto_continue | true | 无 | apps/server/src/core/types.ts:562 |
-| cooldown_seconds | 30 | 0..3600 | apps/server/src/core/types.ts:563；夹取 apps/server/src/core/brakes.ts:33 |
-| cooldown_max | 2 | 0..50 | apps/server/src/core/types.ts:564；夹取 apps/server/src/core/brakes.ts:34 |
-| cooldown_scope | continue | 无 | apps/server/src/core/types.ts:565 |
-| budget_max_tokens | 0 | 无 | apps/server/src/core/types.ts:566 |
-| budget_max_cost | 0 | 无 | apps/server/src/core/types.ts:567 |
-| safe_mode | false | 无 | apps/server/src/core/types.ts:569 |
-| safe_mode_until | null | 无 | apps/server/src/core/types.ts:570 |
-| safe_mode_reason | '' | 无 | apps/server/src/core/types.ts:571 |
-| safe_mode_at | null | 无 | apps/server/src/core/types.ts:572 |
-| model_tier | primary | 无 | apps/server/src/core/types.ts:574 |
-| external_admin | false | 无 | apps/server/src/core/types.ts:586 |
+| speak_policy | mention | 无 | apps/server/src/core/types.ts:556 |
+| mention_mode | exclusive | 无 | apps/server/src/core/types.ts:557 |
+| pool_window | 10 | 1..200 | apps/server/src/core/types.ts:558；夹取 apps/server/src/core/brakes.ts:16 |
+| pool_size | 2 | 1..8 | apps/server/src/core/types.ts:559；夹取 apps/server/src/core/brakes.ts:15 |
+| pool_mode | once | 无 | apps/server/src/core/types.ts:560 |
+| agent_can_pass | true | 无 | apps/server/src/core/types.ts:561 |
+| gate_mode | llm | 无 | apps/server/src/core/types.ts:562 |
+| summary_mode | inherit | 无 | apps/server/src/core/types.ts:563 |
+| rules_mode | custom | 无 | apps/server/src/core/types.ts:564 |
+| min_speakers | 0 | 0..5 | apps/server/src/core/types.ts:565；夹取 apps/server/src/core/brakes.ts:32 |
+| max_speakers_per_round | 5 | 1..10 | apps/server/src/core/types.ts:566；夹取 apps/server/src/core/brakes.ts:17 |
+| max_speaks_per_agent | 1 | 1..5 | apps/server/src/core/types.ts:568；夹取 apps/server/src/core/brakes.ts:28 |
+| max_agent_chain | 2 | 0..10 | apps/server/src/core/types.ts:569；夹取 apps/server/src/core/brakes.ts:29 |
+| maxAutoTurns | 6 | 1..50 | apps/server/src/core/types.ts:570；夹取 apps/server/src/core/brakes.ts:30 |
+| poolBudget | 3 | 1..10 | apps/server/src/core/types.ts:571；夹取 apps/server/src/core/brakes.ts:31 |
+| round_seed | 0 | 无 | apps/server/src/core/types.ts:572 |
+| auto_continue | true | 无 | apps/server/src/core/types.ts:573 |
+| cooldown_seconds | 30 | 0..3600 | apps/server/src/core/types.ts:574；夹取 apps/server/src/core/brakes.ts:33 |
+| cooldown_max | 2 | 0..50 | apps/server/src/core/types.ts:575；夹取 apps/server/src/core/brakes.ts:34 |
+| cooldown_scope | continue | 无 | apps/server/src/core/types.ts:576 |
+| budget_max_tokens | 0 | 无 | apps/server/src/core/types.ts:577 |
+| budget_max_cost | 0 | 无 | apps/server/src/core/types.ts:578 |
+| safe_mode | false | 无 | apps/server/src/core/types.ts:580 |
+| safe_mode_until | null | 无 | apps/server/src/core/types.ts:581 |
+| safe_mode_reason | '' | 无 | apps/server/src/core/types.ts:582 |
+| safe_mode_at | null | 无 | apps/server/src/core/types.ts:583 |
+| model_tier | primary | 无 | apps/server/src/core/types.ts:585 |
+| external_admin | false | 无 | apps/server/src/core/types.ts:597 |
 
-## ② 全局设置（settings 表，26 键）
+## ② 全局设置（settings 表，37 键）
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
@@ -67,17 +67,28 @@
 | search.config.timeoutMs | 20000 | 3000..120000 | apps/server/src/core/websearch.ts:50 |
 | search.config.fetchMode | api | 无 | apps/server/src/core/websearch.ts:51 |
 | search.config.localFetchForceDirect | false | 无 | apps/server/src/core/websearch.ts:52 |
-| vision.config.mode | off | 无 | apps/server/src/core/vision.ts:59 |
-| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:60 |
-| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:61 |
-| vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:62 |
-| vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:63 |
-| vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:64 |
-| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:65 |
-| vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:66 |
-| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:67 |
-| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:68 |
-| vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:69 |
+| vision.config.mode | off | 无 | apps/server/src/core/vision.ts:60 |
+| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:61 |
+| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:62 |
+| vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:63 |
+| vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:64 |
+| vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:65 |
+| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:66 |
+| vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:67 |
+| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:68 |
+| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:69 |
+| vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:70 |
+| imagegen.config.enabled | false | 无 | apps/server/src/core/imagegen.ts:78 |
+| imagegen.config.defaultModelKey | null | 无 | apps/server/src/core/imagegen.ts:79 |
+| imagegen.config.timeoutMs | 90000 | 10000..300000 | apps/server/src/core/imagegen.ts:80 |
+| imagegen.config.maxPerTurn | 2 | 1..4 | apps/server/src/core/imagegen.ts:81 |
+| imagegen.config.maxPerDay | 20 | 0..500（任意已启用候选单价为 0 时不小于 1） | apps/server/src/core/imagegen.ts:82 |
+| imagegen.config.candidates | [] | 0..16 条 | apps/server/src/core/imagegen.ts:83 |
+| budget.daily.enabled | false | 无 | apps/server/src/core/daily-budget.ts:32 |
+| budget.daily.globalDailyCostCny | 0 | 0..100000 | apps/server/src/core/daily-budget.ts:33 |
+| budget.daily.byProviderCny | {} | 0..64 项，每项 0..100000 | apps/server/src/core/daily-budget.ts:34 |
+| budget.daily.includeBackground | false | 无 | apps/server/src/core/daily-budget.ts:35 |
+| budget.daily.unit | CNY | CNY / USD | apps/server/src/core/daily-budget.ts:36 |
 
 ## ③ 环境变量（process.env，25 个）
 
@@ -88,7 +99,7 @@
 | GOOGLE_APPLICATION_CREDENTIALS | 空（仅 Gemini adc_file 的 env 模式按此路径读取本机 ADC JSON） | 无 | apps/server/src/providers/google-auth.ts:475 |
 | HOST | 127.0.0.1（局域网模式的绑定地址由 main.ts 现算） | 无 | apps/server/src/config.ts:105 |
 | NODE_ENV | 未设置 = 非生产；只认 production 为生产 | 无 | apps/server/src/config.ts:106 |
-| PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:49 |
+| PODCHAT_DEBUG_TIMING | 关；非空即开 | 无 | apps/server/src/core/turn.ts:51 |
 | PODCHAT_EXT_CREATE_DELAY_MS | 0（毫秒） | 无 | apps/server/src/api/ext.ts:1527 |
 | PODCHAT_EXT_CREATE_HARD_CAP | 200（次/天） | 大于 0 且取整；否则回落 200 | apps/server/src/api/ext.ts:373 |
 | PODCHAT_GREP_TIMEOUT_MS | 800（毫秒） | 大于 0；否则回落 800 | apps/server/src/core/grepfile.ts:33 |
@@ -99,10 +110,10 @@
 | PODCHAT_MOCK_CHUNK_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:231 |
 | PODCHAT_MOCK_DELAY_MS | 0（毫秒） | 无 | apps/server/src/providers/mock.ts:183 |
 | PODCHAT_NO_BROWSER | 开浏览器；只认 1 才不打开 | 无 | scripts/portable/launcher.mjs:200 |
-| PODCHAT_NO_PROXY | 空（逗号分隔主机/后缀/IPv4 CIDR 豁免列表；默认不继承系统 NO_PROXY） | 无（仅支持 IPv4 CIDR，其余 / 项保守忽略并打一次性 WARN） | apps/server/src/core/outbound.ts:800 |
+| PODCHAT_NO_PROXY | 空（逗号分隔主机/后缀/IPv4 CIDR 豁免列表；默认不继承系统 NO_PROXY） | 无（仅支持 IPv4 CIDR，其余 / 项保守忽略并打一次性 WARN） | apps/server/src/core/outbound.ts:801 |
 | PODCHAT_PDF_TIMEOUT_MS | 30000（毫秒） | 大于 0；否则回落 30000 | apps/server/src/core/pdftext.ts:32 |
-| PODCHAT_PROXY | 空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN） | 仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连 | apps/server/src/core/outbound.ts:799 |
-| PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:801 |
+| PODCHAT_PROXY | 空（直连；默认不继承系统 HTTP(S)_PROXY/ALL_PROXY，启动检测到系统变量会打迁移 WARN） | 仅认 http:// 或 https://，非法或 socks*:// 显式报错且不静默直连 | apps/server/src/core/outbound.ts:800 |
+| PODCHAT_PROXY_DISABLE | 关；认 1 / true / yes / on（紧急全线直连闸，在代理校验前短路） | 无 | apps/server/src/core/outbound.ts:802 |
 | PODCHAT_TEST | 关；只认 1 | 无 | apps/server/src/api/ext.ts:2673 |
 | PODCHAT_TEST_OAUTH_TOKEN_URL | 空（仅 PODCHAT_ISOLATED_TEST=1 时生效，覆写 Google OAuth2 换票地址） | 无 | apps/server/src/providers/google-auth.ts:467 |
 | PODCHAT_UTILITY_CIRCUIT_MS | 600000（毫秒） | 不小于 1000 | apps/server/src/core/utility.ts:32 |

@@ -170,5 +170,6 @@
 | v1.17.5/v1.17.6 便利性与提示词优化（#1 柔化去重 / #2 顶栏导出 / #3 触屏选字与选区快照 / #4 工具与表情瘦身 / #5 systemParts 单真源分块与空摘要省略 / #7 sourceLabel / #8 清债） | 36 | `scripts/accept-ux-prompt.mjs` |
 | v1.18.0 外部聚合唤醒与防回声（cursors 强校验 / 初扫竞态 / 50群并发 / 8并发上限与零泄漏 / 35s半开 / 独立日写限 / ownProse 剥引用 / 说话人段计数 / 外部互@双闸 / 有锚点跨轮硬闸 / 60s频率闸） | 28 | `scripts/accept-ext-events-wait.mjs` |
 | v1.19.0 便携版二期（三重安全门与零泄露 / 并发单飞202 / 503与长轮询早退 / 2s排空落库 / WAL截断归零与busy告警 / launcher 10s梯度 / needsSetup三键与portable.json） | 34 | `scripts/accept-portable-shutdown.mjs` |
+| v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁） | 32 | `scripts/accept-image-gen.mjs` |
 
-**合计：163 套 / 5097 项**
+**合计：164 套 / 5129 项**

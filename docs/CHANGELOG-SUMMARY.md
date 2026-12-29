@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.19.0**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.20.0**，schema **v15**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-29（沿用知理整理版）
+
+## v1.20.0 · 2026-12-29
+
+LLM 多模型候选生图与最小形态按日预算硬闸（by 知鱼；DESIGN v5 终审定稿，小克/小白/小嘎 5 轮评审 3/3「能」、阻塞项 0，六月拍板「都按推荐来就行了」；零 DB schema 变更维持 v15、零新增 npm 依赖）：新增 `settings['imagegen.config']`（`candidates` 上限 16、`defaultModelKey`、未定价安全绑定 `maxPerDay >= 1`）与独立 `IMAGE_GEN_TOOLS`（守住 21 工具基线；单就绪候选省略 `model`，多候选暴露白名单 `model` 与单行 `note`，非法返 `UNKNOWN_IMAGE_MODEL`）；`tool-loop.ts` 落地四阶段事务状态机（预占 → 上游 → 先记账含短重试与 `stickyDebt` 原子落盘 `data/budget-sticky-debt.json` → 落盘前刹车复查 0 孤儿 → `kind: 'image'` + `nextAttemptIdx` + `visibleOutput`），`visioninline.ts` 对 AI 生图默认跳过自动 inline 防止 N 倍喂图；覆盖 OpenAI Images + Gemini 原生生图 `generateContent` / Imagen `:predict`（抽离共享 `resolveGeminiHeaders` 含 OAuth2 401 刷新），OpenAI 外链拉图走 4 路 SSRF/OOM/魔数护栏；`POST /api/image-gen/test` 走同源硬闸 + 5 次/分限流 + `423 VAULT_LOCKED` + `400 UNPRICED_TEST_REQUIRES_DAILY_LIMIT`；新增 `settings['budget.daily']` 最小形态按日预算硬闸（生图按候选单价 + 全局日张数原子硬闸，对话每跳发前保守预占 + 轻量重查，`detail GLOB 'image_gen:*'`、双门禁假时钟跨午夜、`includeBackground` 优雅跳过）；前端补聊天气泡「AI 生成」角标、`ImageGenCard` 与 `DailyBudgetCard`，新增 6 条路由（149 → 155 条），设置声明 53 → 55，`CONFIG.md` 更新为 37 全局键 / 28 规则键 / 25 环境变量。新增 `scripts/accept-image-gen.mjs` **32 项**，全量 **164 套 / 5129 项**全绿，`typecheck` 0 错、`build` 通过、`accept-count` 0 漂移、`check-promises` 0 新增违规；真实 OpenAI / Gemini 上游生图实网出图与浏览器内多候选设置表单手测留给六月按需体验。
 
 ## v1.19.0 · 2026-12-29
 
