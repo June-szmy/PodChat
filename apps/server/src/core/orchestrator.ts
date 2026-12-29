@@ -17,7 +17,7 @@ import {
   type BrakeEpoch,
 } from './brake-control.js';
 import { BUDGET_DEFAULTS, readToolBudget, worstCaseRounds } from './budgets.js';
-import { pickSpeakers, trigramJaccard, localRelevance, matchMentions, isSpeakingAgent, ownProse } from './strategy.js';
+import { pickSpeakers, isNoNewInfoRepeat, localRelevance, matchMentions, isSpeakingAgent, ownProse } from './strategy.js';
 import {
   budgetGate,
   cooling,
@@ -58,7 +58,6 @@ import {
   listAgents,
   listMembers,
   lastN,
-  lastAgentMessage,
   lastDeliveredSpeakerId,
   nextAttemptIdx,
   updateChat,
@@ -1082,6 +1081,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   }
   if (!ctx.tierLatch) ctx.tierLatch = new Set();
   const results: TurnResult[] = [];
+  const spokenTextsInRound = new Map<string, string[]>();
   let speakers = ctx.speakers;
   let subRound = 0;
 
@@ -1106,7 +1106,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
 
     subRound++;
     ctx.state.autoTurns = subRound;
-    const runResult = await runSubRound(ctx, speakers);
+    const runResult = await runSubRound(ctx, speakers, subRound, spokenTextsInRound);
     results.push(...runResult.results);
 
     if (orchestratorShuttingDown) {
@@ -1121,6 +1121,10 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
       emit({ t: 'turn_end', chatId: chat.id, reason: 'safe_mode' });
       break;
     }
+    if (runResult.stopReason === 'no_new_info') {
+      emit({ t: 'turn_end', chatId: chat.id, reason: 'no_new_info' });
+      break;
+    }
 
     // ★ 全员 pass 且 min_speakers >= 1 → 强制一个人开口（DESIGN §7.2 c）
     if (runResult.results.length > 0 && runResult.results.every((r) => r.pass) && ctx.rules.min_speakers >= 1) {
@@ -1130,7 +1134,14 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
       );
       if (forced) {
         const forcedResult = await runForcedSpeaker(ctx, forced.id);
-        if (forcedResult) results.push(forcedResult);
+        if (forcedResult) {
+          results.push(forcedResult);
+          if (forcedResult.delivered && !forcedResult.pass && forcedResult.text?.trim()) {
+            const list = spokenTextsInRound.get(forced.id) ?? [];
+            list.push(forcedResult.text);
+            spokenTextsInRound.set(forced.id, list);
+          }
+        }
       }
     }
 
@@ -1228,7 +1239,9 @@ function emitQueuedMessage(chatId: string, msgId: string): void {
 async function runSubRound(
   ctx: RoundContext,
   speakerIds: string[],
-): Promise<{ results: TurnResult[]; agentMentionedAnother: boolean }> {
+  subRound: number,
+  spokenTextsInRound: Map<string, string[]>,
+): Promise<{ results: TurnResult[]; agentMentionedAnother: boolean; stopReason?: 'no_new_info' | 'timeout' }> {
   const { chat } = ctx;
   const results: TurnResult[] = [];
   let agentMentionedAnother = false;
@@ -1419,9 +1432,6 @@ async function runSubRound(
       break;
     }
 
-    // ★ 必须先取「这个 agent 上一条」再跑 turn：
-    const prevText = lastAgentMessage(chat.id, agent.id)?.body.text ?? '';
-
     const result = await runTurn({
       chat,
       agent,
@@ -1469,14 +1479,20 @@ async function runSubRound(
       void summarizeSession(ctx.sessionId, { agentId: agent.id }).catch(() => undefined);
     }
 
-    // 刹车 1：连续两条 3-gram Jaccard > 0.6 → 没新信息，直接停本轮
-    if (prevText && result.text && trigramJaccard(prevText, result.text) > 0.6) {
-      skipRemaining(idx + 1, 'no_new_info');
-      return { results, agentMentionedAnother };
+    // 刹车 1（no_new_info）：仅在自动接力子轮（subRound >= 2）检查本轮内同人长段复读；
+    // 首子轮（subRound === 1）绝不跨轮误杀或连坐后续成员，只记录已交付正文。
+    if (result.delivered && !result.pass && result.text?.trim()) {
+      const prevTexts = spokenTextsInRound.get(agent.id) ?? [];
+      if (subRound >= 2 && prevTexts.some((prev) => isNoNewInfoRepeat(prev, result.text!))) {
+        skipRemaining(idx + 1, 'no_new_info');
+        return { results, agentMentionedAnother, stopReason: 'no_new_info' };
+      }
+      prevTexts.push(result.text);
+      spokenTextsInRound.set(agent.id, prevTexts);
     }
     if (result.status === 'error' && result.error?.code === 'TIMEOUT') {
       skipRemaining(idx + 1, 'timeout');
-      break;
+      return { results, agentMentionedAnother, stopReason: 'timeout' };
     }
   }
     return { results, agentMentionedAnother };

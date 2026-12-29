@@ -614,6 +614,21 @@ export function trigrams(s: string): Set<string> {
   return out;
 }
 
+/** 刹车 1（no_new_info）：去除所有空白字符后的最小有效正文长度 */
+export const NO_NEW_INFO_MIN_CHARS = 40;
+/** 刹车 1（no_new_info）：3-gram Jaccard 复读判定阈值 */
+export const NO_NEW_INFO_JACCARD_THRESHOLD = 0.6;
+
+/** 判断同一 agent 在本轮内的新发言是否构成「没新信息」复读 */
+export function isNoNewInfoRepeat(prevText: string, nextText: string): boolean {
+  const prevClean = prevText.replace(/\s+/g, '');
+  const nextClean = nextText.replace(/\s+/g, '');
+  if (prevClean.length < NO_NEW_INFO_MIN_CHARS || nextClean.length < NO_NEW_INFO_MIN_CHARS) {
+    return false;
+  }
+  return trigramJaccard(prevText, nextText) > NO_NEW_INFO_JACCARD_THRESHOLD;
+}
+
 /**
  * 本地相关性打分：tags/人设关键词 vs 最近消息的 trigram 重叠。
  *
