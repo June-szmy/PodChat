@@ -68,7 +68,11 @@ export interface ToolCall {
  *   openai-compat 用 `{type:'image_url',image_url:{url:'data:...'}}`；
  *   ollama 不用 part，走 message 上的 `images: [b64]`（在 ollama adapter 里转换）。
  */
-export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+export type ContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'video_inline'; mime: string; data: string }
+  | { type: 'video_file_uri'; mime: string; fileUri: string };
 
 /** 厂商原生多跳内容块（如 Anthropic thinking.signature / redacted_thinking、Gemini thoughtSignature），仅用于当前 turn 内存回灌，绝不落库 */
 export type ProviderOpaqueBlock =

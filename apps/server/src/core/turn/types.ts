@@ -28,6 +28,9 @@ import type { ViewImageState } from '../viewimage.js';
 import type { VisionConfig } from '../vision.js';
 import type { InlinePlan } from '../visioninline.js';
 import type { VisionDecision } from '../visionmode.js';
+import type { TurnVideoContext } from '../videoinline.js';
+import type { VideoDecision } from '../videomode.js';
+import type { ViewVideoState } from '../viewvideo.js';
 
 /** ★ v0.13.4：「这一轮产出了什么」的三态枚举（见 MessageBody.turn_outcome） */
 export type TurnOutcome = NonNullable<MessageBody['turn_outcome']>;
@@ -177,6 +180,10 @@ export interface TurnLoopDeps {
   visionPlan: InlinePlan | null;
   viewState: ViewImageState;
   inContextImages: Set<string>;
+  turnVideo?: TurnVideoContext | null;
+  videoDecision?: VideoDecision;
+  viewVideoState?: ViewVideoState;
+  inContextVideos?: Set<string>;
   controller: AbortController;
   buildCtx: (visionStatus?: Map<string, unknown>, outOfContext?: { msgId: string; imageIndex: number; name?: string }[]) => AssembledContext;
   markTurn: MarkTurnFn;

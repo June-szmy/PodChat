@@ -7,6 +7,11 @@ import { getDb } from '../db/index.js';
 import { keyring } from '../crypto/envelope.js';
 import { resolveBlob } from '../media/blobs.js';
 import { adapterFor, adapterSupportsVideo, providerConfig, VaultLockedError } from '../providers/index.js';
+import {
+  ensureGeminiFileUri,
+  invalidateGeminiFileUri,
+  isGeminiFileNotFoundError,
+} from '../providers/gemini-files.js';
 import { ProviderError, type ContentPart } from '../providers/types.js';
 import { isChatBraked, isChatDeleting, isSessionDeleting, type BrakeEpoch } from './brake-control.js';
 import { emit } from './bus.js';
@@ -540,6 +545,8 @@ function readKeyframeDataUrls(keyframes: VideoKeyframe[]): { url: string; tsSec:
   return out;
 }
 
+const MAX_INLINE_VIDEO_BASE64_BYTES = 20 * 1024 * 1024;
+
 async function runDefaultVideoVlm(input: VideoVlmRunnerInput): Promise<VideoVlmRunnerResult> {
   if (input.signal?.aborted) {
     throw new OutboundError('ABORTED', '视频 VLM 已中止', { retryable: false, abortCause: 'external' });
@@ -557,13 +564,117 @@ async function runDefaultVideoVlm(input: VideoVlmRunnerInput): Promise<VideoVlmR
     };
   }
 
+  const prov = providerConfig(input.providerId);
+  const secrets = prov.apiKey ? [prov.apiKey] : [];
+
+  // 原生视频直传路径（Gemini：<= inlineMaxBytes 走 video_inline，更大走 Files API video_file_uri，403/404 单次自愈重传）
+  if (input.strategy === 'native' && prov.kind === 'gemini') {
+    const found = resolveBlob(input.blobHash, 'full');
+    if (!found) {
+      return { ok: false, failure: 'read_failed', detail: '视频文件不存在' };
+    }
+    let size = 0;
+    try {
+      size = fs.statSync(found.path).size;
+    } catch {
+      return { ok: false, failure: 'read_failed', detail: '读取视频文件失败' };
+    }
+
+    const cfg = readVideoConfig();
+    if (size > cfg.maxUploadBytes) {
+      return { ok: false, failure: 'error', detail: `视频体积超过上限（${size} > ${cfg.maxUploadBytes}）` };
+    }
+
+    const base64Bytes = Math.ceil(size / 3) * 4;
+    const useInline = size <= cfg.inlineMaxBytes && base64Bytes <= MAX_INLINE_VIDEO_BASE64_BYTES;
+
+    const maxAttempts = useInline ? 1 : 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      let parts: ContentPart[];
+      try {
+        if (useInline) {
+          const data = fs.readFileSync(found.path).toString('base64');
+          parts = [
+            { type: 'text', text: input.prompt },
+            { type: 'video_inline', mime: found.mime, data },
+          ];
+        } else {
+          const uploaded = await ensureGeminiFileUri({
+            cfg: prov,
+            blobHash: input.blobHash,
+            blobPath: found.path,
+            mime: found.mime,
+            bytes: size,
+            displayName: input.blobHash.slice(0, 16),
+            signal: input.signal,
+            timeoutMs: input.timeoutMs,
+          });
+          parts = [
+            { type: 'text', text: input.prompt },
+            { type: 'video_file_uri', mime: uploaded.mime, fileUri: uploaded.fileUri },
+          ];
+        }
+
+        let raw = '';
+        let tokensIn = 0;
+        let tokensOut = 0;
+        const stream = adapterFor('gemini').stream(
+          {
+            model: input.modelId,
+            messages: [{ role: 'user', content: parts }],
+            params: { max_tokens: input.maxTokens },
+            signal: input.signal,
+            purpose: 'video_vlm',
+            timeoutMs: input.timeoutMs,
+          },
+          prov,
+        );
+        for await (const chunk of stream) {
+          if (chunk.delta) raw += chunk.delta;
+          if (chunk.usage) {
+            tokensIn = chunk.usage.tokens_in ?? 0;
+            tokensOut = chunk.usage.tokens_out ?? 0;
+          }
+        }
+        const clean = raw.replace(/\s+/g, ' ').trim();
+        if (!clean) return { ok: false, failure: 'error', detail: '模型返回空' };
+        return { ok: true, text: clean.slice(0, 1500), tokensIn, tokensOut };
+      } catch (e) {
+        if (!useInline && attempt === 0 && isGeminiFileNotFoundError(e)) {
+          invalidateGeminiFileUri(prov.id, input.blobHash);
+          continue;
+        }
+        if (e instanceof VaultLockedError) throw e;
+        if (e instanceof OutboundError) {
+          if (e.abortCause === 'external' || e.code === 'ABORTED') throw e;
+          if (e.abortCause === 'timeout' || e.code === 'TIMEOUT') {
+            return { ok: false, failure: 'timeout', detail: sanitizeErrorText(e.message, secrets) };
+          }
+          return { ok: false, failure: 'error', detail: sanitizeErrorText(e.message, secrets) };
+        }
+        if (e instanceof ProviderError) {
+          if (e.code === 'ABORTED' || input.signal?.aborted) throw e;
+          if (e.code === 'TIMEOUT' || /timeout|abort/i.test(e.message)) {
+            return { ok: false, failure: 'timeout', detail: sanitizeErrorText(e.message, secrets) };
+          }
+          return { ok: false, failure: 'error', detail: sanitizeErrorText(e.message, secrets) };
+        }
+        if (input.signal?.aborted) {
+          throw new OutboundError('ABORTED', '视频 VLM 已中止', { retryable: false, abortCause: 'external' });
+        }
+        const msg = (e as Error)?.message ?? String(e);
+        const isTimeout = (e as Error)?.name === 'AbortError' || /timeout|abort/i.test(msg);
+        return { ok: false, failure: isTimeout ? 'timeout' : 'error', detail: sanitizeErrorText(msg, secrets) };
+      }
+    }
+    return { ok: false, failure: 'error', detail: '原生视频理解失败' };
+  }
+
   const frames = readKeyframeDataUrls(input.keyframes);
   if (!frames.length) {
     return { ok: false, failure: 'no_keyframes', detail: '缺少可读关键帧' };
   }
 
-  const prov = providerConfig(input.providerId);
-  const secrets = prov.apiKey ? [prov.apiKey] : [];
   const tsList = frames.map((f) => `${f.tsSec.toFixed(1)}s`).join(', ');
   const parts: ContentPart[] = [
     { type: 'text', text: `${input.prompt}\n（以下为视频关键帧，共 ${frames.length} 帧，时间戳：${tsList}）` },

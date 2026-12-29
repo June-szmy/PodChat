@@ -293,4 +293,18 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
     const { clearVideoCache, videoCacheStats } = await import('../../core/video.js');
     return { ok: true, cleared: clearVideoCache(), cache: videoCacheStats() };
   });
+
+  app.post<{ Querystring: { all?: string } }>('/api/video/files/prune', async (req) => {
+    const { pruneExpiredProviderFiles } = await import('../../providers/gemini-files.js');
+    const rawAll = String(req.query?.all ?? '').trim().toLowerCase();
+    const all = rawAll === '1' || rawAll === 'true';
+    const r = await pruneExpiredProviderFiles({ all });
+    return {
+      ok: true,
+      pruned: r.pruned,
+      remoteDeleted: r.remoteDeleted,
+      remoteFailed: r.remoteFailed,
+      providerFiles: r.providerFiles,
+    };
+  });
 }

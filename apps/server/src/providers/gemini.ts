@@ -24,6 +24,8 @@ import {
   isKnownGoogleAuthMode,
 } from './google-auth.js';
 
+export { invalidateGoogleTokenCache };
+
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
 const GEMINI_25_BUDGETS: Record<string, number> = {
@@ -191,6 +193,20 @@ function convertContentParts(content: string | ContentPart[]): Record<string, un
       } else {
         out.push({ text: '[图片]' });
       }
+    } else if (part.type === 'video_inline') {
+      out.push({
+        inlineData: {
+          mimeType: part.mime,
+          data: part.data,
+        },
+      });
+    } else if (part.type === 'video_file_uri') {
+      out.push({
+        fileData: {
+          mimeType: part.mime,
+          fileUri: part.fileUri,
+        },
+      });
     }
   }
   return out;
@@ -485,6 +501,7 @@ export class GeminiNativeAdapter implements Adapter {
     contextWindow: 1048576,
     maxOutput: 65536,
     imageParts: true,
+    videoParts: true,
     nativeToolRole: true,
   };
 

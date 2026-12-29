@@ -11,7 +11,7 @@ import { assemble, outOfContextPlaceholder } from './context.js';
 import type { AssembledContext } from './context.js';
 import { toMessageDtoForWire } from './dto.js';
 import { getAgent, getMessage, getSession, listMembers, appendMessage, updateMessageBody, updateMessageStatus, touchAgentSpoke, bumpSessionStats, changeMessageKind, chatRules } from './repo.js';
-import { costForCall, costOfHops, recordCost } from './cost.js';
+import { costOfHops, recordCost } from './cost.js';
 import { resolveModel, getModelMeta, type ResolvedModel } from './modeltier.js';
 import { buildMemoryTools } from './tools.js';
 import { readCoreLimits, type CoreLimits } from './core-limits.js';
@@ -20,25 +20,31 @@ import { imageGenToolsIfReady } from './imagegen.js';
 import type { BudgetLease } from './daily-budget.js';
 import { FILE_TOOLS } from './filetools.js';
 import { createHandoff } from './handoff.js';
-import { getDb } from '../db/index.js';
 import { TurnBudget, writeFileOp, isFileError } from './files.js';
 import { rememberFile } from './fileindex.js';
 import { estimateTokens } from './context.js';
-import { bumpStickerUse, findStickerRefsInText } from './stickers.js';
 import type { Agent, Message, Usage, WhyInjected } from './types.js';
 import { ulid } from './ulid.js';
 import { readTurnTimeoutMs } from './limits.js';
-import { realProducedText, CONTINUE_TAIL_CHARS } from './continuepoint.js';
-import { RESIDUE_ALERT_STREAK, streakAfter, stripToolResidue } from './residue.js';
-import { logResidueAudit } from './audit.js';
+import { CONTINUE_TAIL_CHARS } from './continuepoint.js';
+import { RESIDUE_ALERT_STREAK, stripToolResidue } from './residue.js';
 import { readToolBudget } from './budgets.js';
 import { readVisionConfig, visionReady } from './vision.js';
 import { abortBeforeStream, isChatBraked } from './brake-control.js';
 import { newViewImageState } from './viewimage.js';
 import { resolveVisionMode, type VisionDecision } from './visionmode.js';
 import { attachVisionParts, collectWindowImages, countInlineCandidates, diffOutOfContext, planInlineImages, prepareVisionForTurn, type InlinePlan } from './visioninline.js';
-import { applyTurnVideo, prepareTurnVideo } from './videoinline.js';
-import { describeStreamDebug } from './turn/stream-hop.js';
+import { applyTurnVideo, prepareTurnVideo, type TurnVideoAudit } from './videoinline.js';
+import { newViewVideoState, videoToolsIfReady } from './viewvideo.js';
+import {
+  buildOutcomeTrace,
+  emitTurnCompletionAndCtxLast,
+  estimateCost,
+  findPrevUserRoundTokens,
+  populateTurnMetaAux,
+  recordResidueAudit,
+  safeJson,
+} from './turn-finalize.js';
 import { EXTRA_CLOSE, EXTRA_OPEN, runToolLoop, SHARED_CLOSE, SHARED_OPEN, startsWithPass, UNTRUSTED_CLOSE, UNTRUSTED_OPEN, wrapExtra, wrapShared, wrapUntrusted } from './turn/tool-loop.js';
 import { REASONING_KEEP_CHARS, type HopUsage, type TurnLoopDeps, type TurnLoopState, type TurnOptions, type TurnOutcome, type TurnResult } from './turn/types.js';
 
@@ -57,12 +63,6 @@ function markTurn(msgId: string, label: string, extra: Record<string, unknown> =
 }
 
 const activeTurns = new Map<string, { controller: AbortController; chatId: string }>();
-
-/**
- * ★★ v1.9.2：连续残渣计数（键 = `chatId:agentId`，值 = 连续次数）。
- * 进程内、重启清零；正常回复会把该键删掉（见 `streakAfter` 的接线处）。
- */
-const residueStreakMap = new Map<string, number>();
 
 export function abortTurn(msgId: string): boolean {
   const entry = activeTurns.get(msgId);
@@ -89,6 +89,7 @@ export function buildTurnTools(input: {
   coreLimits?: CoreLimits;
   webTools?: ToolSchema[];
   imageGenTools?: ToolSchema[];
+  videoTools?: ToolSchema[];
 }): { allTools: ToolSchema[]; toolsForNative: ToolSchema[] | undefined } {
   const memoryDisabled =
     !!input.agent.memory_policy_json && JSON.parse(input.agent.memory_policy_json || '{}')?.enabled === false;
@@ -96,7 +97,8 @@ export function buildTurnTools(input: {
   const webTools = input.webTools ?? webToolsIfReady();
   const fileTools = input.viewImageReady ? FILE_TOOLS : FILE_TOOLS.filter((t) => t.name !== 'view_image');
   const imageGenTools = input.imageGenTools ?? imageGenToolsIfReady();
-  const allTools = [...memoryTools, ...webTools, ...fileTools, ...imageGenTools];
+  const videoTools = input.videoTools ?? [];
+  const allTools = [...memoryTools, ...webTools, ...fileTools, ...imageGenTools, ...videoTools];
   const toolsForNative = input.toolMode === 'native' && allTools.length ? allTools : undefined;
   return { allTools, toolsForNative };
 }
@@ -314,7 +316,15 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *   于是「为了告诉你图滑走了，反而让图滑走」（猫猫点的）。
    */
   const placeholderReserve = windowHasImages && visionCfg.mode !== 'off' ? OUT_OF_CONTEXT_RESERVE_TOKENS : 0;
-  const turnVideo = prepareTurnVideo({ chatId: chat.id, sessionId, roundTokens, agentId: agent.id, providerId: agent.provider_id, modelId: model });
+  const turnVideo = prepareTurnVideo({
+    chatId: chat.id,
+    sessionId,
+    roundTokens,
+    agentId: agent.id,
+    providerId: agent.provider_id,
+    modelId: model,
+    contextWindow: caps.contextWindow,
+  });
   const reserveTokens = (shipsImages ? Math.min(visionCfg.inlinePerTurn, upperCount) * 1200 : 0) + placeholderReserve + turnVideo.reserveTokens;
 
   const buildCtx = (visionStatus?: Map<string, unknown>, outOfContext?: { msgId: string; imageIndex: number; name?: string }[]) =>
@@ -401,7 +411,28 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     }
     outOfContext = ooc;
   }
-  const videoAudit = applyTurnVideo(ctx, turnVideo, visionPlan?.base64Bytes ?? 0);
+  let videoAudit: TurnVideoAudit | undefined;
+  try {
+    videoAudit = await applyTurnVideo(ctx, turnVideo, visionPlan?.base64Bytes ?? 0, {
+      providerCfg: providerRow,
+      signal: controller.signal,
+      contextWindow: caps.contextWindow,
+      chatId: chat.id,
+      sessionId,
+      brakeEpoch: opts.brakeEpoch,
+    });
+  } catch (e) {
+    const err = e as { name?: string; code?: string };
+    if (controller.signal.aborted || err.name === 'AbortError' || err.code === 'ABORTED') {
+      releasePreStream();
+      return abortBeforeStream(chat.id, agent.id, msgId);
+    }
+    throw e;
+  }
+  if (controller.signal.aborted || isChatBraked(chat.id, opts.brakeEpoch)) {
+    releasePreStream();
+    return abortBeforeStream(chat.id, agent.id, msgId);
+  }
   /**
    * 这一轮「真的带上了候选」—— **软闸与 `memory_rethink` 用的还是它**，语义一个字都不改。
    * ★ 别把 `out_of_context` 混进来：那会让「图早就滑出上下文、这轮只留了个占位」的轮次
@@ -421,6 +452,12 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    */
   const viewState = newViewImageState(visionPlan?.base64Bytes ? visionPlan.base64Bytes + turnVideo.base64Bytes : turnVideo.base64Bytes);
   const inContextImages = new Set<string>((visionPlan?.images ?? []).map((x) => `${x.msgId}#${x.imageIndex}`));
+  const viewVideoState = newViewVideoState({
+    sharedImageState: viewState,
+    existingVideoInlineB64: turnVideo.nativeInlineBase64Bytes,
+    existingVideoCount: turnVideo.plan?.videos.length ?? 0,
+  });
+  const inContextVideos = new Set<string>((turnVideo.plan?.videos ?? []).map((x) => `${x.msgId}#${x.videoIndex}`));
   const reviewed: { msgId: string; imageIndex: number; mode: string; charged: boolean; at: number }[] = [];
 
   /**
@@ -581,7 +618,12 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const generatedImages: { msgId: string; blob: string; name: string; modelKey: string }[] = [];
   /** ★ v1.20.0：本轮对话各跳的日预算预占 lease（落账后统一释放） */
   const chatLeases: BudgetLease[] = [];
-  const { allTools, toolsForNative } = buildTurnTools({ agent, toolMode, viewImageReady });
+  const { allTools, toolsForNative } = buildTurnTools({
+    agent,
+    toolMode,
+    viewImageReady,
+    videoTools: videoToolsIfReady(chat.id),
+  });
   /**
    * ★★ 2026-11-26：原生 tool role 回灌是否可用。
    *
@@ -641,6 +683,10 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     visionPlan,
     viewState,
     inContextImages,
+    turnVideo,
+    videoDecision: turnVideo.decision,
+    viewVideoState,
+    inContextVideos,
     controller,
     buildCtx,
     markTurn,
@@ -819,50 +865,14 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
   const residue = stripToolResidue(text);
   if (residue.cut) text = residue.text;
 
-  /**
-   * ★★ v1.9.2：连续残渣计数（进程内，按 chat + agent 记）。
-   *
-   * 为什么按 chat+agent：同一个网关可能只对某个模型吐模板；跨群共用一份计数
-   * 会把「别的群偶发一次」也算进来，告警就变成噪音。
-   * 计数是**进程内**的（重启清零，与冷却/配额同一套口径，已登记 KNOWN-ISSUES）。
-   */
-  const residueKey = `${opts.chat.id}:${agent.id}`;
-  const residueHit = !!residue.cut || !!residueRecoverTrace;
-  const residueStreak = streakAfter(residueStreakMap.get(residueKey) ?? 0, residueHit);
-  if (residueHit) residueStreakMap.set(residueKey, residueStreak);
-  else residueStreakMap.delete(residueKey);
-  if (residueStreak === RESIDUE_ALERT_STREAK) {
-    console.warn(
-      `[residue] 连续 ${residueStreak} 次把工具调用当正文 chat=${opts.chat.id} agent=${agent.name}(${agent.id}) marker=${residue.cut?.marker ?? 'recovered'}`,
-    );
-    logResidueAudit({
-      ts: Date.now(),
-      op: 'residue_alert',
-      chatId: opts.chat.id,
-      agentId: agent.id,
-      turnId: msgId,
-      providerId: agent.provider_id,
-      model,
-      streak: residueStreak,
-      ...(residue.cut?.marker ? { marker: residue.cut.marker } : {}),
-    });
-  }
-  if (residueRecoverTrace) {
-    logResidueAudit({
-      ts: Date.now(),
-      op: 'residue_recover',
-      chatId: opts.chat.id,
-      agentId: agent.id,
-      turnId: msgId,
-      providerId: agent.provider_id,
-      model,
-      streak: residueStreak,
-      outcome: residueRecoverTrace.outcome,
-      ...(residueRecoverTrace.reason ? { reason: residueRecoverTrace.reason } : {}),
-      ...(residueRecoverTrace.httpStatus !== undefined ? { httpStatus: residueRecoverTrace.httpStatus } : {}),
-      tools: residueRecoverTrace.tools,
-    });
-  }
+  const { residueStreak } = recordResidueAudit({
+    chatId: opts.chat.id,
+    agent,
+    msgId,
+    model,
+    residueCut: residue.cut,
+    residueRecoverTrace,
+  });
 
   // ★ 落库：即使 error/aborted 也保留已产出的部分
   const isPass = !opts.disablePass && spoken.length === 0 && passLast;
@@ -1060,63 +1070,24 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
         : undefined,
     ...(loopGuard ? { loop_guard: loopGuard } : {}),
   };
-  /**
-   * ★★ v0.21.5：失败也要落进 `body`，而且要带「已经说到哪儿了」。
-   *
-   *   以前失败只在 WS 的 `message_status.reason` 里带一句 message，**没进库**：
-   *   刷新一下、换个窗口、重启服务，就只剩气泡上一句「生成失败」——
-   *   断流断在 1280 字和断在 0 字，事后完全分不出来，用户也没法判断要不要点恢复。
-   */
-  if (error) {
-    /**
-     * ★★ v0.21.5：`chars` 要数**模型真写出来的字**，不是 `body.text` 的长度。
-     *   零输出的失败会在 text 里放一句「（生成失败：CODE …）」当给人看的占位，
-     *   把那句算进去会让「一个字都没出来」显示成「断在第 69 字」，续写按钮还会误开。
-     */
-    const chars = realProducedText({ text }).trim().length;
-    turnMetaBody.error = {
-      code: error.code,
-      message: error.message,
-      ...(error.detail ? { detail: error.detail } : {}),
-      ...(error.note ? { note: error.note } : {}),
-      chars,
-      partial: chars > 0 || undefined,
-    };
-  }
-  /**
-   * ★ v0.19 模型档位留痕：这条回复到底用了哪档、实际哪个模型、为什么回退。
-   *   ★ 只有 alt/回退才值得写；primary 且无回退时不写（与 v0.18.2 的消息体保持一致）。
-   */
-  if (choice.tier === 'alt' || tierFallback || runtimeFallback) {
-    turnMetaBody.tier = {
-      tier: choice.tier,
-      model,
-      ...(tierFallback ? { fallback: tierFallback } : {}),
-      ...(runtimeFallback ? { runtime_fallback: runtimeFallback } : {}),
-      ...(latchedFlag ? { latched: true } : {}),
-      /**
-       * ★ v0.21.9：**生效的思考档**。
-       *   同模型省电档生效时，模型名和主档一模一样 —— 气泡上只有「省电档」三个字，
-       *   用户看不出思考到底降没降。所以把真正发出去的那个值写出来。
-       *   ★ 折回主档时不写（那就是主档的值，写了反而误导）。
-       */
-      ...(useAltReasoning && effectiveReasoning ? { reasoning: effectiveReasoning } : {}),
-    };
-  }
-  /** ★ v0.14.8：被「工具跑完但只给思考」催过一次 —— 留痕，方便断言/排查（不是故障标记） */
-  if (selfHealed) turnMetaBody.self_healed = selfHealed;
-  /**
-   * ★★ v0.21.14：这一轮的识图事实 —— **判据从「带过图」改成「窗口里有图」**。
-   *
-   *   以前是 `if (hasImageTurn && visionPlan)`：图滑出上下文后 `hasImageTurn=false`，
-   *   **整块字段一个字都不写**，连 `dropped[].reason` 都没有。于是「用户记得发过、
-   *   agent 说没拿到、库里图还在」三边都对，花了半小时才查清 —— 这就是那个静默点。
-   *
-   *   新判据 `windowHasImages || outOfContext.length`：
-   *     · 窗口里有图（哪怕只要一个占位）→ 必须写；
-   *     · 本轮发生过重看（`view_image`，§B）→ 也要写：那时 `windowHasImages` 可能是 false。
-   *   阴性对照（验收要照这个写）：**没图的追问不产生任何 `vision` 字段**。
-   */
+  populateTurnMetaAux(turnMetaBody, {
+    text,
+    agentId: agent.id,
+    error,
+    choice,
+    model,
+    tierFallback,
+    runtimeFallback,
+    latchedFlag,
+    useAltReasoning,
+    effectiveReasoning,
+    selfHealed,
+    outcome,
+    forcedPass,
+    trimmedInfo,
+    truncations,
+    badArgCalls,
+  });
   if (windowHasImages || outOfContext.length) {
     const fallbacks = new Set<string>();
     if (visionDecision.fallback) fallbacks.add(visionDecision.fallback);
@@ -1170,108 +1141,39 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     turnMetaBody.vision = base;
   }
   if (videoAudit) turnMetaBody.video = videoAudit;
-  if (outcome) turnMetaBody.turn_outcome = outcome;
-  if (forcedPass) {
-    turnMetaBody.pass_forced = true;
-  }
-  if (trimmedInfo) turnMetaBody.trimmed = trimmedInfo;
-  /**
-   * ★ v0.15.1：把「这一轮被截断」写进库，界面上也标出来。
-   *   ★ 三种情况都要记：
-   *     ① 正文吐到一半被截断（有字但不完整）
-   *     ② 截断导致 tool_call 参数断在半截（本轮最坑的那种）
-   *     ③ 空正文 + 截断（以前会被判成「模型不想说」）
-   */
-  if (truncations.length > 0) {
-    turnMetaBody.truncated = {
-      finish: truncations[0]!.finish,
-      tokens_out: truncations[truncations.length - 1]!.tokensOut || undefined,
-      text_chars: text.length,
-      rounds: truncations[0]!.round,
-      broke_tool_args: badArgCalls.length > 0 || undefined,
+  if (viewVideoState.reviewed.length) {
+    const base = (turnMetaBody.video as Record<string, unknown> | undefined) ?? {
+      mode: turnVideo.cfg.mode,
+      effective: turnVideo.decision.effective,
+      delivery: turnVideo.decision.delivery,
+      videos: 0,
+      keyframes: 0,
+      dropped: [],
+      bytes: 0,
+      base64Bytes: 0,
     };
+    base.reviewed = viewVideoState.reviewed.slice(0, 10);
+    turnMetaBody.video = base;
   }
-  if (badArgCalls.length > 0) turnMetaBody.bad_args = badArgCalls;
-  if (outcome === 'noop_with_trace') {
-    const parts: string[] = [];
-    if (sentFiles.length) parts.push(`发了 ${sentFiles.map((f) => f.name).join('、')}`);
-    if (generatedImages.length) parts.push(`生成了 ${generatedImages.length} 张图片`);
-    if (succeededTools.length) parts.push(`调用了 ${succeededTools.join('、')}`);
-    // ★ v0.14.8：催过一次仍然空 —— 把「催过」写进痕迹，别让人以为没试过
-    turnMetaBody.trace =
-      `这轮没说话，但${parts.join('；')}` +
-      `${budgetExhausted ? '（工具轮数用完，模型还想继续调，已提示它直接回答）' : ''}` +
-      `${selfHealed ? '（已催过一次要正文，模型仍然没给）' : ''}`;
-  } else if (outcome === 'empty_completion') {
-    /**
-     * ★★ v1.3.0：**空回复必须带上「等了多久、吐了多少 token」**。
-     *
-     * 12-03 21:41 那条只写了「模型返回了空内容」，而实际 `latency_ms=163157`、`tokens_out=0`。
-     * 「秒回空」和「跑两分半空」是**完全不同的两种毛病**：
-     *   · 秒回空 → 请求/鉴权/参数层面被拒
-     *   · 两分半空 → 上游接了、跑完了、但什么都没给
-     * 不带这两个数，下次还是分不出来（评审 3/3 要求）。
-     */
-    const spent = `${(latency / 1000).toFixed(1)}s`;
-    const zeroHint = '（等待 ' + spent + '，输出 ' + (usage?.tokens_out ?? 0) + ' token，输入 ' + (usage?.tokens_in ?? 0) + ' token）';
-    turnMetaBody.trace = truncations.length
-      ? `这轮没有产出：输出撞到上限被截断（finish=${truncations[0]!.finish}，tokens_out=${truncations[truncations.length - 1]!.tokensOut}）——不是模型不想说话`
-      : failedTools.length
-        ? `这轮没有产出：工具都失败了（${failedTools.join('、')}）${zeroHint}`
-        : `这轮没有产出：模型返回了空内容${zeroHint}`;
-
-    /**
-     * ★★ v1.3.0：**无闸门，一律写**（评审 3/3 否决了我原来的 30s 闸门）。
-     *
-     *   理由：超时走 `status=error` 根本不进这个分支；空回复本来就少；
-     *   且 compact DTO 会剥掉 `raw_tail`，碰不到 `/messages` 的体积。
-     *   留 30s 闸门反而会漏掉最该存的「30~60s 卡死」，和目标自相矛盾。
-     *
-     * ★ 8 KB 上限在 adapter 侧已经卡死（`DEBUG_MAX_CHARS`），这里不再二次截断。
-     */
-    if (streamDebug) {
-      turnMetaBody.raw_tail = {
-        ...streamDebug,
-        /** 人话摘要放最前，debug 面板第一眼就能看到结论 */
-        summary: describeStreamDebug(streamDebug),
-      };
-    }
-  } else if (outcome === 'pass') {
-    turnMetaBody.trace = forcedPass
-      ? '模型回了 [pass]，但本群 agent_can_pass=false；已按「这轮不说话」折叠。'
-      : '这轮选择不说话';
-  }
-  if (residueRecoverTrace?.outcome === 'downgraded') {
-    const downgradeHint = `残渣恢复回灌被网关拒绝（HTTP ${residueRecoverTrace.httpStatus ?? 400}），已切净留痕，未重试`;
-    turnMetaBody.trace = turnMetaBody.trace ? `${turnMetaBody.trace}（${downgradeHint}）` : downgradeHint;
-  }
-  if (loopState.dailyBudgetExceeded && status === 'done') {
-    const bHint = `日预算已达上限（${loopState.dailyBudgetExceeded.message}，约 ${Math.ceil(loopState.dailyBudgetExceeded.retryAfterMidnightSec / 60)} 分钟后重置），已保留本轮已产出内容并提前结束`;
-    turnMetaBody.trace = turnMetaBody.trace ? `${turnMetaBody.trace}（${bHint}）` : bHint;
-  }
-
-  /**
-   * ★★ v0.22：**内联表情的记账**（`send_sticker` 删掉之后，use 数就靠这里）。
-   *
-   *   为什么要记：`uses` 决定设置页那行「用过 N 次」，也是**没排过序时**模型清单
-   *   固定位（`selectWindowParts` 的 pinned）的依据。删了工具没人记，这个数就永远是 0。
-   *
-   *   ★ 只记 **agent 自己**的正文：用户点面板发的那条走 `/api/stickers/:id/use`，
-   *     已经在 `orchestrator` 记过一次，这里再记就是双份。
-   *   ★ 记账口径**比渲染层宽**（评审三人认下的）：这里只排除「后面紧跟 `(`」的链接，
-   *     代码块里的 `[标签]` 会被多记一次。只影响计数，不影响任何正文或命中。
-   *   ★ 失败 / 中断的轮也记：模型可能已经把表情写出来了，图也在气泡上（正文截断但那段在）。
-   *   ★ 记账失败绝不能拖垮整轮 —— 包在 try 里，只是这次少记一次。
-   */
-  try {
-    const refs = findStickerRefsInText(text, agent.id);
-    if (refs.length > 0) {
-      for (const r of refs) bumpStickerUse(r.id);
-      turnMetaBody.sticker_uses = refs.map((r) => r.label);
-    }
-  } catch {
-    /* 表情库坏了不该影响这一轮的正文落库 */
-  }
+  const traceMeta = buildOutcomeTrace({
+    outcome,
+    forcedPass,
+    sentFiles,
+    generatedImages,
+    succeededTools,
+    failedTools,
+    budgetExhausted,
+    selfHealed,
+    latency,
+    usage,
+    truncations,
+    streamDebug,
+    residueRecoverTrace,
+    dailyBudgetExceeded: loopState.dailyBudgetExceeded,
+    status,
+  });
+  if (traceMeta.trace !== undefined) turnMetaBody.trace = traceMeta.trace;
+  if (traceMeta.raw_tail !== undefined) turnMetaBody.raw_tail = traceMeta.raw_tail;
 
   updateMessageBody(msgId, turnMetaBody as never, finalUsage);
   updateMessageStatus(msgId, finalStatus === 'aborted' ? 'aborted' : finalStatus === 'error' ? 'error' : 'done');
@@ -1348,53 +1250,17 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     if (cur) updateMessageBody(msgId, { ...cur.body, why }, cur.usage);
   }
   notifyExtMessageFinalized(msgId);
-
-  const msg = getMessage(msgId);
-  if (msg) {
-    // ★ 把本轮的上下文统计写进 session.stats_json.ctxLast，debug 面板从那里读
-    const { patchSessionStats } = await import('./repo.js');
-    /**
-     * ★ v0.11：**把静态段的正文也存下来**（截到 6000 字）。
-     *
-     *   以前这里只存 `segments: [{name, tokens}]` —— 有 token 数、没有内容。
-     *   于是「它到底看到了什么」这个问题在 debug 面板里只能看到「static: 312 tokens」，
-     *   而验收里想断言「静态段里是不是新名字」也拿不到东西
-     *   （第一版验收就因此写了条恒假的断言，见 accept-user-profile 的注释）。
-     *
-     *   这不只是给测试开的口子：调试 prompt 的时候，
-     *   能看见真正的静态段是省时间最多的一件事（人设重复注入那种 bug 就是这么看出来的）。
-     */
-    const staticText = ctx.staticText ?? '';
-    patchSessionStats(sessionId, {
-      ctxLast: {
-        msgId,
-        at: Date.now(),
-        segments: ctx.stats,
-        budget: ctx.budget,
-        agentId: agent.id,
-        model,
-        staticText: staticText.slice(0, 6000),
-        /** ★ v0.13.2：每一块的 hash —— 缓存掉了的时候一眼看出是哪段变的 */
-        segmentHashes: ctx.segmentHashes,
-        /**
-         * ★★ 2026-11-26：骨架段（memory + rules）的字数与被砍条数。
-         *   尺子换了对象（只量系统写的提示词），验收要能读到它 —— 见 `context.ts` 的
-         *   `SKELETON_MAX_CHARS` 和 `accept-memory-rules` 里那三条断言。
-         */
-        skeletonChars: ctx.skeletonChars ?? 0,
-        skeletonDropped: ctx.skeletonDropped ?? 0,
-      },
-    });
-    emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(msg)! });
-  }
-  emit({
-    t: 'message_status',
+  emitTurnCompletionAndCtxLast({
     chatId: chat.id,
+    sessionId,
     msgId,
-    status: finalStatus === 'aborted' ? 'aborted' : finalStatus === 'error' ? 'error' : 'done',
-    reason: error?.message,
+    agentId: agent.id,
+    model,
+    ctx,
+    finalStatus,
+    finalUsage,
+    error,
   });
-  emit({ t: 'stream_end', chatId: chat.id, msgId, usage: finalUsage });
 
   const pass = isPass;
   /**
@@ -1420,76 +1286,6 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
     delivered,
     contextStats: { segments: ctx.stats, budget: ctx.budget },
   };
-}
-
-function safeJson(s: string | null | undefined): Record<string, unknown> {
-  if (!s) return {};
-  try {
-    return JSON.parse(s) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-/**
- * ★★ v0.21.14：前 N 个 user turn 的 roundToken —— 图「活几轮」的窗口。
- *
- *   两个都改了，都有实测依据：
- *   ① **加 `sessionId`**：以前按 chat 往回找，新会话 / 分叉的第一轮会把**别的会话**
- *      上一个 user turn 的图算成候选（违背 v0.6.1「新会话从空上下文开始」）。
- *      现状是静默；差集上线后会变成「新会话里冒出旧会话的图占位」——那是新 bug，不是修复。
- *   ② **不用 `lastN(chatId, 30)`**：那是按**消息条数**取的，6 人群聊两三轮就顶爆 30 条，
- *      第三个 user turn 直接被挤丢。实测 14 个活跃会话里 **2 个**已经踩到（≥36 条）。
- *      改成用 SQL 直接按 session 取最近的 user 消息，只受 `LIMIT` 影响、不受条数窗口影响。
- *
- *   @param turns `vision.config.windowTurns`：0 = 只当前轮 / 1 = 再往前一个 / 2 = 再往前两个
- */
-function findPrevUserRoundTokens(chatId: string, currentRoundToken: string, turns: number, sessionId?: string): string[] {
-  const want = Math.max(0, Math.min(2, Math.floor(turns)));
-  if (want === 0) return [];
-  try {
-    const where = ["chat_id = ?", 'deleted = 0', "sender_kind = 'user'", "kind <> 'pass'"];
-    const params: unknown[] = [chatId];
-    if (sessionId) {
-      where.push('session_id = ?');
-      params.push(sessionId);
-    }
-    // ★ 多取一些再按 round_token 去重：同一个 turn 里可能有多条 user 消息（连发）
-    const rows = getDb()
-      .prepare(`SELECT round_token FROM messages WHERE ${where.join(' AND ')} ORDER BY seq DESC LIMIT 200`)
-      .all(...(params as never[])) as { round_token: string | null }[];
-    const out: string[] = [];
-    const seen = new Set<string>();
-    for (const r of rows) {
-      const t = r.round_token;
-      if (!t || t === currentRoundToken || seen.has(t)) continue;
-      seen.add(t);
-      out.push(t);
-      if (out.length >= want) break;
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-/** 粗略成本估算（price 在 models 表里；没配价时返回 0 且账本标 unpriced，面板会提示「未配价」） */
-function estimateCost(
-  tokensIn: number,
-  tokensOut: number,
-  providerId: string | null,
-  modelId: string | null,
-  cached = 0,
-  cacheWrite = 0,
-): number {
-  // ★ v0.6：接上真实价目（元/百万 token）。以前这里直接 return 0 ——
-  //   数据一直在采、面板一直算不出钱，等于「烧不烧钱看不见」。
-  //   没配价时返回 0，但账本里会标 unpriced，不假装是免费。
-  // ★ v0.6.1：把缓存命中的 token 一起传进去分开计价（3S 就是吃 cache 的，
-  //   按普通价算会系统性高估，详见 core/cost.ts 的 costOf 注释）。
-  // ★ v0.19：按**实际模型**算（省电档不能按主档单价记账）。
-  const c = costForCall(providerId, modelId, tokensIn, tokensOut, { cached, cacheWrite });
-  return c ?? 0;
 }
 
 export function newRoundToken(): string {

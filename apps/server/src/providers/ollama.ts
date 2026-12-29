@@ -24,9 +24,11 @@ export function toOllamaMessages(messages: ChatMessage[]): unknown[] {
       const images: string[] = [];
       for (const p of m.content) {
         if (p.type === 'text') texts.push(p.text);
-        else {
+        else if (p.type === 'image_url') {
           const url = p.image_url.url;
           images.push(url.startsWith('data:') ? url.slice(url.indexOf(',') + 1) : url);
+        } else if (p.type === 'video_inline' || p.type === 'video_file_uri') {
+          texts.push('[视频附件：当前协议不支持原生视频直传]');
         }
       }
       return { role: m.role, content: texts.join('\n'), ...(images.length ? { images } : {}) };

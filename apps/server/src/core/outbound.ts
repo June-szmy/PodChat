@@ -32,6 +32,7 @@ export type OutboundPurpose =
   | 'llm_models'
   | 'vision'
   | 'video_vlm'
+  | 'video_upload'
   | 'image_gen'
   | 'web_search'
   | 'web_fetch'

@@ -64,6 +64,8 @@ function convertContentParts(content: string | ContentPart[]): Record<string, un
       } else {
         out.push({ type: 'text', text: '[图片]' });
       }
+    } else if (part.type === 'video_inline' || part.type === 'video_file_uri') {
+      out.push({ type: 'text', text: '[视频附件：当前协议不支持原生视频直传]' });
     }
   }
   return out;

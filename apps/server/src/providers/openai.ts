@@ -58,6 +58,16 @@ export function mergeExtraContent(
   return Object.keys(out).length > 0 ? out : base;
 }
 
+function sanitizeOpenAiContent(content: ChatMessage['content']): unknown {
+  if (!Array.isArray(content)) return content;
+  return content.map((p) => {
+    if (p.type === 'video_inline' || p.type === 'video_file_uri') {
+      return { type: 'text', text: '[视频附件：当前协议不支持原生视频直传]' };
+    }
+    return p;
+  });
+}
+
 export function toApiMessages(messages: ChatMessage[]): unknown[] {
   // 跨 adapter 隔离约束：OpenAI 兼容协议严格忽略 m.providerBlocks，绝不写入请求体
   return messages.map((m) => {
@@ -72,12 +82,12 @@ export function toApiMessages(messages: ChatMessage[]): unknown[] {
        *   以前这条路走不到（没有任何调用方发 `role:'tool'`），现在由
        *   `turn.ts` 在 `caps.nativeToolRole` 为真时发。
        */
-      return { role: 'tool', tool_call_id: m.toolCallId, content: m.content };
+      return { role: 'tool', tool_call_id: m.toolCallId, content: sanitizeOpenAiContent(m.content) };
     }
     if (m.role === 'assistant' && m.toolCalls?.length) {
       return {
         role: 'assistant',
-        content: m.content || null,
+        content: sanitizeOpenAiContent(m.content) || null,
         ...(m.reasoningContent ? { reasoning_content: m.reasoningContent } : {}),
         tool_calls: m.toolCalls.map((c) => {
           const extra = isPlainObject(c.extraContent) && Object.keys(c.extraContent).length > 0 ? c.extraContent : undefined;
@@ -90,8 +100,8 @@ export function toApiMessages(messages: ChatMessage[]): unknown[] {
         }),
       };
     }
-    // ★ v0.21：content 可能是 part 数组（self/both 带原图），原样透传
-    return { role: m.role, content: m.content };
+    // ★ v0.21：content 可能是 part 数组（self/both 带原图），视频 part 降级为文本占位
+    return { role: m.role, content: sanitizeOpenAiContent(m.content) };
   });
 }
 

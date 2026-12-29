@@ -106,10 +106,17 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** v0.21：content 可能是 part 数组（带图），mock 只取文本部分 */
+/** v0.21：content 可能是 part 数组（带图/视频），mock 输出可读回显标记 */
 function contentText(c: string | import('./types.js').ContentPart[]): string {
   if (typeof c === 'string') return c;
-  return c.map((p) => (p.type === 'text' ? p.text : '[图片]')).join('\n');
+  return c
+    .map((p) => {
+      if (p.type === 'text') return p.text;
+      if (p.type === 'video_inline') return '[视频:inline]';
+      if (p.type === 'video_file_uri') return '[视频:uri]';
+      return '[图片]';
+    })
+    .join('\n');
 }
 
 /**
