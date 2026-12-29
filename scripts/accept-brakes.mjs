@@ -14,6 +14,11 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { freePort } from './lib/port.mjs';
+import {
+  isNoNewInfoRepeat,
+  NO_NEW_INFO_JACCARD_THRESHOLD,
+  NO_NEW_INFO_MIN_CHARS,
+} from '../apps/server/src/core/strategy.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DATA = path.join(ROOT, 'tmp', 'brake-data');
@@ -397,6 +402,182 @@ async function main() {
   ok('★ 会话里留了一条预算闸系统提示', !!sysNote, sysNote ? sysNote.body.text.slice(0, 40) : '没找到');
   const prev9 = await api(`/api/chats/${g9.id}/preview-round`, { method: 'POST', body: JSON.stringify({ text: '@someone 试试' }) });
   ok('preview 也能看到 downgraded=true', prev9.body.downgraded === true, String(prev9.body.downgraded));
+
+  // ---------------------------------------------------------------- ⑧ 刹车 1：no_new_info
+  console.log('\n--- ⑧ 刹车 1（no_new_info）：边界 + 首子轮不跨轮误杀 + 接力复读一停到底 ---');
+  await clearMock();
+
+  // ⑧-1 纯函数 isNoNewInfoRepeat 边界
+  const shortTpl = '**A.** 全改对\n\n**B.** 无异议\n\n**C.** 能';
+  const under40 = '一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九'; // 39 字
+  const longA = '关于这次架构评审的核心结论我们已经逐条核对完毕，接口兼容性、数据库迁移方案与回滚预案均不存在阻塞风险，建议按原定排期推进上线。';
+  const longASimilar = '关于这次架构评审的核心结论我们已经逐条核对完毕，接口兼容性、数据库迁移方案与回滚预案均不存在阻塞风险，建议按原定排期直接上线。';
+  const longB = '我从前端渲染性能与日志可观测性角度补充两点：首屏加载时间已经压到三百毫秒以内，关键错误指标也全部接入了实时告警看板。';
+  ok(
+    '★ isNoNewInfoRepeat 常量阈值符合约定（40 / 0.6）',
+    NO_NEW_INFO_MIN_CHARS === 40 && NO_NEW_INFO_JACCARD_THRESHOLD === 0.6,
+    `min=${NO_NEW_INFO_MIN_CHARS}, threshold=${NO_NEW_INFO_JACCARD_THRESHOLD}`,
+  );
+  ok('★ 短模板一模一样不判复读', isNoNewInfoRepeat(shortTpl, shortTpl) === false);
+  ok('★ 去空白不足 40 字一模一样不判复读', under40.length === 39 && isNoNewInfoRepeat(under40, under40) === false, `len=${under40.length}`);
+  ok('★ 去空白 >= 40 字且高度相似判复读', isNoNewInfoRepeat(longA, longASimilar) === true);
+  ok('★ 不同长文本（>= 40 字）不判复读', isNoNewInfoRepeat(longA, longB) === false);
+
+  // ⑧-2 真实评审复现：首子轮不跨轮误杀 / 不连坐后续成员（短模板 + 长段正文）
+  const nA = await makeAgent('评A', `na${Date.now() % 10000}`);
+  const nB = await makeAgent('评B', `nb${Date.now() % 10000}`);
+  const nC = await makeAgent('评C', `nc${Date.now() % 10000}`);
+  ok('建 3 个评审成员 A/B/C', !!nA && !!nB && !!nC);
+  const gReview = await makeChat('评审复现群', [nA.id, nB.id, nC.id], {
+    speak_policy: 'pooled',
+    mention_mode: 'exclusive',
+    pool_size: 3,
+    max_speakers_per_round: 3,
+    gate_mode: 'off',
+    agent_can_pass: false,
+    auto_continue: false,
+    cooldown_max: 0,
+    pool_mode: 'merge',
+  });
+  ok('建 3 人评审群', !!gReview);
+  const mentionAll3 = `@${nA.handle} @${nB.handle} @${nC.handle}`;
+  // 第 1 轮：A 回复极简短模板
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: shortTpl }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'B 第一轮评审通过。' }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'C 第一轮评审通过。' }) });
+  const rRev1 = await api(`/api/chats/${gReview.id}/messages`, { method: 'POST', body: JSON.stringify({ text: `${mentionAll3} 第一轮请表态` }) });
+  await waitRound(gReview.id, rRev1.body.roundToken);
+  // 第 2 轮：A 再次回复完全相同的短模板 → B/C 必须正常完成，0 条 no_new_info 占位
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: shortTpl }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'B 第二轮评审通过。' }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'C 第二轮评审通过。' }) });
+  const rRev2 = await api(`/api/chats/${gReview.id}/messages`, { method: 'POST', body: JSON.stringify({ text: `${mentionAll3} 第二轮请表态` }) });
+  const doneRev2 = await waitRound(gReview.id, rRev2.body.roundToken);
+  const rev2Agents = (doneRev2 ?? []).filter((m) => m.roundToken === rRev2.body.roundToken && m.senderKind === 'agent');
+  const rev2BC = rev2Agents.filter((m) => m.senderId === nB.id || m.senderId === nC.id);
+  const rev2NoNew = rev2Agents.filter((m) => String(m.body?.text ?? '').includes('no_new_info'));
+  ok(
+    '★★ 首子轮跨轮短模板相同不误杀：B、C 均 done 且 0 条 no_new_info 占位',
+    rev2BC.length === 2 && rev2BC.every((m) => m.status === 'done') && rev2NoNew.length === 0,
+    `BC=${rev2BC.map((m) => m.status).join(',')} no_new_info=${rev2NoNew.length}`,
+  );
+  // 第 3 轮与第 4 轮：A 连续两轮发完全相同的长段正文（>= 50 非空白字），首子轮同样不误杀 B、C
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: longA }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'B 第三轮正常补充意见。' }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'C 第三轮正常补充意见。' }) });
+  const rRev3 = await api(`/api/chats/${gReview.id}/messages`, { method: 'POST', body: JSON.stringify({ text: `${mentionAll3} 第三轮长段讨论` }) });
+  await waitRound(gReview.id, rRev3.body.roundToken);
+
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: longA }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'B 第四轮正常补充意见。' }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: 'C 第四轮正常补充意见。' }) });
+  const rRev4 = await api(`/api/chats/${gReview.id}/messages`, { method: 'POST', body: JSON.stringify({ text: `${mentionAll3} 第四轮再次确认` }) });
+  const doneRev4 = await waitRound(gReview.id, rRev4.body.roundToken);
+  const rev4Agents = (doneRev4 ?? []).filter((m) => m.roundToken === rRev4.body.roundToken && m.senderKind === 'agent');
+  const rev4BC = rev4Agents.filter((m) => m.senderId === nB.id || m.senderId === nC.id);
+  const rev4NoNew = rev4Agents.filter((m) => String(m.body?.text ?? '').includes('no_new_info'));
+  ok(
+    '★★ 首子轮跨轮长段正文（>=50字）相同不误杀：B、C 均 done 且 0 条 no_new_info 占位',
+    longA.replace(/\s+/g, '').length >= 50 && rev4BC.length === 2 && rev4BC.every((m) => m.status === 'done') && rev4NoNew.length === 0,
+    `BC=${rev4BC.map((m) => m.status).join(',')} no_new_info=${rev4NoNew.length}`,
+  );
+
+  // ⑧-3 自动接力子轮短表态不误触发
+  await clearMock();
+  const gShortRelay = await makeChat('接力短表态群', [nA.id, nB.id], {
+    speak_policy: 'pooled',
+    pool_size: 2,
+    max_speakers_per_round: 2,
+    gate_mode: 'off',
+    agent_can_pass: false,
+    auto_continue: true,
+    max_speaks_per_agent: 2,
+    maxAutoTurns: 2,
+    max_agent_chain: 10,
+    poolBudget: 10,
+    cooldown_max: 0,
+    pool_mode: 'merge',
+  });
+  for (let i = 0; i < 4; i++) {
+    await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: shortTpl }) });
+  }
+  const rShortRelay = await api(`/api/chats/${gShortRelay.id}/messages`, { method: 'POST', body: JSON.stringify({ text: '接力短表态测试' }) });
+  const doneShortRelay = await waitRound(gShortRelay.id, rShortRelay.body.roundToken);
+  const shortRelayAgents = (doneShortRelay ?? []).filter((m) => m.roundToken === rShortRelay.body.roundToken && m.senderKind === 'agent');
+  const shortRelayNoNew = shortRelayAgents.filter((m) => String(m.body?.text ?? '').includes('no_new_info'));
+  ok(
+    '★★ 自动接力 subRound >= 2 短表态（<40字）相同不触发 no_new_info',
+    shortRelayAgents.length === 4 && shortRelayAgents.every((m) => m.status === 'done') && shortRelayNoNew.length === 0,
+    `count=${shortRelayAgents.length} statuses=${shortRelayAgents.map((m) => m.status).join(',')}`,
+  );
+
+  // ⑧-4 自动接力子轮长段本轮复读一停到底（收束同子轮后续占位 + 终止外层循环 + emit turn_end:no_new_info）
+  await clearMock();
+  const gLongRelay = await makeChat('接力复读刹车群', [nA.id, nB.id], {
+    speak_policy: 'pooled',
+    pool_size: 2,
+    max_speakers_per_round: 2,
+    gate_mode: 'off',
+    agent_can_pass: false,
+    auto_continue: true,
+    max_speaks_per_agent: 3,
+    maxAutoTurns: 5,
+    max_agent_chain: 10,
+    poolBudget: 10,
+    cooldown_max: 0,
+    pool_mode: 'merge',
+  });
+  const wsEvents = [];
+  const ws = new WebSocket(`${BASE.replace('http', 'ws')}/ws`);
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('WS 连接超时')), 5000);
+    ws.addEventListener('open', () => {
+      clearTimeout(t);
+      resolve();
+    });
+    ws.addEventListener('error', (err) => {
+      clearTimeout(t);
+      reject(err);
+    });
+  });
+  ws.addEventListener('message', (ev) => {
+    try {
+      const data = JSON.parse(String(ev.data));
+      if (data.chatId === gLongRelay.id) wsEvents.push(data);
+    } catch {
+      /* ignore */
+    }
+  });
+  // subRound 1：先发言者发 longA，后发言者发 longB；
+  // 因抽签首槽避让（avoidLast），subRound 2 必由同一先发言者打头、后发言者排在后面：
+  // subRound 2 首发言者发 longASimilar（>=50字且与 longA 高度相似）→ 触发 no_new_info 刹车！
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: longA }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: longB }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: longASimilar }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: '不应被调用的后排占位' }) });
+  await api('/api/__mock__/script', { method: 'POST', body: JSON.stringify({ text: '不应进入的第三子轮发言' }) });
+  const rLongRelay = await api(`/api/chats/${gLongRelay.id}/messages`, { method: 'POST', body: JSON.stringify({ text: '接力长段复读测试' }) });
+  const doneLongRelay = await waitRound(gLongRelay.id, rLongRelay.body.roundToken);
+  await sleep(200);
+  ws.close();
+
+  const longRelayAgents = (doneLongRelay ?? []).filter((m) => m.roundToken === rLongRelay.body.roundToken && m.senderKind === 'agent');
+  const abortedPlaceholders = longRelayAgents.filter(
+    (m) => m.status === 'aborted' && m.body?.placeholder === true && String(m.body?.text ?? '').includes('（本轮提前收束：no_new_info）'),
+  );
+  const doneInLongRelay = longRelayAgents.filter((m) => m.status === 'done');
+  const turnEndNoNew = wsEvents.find((e) => e.t === 'turn_end' && e.reason === 'no_new_info');
+  const subRound3Continues = wsEvents.filter((e) => e.t === 'turn_continue' && e.round >= 3);
+  ok(
+    '★★ 接力子轮长段复读收束同子轮后续占位（aborted + placeholder:true + 文案）',
+    abortedPlaceholders.length === 1 && doneInLongRelay.length === 3,
+    `done=${doneInLongRelay.length} abortedPlaceholder=${abortedPlaceholders.length}`,
+  );
+  ok(
+    '★★ 接力子轮复读彻底中止外层 runRound（不进 subRound 3 且收到 turn_end:no_new_info）',
+    !!turnEndNoNew && subRound3Continues.length === 0 && longRelayAgents.length === 4,
+    `turnEnd=${turnEndNoNew?.reason ?? 'none'} sub3=${subRound3Continues.length} totalMsgs=${longRelayAgents.length}`,
+  );
 
   // ---------------------------------------------------------------- 收尾
   s.child.kill('SIGTERM');
