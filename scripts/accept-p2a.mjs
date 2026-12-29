@@ -92,17 +92,17 @@ async function main() {
   const agent = agents[0];
   ok('取到 agent', !!agent, agent?.name);
 
-  // 1) L3 core 三块（★ v0.11：`user` 块删了，见 accept-user-profile ⑤）
+  // 1) L3 core 两块（★ v0.11：`user` 块删了；★ v1.20.2：`persona` 剥离回归 Agent 人设字段）
   const core = await api(`/api/agents/${agent.id}/memories/core`);
   const blocks = core.body.blocks ?? [];
   const names = blocks.map((b) => b.block).join(',');
-  ok('core 三块存在（persona/relation/rules）', blocks.length === 3, names);
+  ok('core 两块存在（relation/rules，不含 persona）', blocks.length === 2 && !blocks.some((b) => b.block === 'persona'), names);
   ok('★ `user` 块已删（v0.11：职责并进用户资料卡 + L2 archival）', !blocks.some((b) => b.block === 'user'), names);
-  ok('persona 标记为用户所有', blocks.find((b) => b.block === 'persona')?.owner === 'user');
+  ok('L3 核心块均归属 agent 可写', blocks.every((b) => b.owner === 'agent'), blocks.map((b) => `${b.block}:${b.owner}`).join(','));
   ok('每个块都有 chars_limit', blocks.every((b) => typeof b.limit === 'number'), JSON.stringify(blocks.map((b) => b.limit)));
   ok(
-    '★ 上限按新口径分配（persona 800 / relation 2500 / rules 1500）',
-    blocks.find((b) => b.block === 'persona')?.limit === 800 &&
+    '★ 上限按新口径分配（relation 2500 / rules 1500，不含 persona）',
+    !blocks.some((b) => b.block === 'persona') &&
       blocks.find((b) => b.block === 'relation')?.limit === 2500 &&
       blocks.find((b) => b.block === 'rules')?.limit === 1500,
     JSON.stringify(Object.fromEntries(blocks.map((b) => [b.block, b.limit]))),
@@ -117,7 +117,7 @@ async function main() {
   const editLong = await api(`/api/agents/${agent.id}`, { method: 'PUT', body: JSON.stringify({ persona: longPersona }) });
   ok('★★ 编辑 agent 时人设 801 字被拒（400）', editLong.status === 400, `status=${editLong.status} ${JSON.stringify(editLong.body).slice(0, 60)}`);
   const coreLong = await api(`/api/agents/${agent.id}/memories/core/persona`, { method: 'PUT', body: JSON.stringify({ text: longPersona }) });
-  ok('★★ core/persona 路径也拦 801 字（以前绕过校验）', coreLong.status === 400, `status=${coreLong.status} ${JSON.stringify(coreLong.body).slice(0, 60)}`);
+  ok('★★ core/persona 路径已退场返 400（v1.20.2 归属 PUT /api/agents/:id）', coreLong.status === 400, `status=${coreLong.status} ${JSON.stringify(coreLong.body).slice(0, 60)}`);
   const relationOver = await api(`/api/agents/${agent.id}/memories/core/relation`, { method: 'PUT', body: JSON.stringify({ text: '关'.repeat(2501) }) });
   ok('★ relation 超 2500 字被拒（400）', relationOver.status === 400, `status=${relationOver.status}`);
   const relationFull = await api(`/api/agents/${agent.id}/memories/core/relation`, { method: 'PUT', body: JSON.stringify({ text: '关'.repeat(2500) }) });
@@ -169,8 +169,8 @@ async function main() {
    *     ② 工具 schema 里连 `persona` 这个选项都没有（模型提不出来）
    *     ③ 被拒之后库里**真的没变**（不是只返回了错误）
    */
-  const beforeCore = await api(`/api/agents/${agent.id}/memories/core`);
-  const beforePersona = String((beforeCore.body.blocks ?? []).find((b) => b.block === 'persona')?.text ?? '');
+  const beforeAgents = await api('/api/agents');
+  const beforePersona = String((beforeAgents.body ?? []).find((a) => a.id === agent.id)?.persona ?? '');
   if (writeCoreBlock) {
     const direct = writeCoreBlock(agent.id, 'persona', '我是另一个完全不同的人（直接打函数）', { by: 'agent' });
     ok('★★ 闸在写入函数上：`writeCoreBlock(by:agent)` 改 persona 也被拒', direct.ok === false && String(direct.error ?? '').includes('persona'), String(direct.error ?? ''));
@@ -192,16 +192,16 @@ async function main() {
     ok('★★ 工具 schema 里块枚举没有 persona', false, '无法加载 tools.ts');
     ok('★ 能写 core 块的工具只有 memory_rethink 一个', false, '');
   }
-  const afterCore = await api(`/api/agents/${agent.id}/memories/core`);
-  const afterPersona = String((afterCore.body.blocks ?? []).find((b) => b.block === 'persona')?.text ?? '');
+  const afterAgents = await api('/api/agents');
+  const afterPersona = String((afterAgents.body ?? []).find((a) => a.id === agent.id)?.persona ?? '');
   ok('★★ 两次被拒之后 persona 真的没变（不是「报错但写了」）', afterPersona === beforePersona && afterPersona.length > 0, `${beforePersona.length} → ${afterPersona.length} 字`);
 
-  // ★ 另一半：用户改得动（不然「只有用户能改」可能其实是「谁都不能改」）
+  // ★ 另一半：用户改得动（v1.20.2 起经 PUT /api/agents/:id 更新人设）
   const userPersona = `${beforePersona.slice(0, 20)}（v0.13.5 验收改过一次 ${Date.now() % 10000}）`;
-  const wPersona = await api(`/api/agents/${agent.id}/memories/core/persona`, { method: 'PUT', body: JSON.stringify({ text: userPersona }) });
-  ok('★★ 用户改 persona：接口 200', wPersona.status === 200, `status=${wPersona.status}`);
-  const coreAfterUser = await api(`/api/agents/${agent.id}/memories/core`);
-  ok('★★ 而且真的读得回来（不是写进了没人读的表）', String((coreAfterUser.body.blocks ?? []).find((b) => b.block === 'persona')?.text ?? '') === userPersona, '');
+  const wPersona = await api(`/api/agents/${agent.id}`, { method: 'PUT', body: JSON.stringify({ persona: userPersona }) });
+  ok('★★ 用户改 persona：PUT /api/agents/:id 接口 200', wPersona.status === 200, `status=${wPersona.status}`);
+  const agentsAfterUser = await api('/api/agents');
+  ok('★★ 而且真的读得回来（不是写进了没人读的表）', String((agentsAfterUser.body ?? []).find((a) => a.id === agent.id)?.persona ?? '') === userPersona, '');
 
   // 5) 写入记忆 + 双路检索
   //    ★ 以前这里靠「原文 + 第 N 号测试样本」后缀来绕过查重 —— 2026-11-20 加了含入率判重之后

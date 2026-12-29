@@ -22,6 +22,12 @@ import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
 import { DEFAULT_VISION, INLINE_PER_TURN_MIN, INLINE_PER_TURN_MAX } from '../apps/server/src/core/vision.ts';
 import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
 import { DEFAULT_DAILY_BUDGET } from '../apps/server/src/core/daily-budget.ts';
+import {
+  CORE_LIMIT_DEFAULTS,
+  CORE_LIMIT_PERSONA_MIN,
+  CORE_LIMIT_SINGLE_MAX,
+  CORE_LIMIT_TOTAL_MAX,
+} from '../apps/server/src/core/core-limits.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'docs', 'reference', 'CONFIG.md');
@@ -36,6 +42,7 @@ const F = {
   vision: 'apps/server/src/core/vision.ts',
   imagegen: 'apps/server/src/core/imagegen.ts',
   dailyBudget: 'apps/server/src/core/daily-budget.ts',
+  coreLimits: 'apps/server/src/core/core-limits.ts',
 };
 
 /** 会话规则里**有数值夹取**的键：范围由 `normalizeRules` 实测（-999999 / 999999 各喂一次取边界）。 */
@@ -293,6 +300,12 @@ export function buildDoc() {
       `${F.dailyBudget}:${blockKeyLine(F.dailyBudget, 'export const DEFAULT_DAILY_BUDGET', key)}`,
     ]);
   }
+  globalRows.push([
+    'memory.core_limits',
+    show(CORE_LIMIT_DEFAULTS),
+    `persona ${CORE_LIMIT_PERSONA_MIN}..${CORE_LIMIT_SINGLE_MAX}，relation/rules 0..${CORE_LIMIT_SINGLE_MAX}，总和 <= ${CORE_LIMIT_TOTAL_MAX}`,
+    `${F.coreLimits}:${lineNo(F.coreLimits, 'export const CORE_LIMIT_DEFAULTS')}；校验 ${F.coreLimits}:${lineNo(F.coreLimits, 'export function validateCoreLimits')}`,
+  ]);
 
   // ---------------------------------------------------------------- ③ 环境变量
   const envRows = [...env.entries()]

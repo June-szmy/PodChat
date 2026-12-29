@@ -109,7 +109,7 @@ console.log('--- ① 静态段必须教「怎么用记忆」（以前只有文�
   ok('★★ 提到了 memory_insert（什么时候记）', /memory_insert/.test(staticText), '');
   ok('★★ 提到了 memory_search 查重', /memory_search/.test(staticText), '');
   ok('★★ 提到了 L3 的 relation / rules 只有自己能写', /relation/.test(staticText) && /rules/.test(staticText) && /只有你自己能写/.test(staticText), '');
-  ok('★★ 明确说「还空着就写一版」（否则 L3 永远空）', /memory_rethink/.test(staticText) && /空着/.test(staticText), '');
+  ok('★★ 删去旧催写句，改为「不复述」防重指引', /memory_rethink/.test(staticText) && !/空着就用/.test(staticText) && /不复述/.test(staticText), '');
   ok('★★ 说了不许记流水账', /流水账/.test(staticText), '');
   /**
    * ★★ 2026-11-26（六月拍板「先只量 memory + rules」）：**尺子换了对象**。
@@ -189,7 +189,7 @@ console.log('\n--- ② 空着的 L3 块写得进去（工具不是摆设）---')
   const ownBlocks = blocks.filter((b) => b.block === 'relation' || b.block === 'rules');
   const emptyBefore = ownBlocks.length === 2 && ownBlocks.every((b) => !String(b.text ?? '').trim());
   ok('新建 agent 的 relation / rules 一开始是空的（这就是吉米奈/小克的现状）', emptyBefore, JSON.stringify(blocks.map((b) => [b.block, String(b.text ?? '').length])).slice(0, 140));
-  ok('三个块都在（persona / relation / rules）', blocks.length === 3, `${blocks.length} 块`);
+  ok('两个 L3 核心块都在（relation / rules，不含 persona）', blocks.length === 2 && !blocks.some((b) => b.block === 'persona'), `${blocks.length} 块`);
 
   // 走 agent 自己的路：memory_rethink（这才是「L3 空着就写一版」那条提示对应的工具）
   await enqueue([

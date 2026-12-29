@@ -219,10 +219,10 @@ async function main() {
     // 三层用量条
     ok('★ 三层用量：L1 有消息条数与 token', typeof why.tiers?.l1?.messages === 'number' && typeof why.tiers?.l1?.tokens === 'number', `L1 ${why.tiers?.l1?.messages} 条 / ${why.tiers?.l1?.tokens} token`);
     ok('★ 三层用量：L2 有字数与 token', typeof why.tiers?.l2?.chars === 'number' && typeof why.tiers?.l2?.tokens === 'number', `L2 ${why.tiers?.l2?.chars} 字 / ${why.tiers?.l2?.tokens} token`);
-    ok('★ 三层用量：L3 三块都有 chars/limit', Array.isArray(why.tiers?.l3) && why.tiers.l3.length === 3 && why.tiers.l3.every((b) => typeof b.chars === 'number' && typeof b.limit === 'number'), (why.tiers?.l3 ?? []).map((b) => `${b.block}:${b.chars}/${b.limit}`).join(' '));
+    ok('★ 三层用量：L3 两块都有 chars/limit（relation / rules）', Array.isArray(why.tiers?.l3) && why.tiers.l3.length === 2 && why.tiers.l3.every((b) => typeof b.chars === 'number' && typeof b.limit === 'number'), (why.tiers?.l3 ?? []).map((b) => `${b.block}:${b.chars}/${b.limit}`).join(' '));
     ok('★ 三层用量里没有 user 块了（v0.11 删了）', !(why.tiers?.l3 ?? []).some((b) => b.block === 'user'), (why.tiers?.l3 ?? []).map((b) => b.block).join(','));
     ok('★ 三层用量：archival 有「命中/总数」', typeof why.tiers?.archival?.injected === 'number' && typeof why.tiers?.archival?.total === 'number', `命中 ${why.tiers?.archival?.injected} / 共 ${why.tiers?.archival?.total}`);
-    ok('L3 persona 块字数是真实人设长度（不是 0）', (why.tiers?.l3 ?? []).find((b) => b.block === 'persona')?.chars > 0);
+    ok('L3 用量不再包含 persona（v1.20.2 归属静态段 ## 人设）', !(why.tiers?.l3 ?? []).some((b) => b.block === 'persona'), (why.tiers?.l3 ?? []).map((b) => b.block).join(','));
 
     // 命中记忆的分数分解
     const mems = why.memories ?? [];

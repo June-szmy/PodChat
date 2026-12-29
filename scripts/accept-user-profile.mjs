@@ -202,7 +202,7 @@ async function main() {
    *   正确验法：`<persona` 这个 XML 标签**一次都不该出现**（persona 只走 `## 人设` 那一段）。
    */
   ok('★★ 静态段里不该有 `<persona>` 块（它只该走 `## 人设` 那一段）', !seg.includes('<persona'), `出现 ${(seg.match(/<persona/g) ?? []).length} 次`);
-  ok('★ 静态段里 `## 人设` 恰好一次', (seg.match(/## 人设/g) ?? []).length === 1, `出现 ${(seg.match(/## 人设/g) ?? []).length} 次`);
+  ok('★ 静态段里 `## 人设` 标题恰好一次', (seg.match(/^## 人设$/gm) ?? []).length === 1, `出现 ${(seg.match(/^## 人设$/gm) ?? []).length} 次`);
   ok('★ `memory_blocks` 里没有 `<user ` 块了（v0.11 删了）', !seg.includes('<user '), '');
 
   // 导出 md 里的署名也该是新名字
@@ -216,11 +216,11 @@ async function main() {
   const coreAPI = await api(`/api/agents/${a1.id}/memories/core`);
   const blocks = coreAPI.body?.blocks ?? [];
   ok('★ core 接口不再回 `user` 块（v0.11 删了）', !blocks.some((b) => b.block === 'user'), blocks.map((b) => b.block).join(','));
-  ok('core 接口仍有 persona / relation / rules 三块', blocks.length === 3, blocks.map((b) => b.block).join(','));
+  ok('core 接口仅返回 relation / rules 两块（不含 persona）', blocks.length === 2 && !blocks.some((b) => b.block === 'persona'), blocks.map((b) => b.block).join(','));
   const limits = Object.fromEntries(blocks.map((b) => [b.block, b.limit]));
   ok(
-    '★ 上限按新口径：persona 800 / relation 2500 / rules 1500',
-    limits.persona === 800 && limits.relation === 2500 && limits.rules === 1500,
+    '★ 上限按新口径：relation 2500 / rules 1500（不含 persona）',
+    limits.persona === undefined && limits.relation === 2500 && limits.rules === 1500,
     JSON.stringify(limits),
   );
 

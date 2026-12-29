@@ -256,6 +256,8 @@ export const SUITES = [
   { name: 'v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁）', file: 'scripts/accept-image-gen.mjs', tsx: true },
   // ★ v1.20.1（会话段交互精简、已归档段查看拦截与安全删除）：单一状态机三态防串段 / 已归档拦截文案与取消归档直入 / DELETE /api/sessions/:id 与零Schema seq_floor 防回退 / 四道段级并发守卫 / 双入口二次确认（by 知鱼）
   { name: 'v1.20.1 会话段交互精简与安全删除（三态resolveSendSessionId防串段 / preview与retry归档拦截 / DELETE事务清理与账本记忆留存 / seq_floor防回退与纯净maxSeq / 段级并发零误刹 / 纯函数行为实测与双入口接线）', file: 'scripts/accept-session-ux-delete.mjs', tsx: true },
+  // ★ v1.20.2（L3 记忆分类重组、去重治理与可调字数上限，20 项）：persona 剥离 6 处收口 / memory.core_limits 8000 硬顶与原子事务并发 409 / 单块 0 禁用与降限超长存量护栏 / 删催写与检索段排除 L3_core / 写入后 trigram 软去重 / 动态 buildMemoryTools 与两笔历史小债 / 前端纯函数与 UI 接线（by 知鱼）
+  { name: 'v1.20.2 L3 记忆分类重组、去重治理与可调字数上限（20 项：persona 剥离收口 / core-limits 8000 硬顶与原子并发 / 0 禁用与降限存量护栏 / 防重组合拳与 trigram 软去重 / 动态 21 工具与回滚 FTS·L3 层级修复 / 前端纯函数与 UI 接线）', file: 'scripts/accept-l3-memory-reorg.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

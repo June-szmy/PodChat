@@ -24,6 +24,7 @@ import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
 import { DEFAULT_VISION } from '../apps/server/src/core/vision.ts';
 import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
 import { DEFAULT_DAILY_BUDGET } from '../apps/server/src/core/daily-budget.ts';
+import { CORE_LIMIT_DEFAULTS } from '../apps/server/src/core/core-limits.ts';
 import { buildDoc } from './gen-config-doc.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -285,6 +286,7 @@ const envMap = byKey(envRows);
     ...Object.entries(DEFAULT_VISION).map(([k, v]) => [`vision.config.${k}`, v]),
     ...Object.entries(DEFAULT_IMAGEGEN).map(([k, v]) => [`imagegen.config.${k}`, v]),
     ...Object.entries(DEFAULT_DAILY_BUDGET).map(([k, v]) => [`budget.daily.${k}`, v]),
+    ['memory.core_limits', CORE_LIMIT_DEFAULTS],
   ];
   const globalRows = sectionRows('②') ?? [];
   const errors = [];

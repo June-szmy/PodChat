@@ -1,17 +1,11 @@
 {
-  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明 + v1.20.0 批 3 新增 ImageGenCard / DailyBudgetCard 共 2 个声明；旧 47 条逐条仍查。",
-  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0 + ImageGenCard.tsx / DailyBudgetCard.tsx @ v1.20.0",
+  "note": "v1.9.1 拆前 47 个顶层声明 + v1.12.0 R3b 新增 ProxyFields.tsx 的 6 个声明 + v1.20.0 批 3 新增 ImageGenCard / DailyBudgetCard 共 2 个声明 + v1.20.2 移除 PERSONA_LIMIT、新增 CoreLimitsCard（净计仍为 55 个）。",
+  "source": "Settings.tsx @ v1.9.1（2026-12-11 拆分前）+ components/settings/ProxyFields.tsx @ v1.12.0 + ImageGenCard.tsx / DailyBudgetCard.tsx @ v1.20.0 + CoreLimitsCard（移除 PERSONA_LIMIT）@ v1.20.2",
   "total": 55,
   "decls": [
     {
       "name": "Tab",
       "kind": "type",
-      "exported": false,
-      "async": false
-    },
-    {
-      "name": "PERSONA_LIMIT",
-      "kind": "const",
       "exported": false,
       "async": false
     },
@@ -329,6 +323,12 @@
     },
     {
       "name": "DailyBudgetCard",
+      "kind": "function",
+      "exported": true,
+      "async": false
+    },
+    {
+      "name": "CoreLimitsCard",
       "kind": "function",
       "exported": true,
       "async": false

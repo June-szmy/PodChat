@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MEMORY_TOOLS } from '../apps/server/src/core/tools.ts';
 import { writeCoreBlock, readCoreBlocks, CORE_BLOCKS } from '../apps/server/src/core/memory.ts';
+import { CORE_LIMIT_DEFAULTS } from '../apps/server/src/core/core-limits.ts';
 import { insertAgent } from '../apps/server/src/core/repo.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -50,7 +51,7 @@ check('A6 描述比旧版长（旧版没有任何字数）', desc.length > 110, 
 // ================================================================ B. 三段上限
 console.log('\n=== B. 三段上限各自生效（800 / 2500 / 1500）===');
 const limits = Object.fromEntries(CORE_BLOCKS.map((d) => [d.block, d.limit]));
-check('B1 persona 上限 800', limits.persona === 800, String(limits.persona));
+check('B1 persona 默认上限 800（归属 CORE_LIMIT_DEFAULTS）', CORE_LIMIT_DEFAULTS.persona === 800, String(CORE_LIMIT_DEFAULTS.persona));
 check('B2 relation 上限 2500', limits.relation === 2500, String(limits.relation));
 check('B3 rules 上限 1500', limits.rules === 1500, String(limits.rules));
 
