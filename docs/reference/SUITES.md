@@ -173,5 +173,6 @@
 | v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁） | 32 | `scripts/accept-image-gen.mjs` |
 | v1.20.1 会话段交互精简与安全删除（三态resolveSendSessionId防串段 / preview与retry归档拦截 / DELETE事务清理与账本记忆留存 / seq_floor防回退与纯净maxSeq / 段级并发零误刹 / 纯函数行为实测与双入口接线） | 18 | `scripts/accept-session-ux-delete.mjs` |
 | v1.20.2 L3 记忆分类重组、去重治理与可调字数上限（20 项：persona 剥离收口 / core-limits 8000 硬顶与原子并发 / 0 禁用与降限存量护栏 / 防重组合拳与 trigram 软去重 / 动态 21 工具与回滚 FTS·L3 层级修复 / 前端纯函数与 UI 接线） | 20 | `scripts/accept-l3-memory-reorg.mjs` |
+| v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 24 | `scripts/accept-tool-loop-guard.mjs` |
 
-**合计：166 套 / 5167 项**
+**合计：167 套 / 5191 项**

@@ -19,34 +19,34 @@
 
 | 键 | 默认值 | 夹取范围 | 真源位置 |
 | --- | --- | --- | --- |
-| speak_policy | mention | 无 | apps/server/src/core/types.ts:556 |
-| mention_mode | exclusive | 无 | apps/server/src/core/types.ts:557 |
-| pool_window | 10 | 1..200 | apps/server/src/core/types.ts:558；夹取 apps/server/src/core/brakes.ts:16 |
-| pool_size | 2 | 1..8 | apps/server/src/core/types.ts:559；夹取 apps/server/src/core/brakes.ts:15 |
-| pool_mode | once | 无 | apps/server/src/core/types.ts:560 |
-| agent_can_pass | true | 无 | apps/server/src/core/types.ts:561 |
-| gate_mode | llm | 无 | apps/server/src/core/types.ts:562 |
-| summary_mode | inherit | 无 | apps/server/src/core/types.ts:563 |
-| rules_mode | custom | 无 | apps/server/src/core/types.ts:564 |
-| min_speakers | 0 | 0..5 | apps/server/src/core/types.ts:565；夹取 apps/server/src/core/brakes.ts:32 |
-| max_speakers_per_round | 5 | 1..10 | apps/server/src/core/types.ts:566；夹取 apps/server/src/core/brakes.ts:17 |
-| max_speaks_per_agent | 1 | 1..5 | apps/server/src/core/types.ts:568；夹取 apps/server/src/core/brakes.ts:28 |
-| max_agent_chain | 2 | 0..10 | apps/server/src/core/types.ts:569；夹取 apps/server/src/core/brakes.ts:29 |
-| maxAutoTurns | 6 | 1..50 | apps/server/src/core/types.ts:570；夹取 apps/server/src/core/brakes.ts:30 |
-| poolBudget | 3 | 1..10 | apps/server/src/core/types.ts:571；夹取 apps/server/src/core/brakes.ts:31 |
-| round_seed | 0 | 无 | apps/server/src/core/types.ts:572 |
-| auto_continue | true | 无 | apps/server/src/core/types.ts:573 |
-| cooldown_seconds | 30 | 0..3600 | apps/server/src/core/types.ts:574；夹取 apps/server/src/core/brakes.ts:33 |
-| cooldown_max | 2 | 0..50 | apps/server/src/core/types.ts:575；夹取 apps/server/src/core/brakes.ts:34 |
-| cooldown_scope | continue | 无 | apps/server/src/core/types.ts:576 |
-| budget_max_tokens | 0 | 无 | apps/server/src/core/types.ts:577 |
-| budget_max_cost | 0 | 无 | apps/server/src/core/types.ts:578 |
-| safe_mode | false | 无 | apps/server/src/core/types.ts:580 |
-| safe_mode_until | null | 无 | apps/server/src/core/types.ts:581 |
-| safe_mode_reason | '' | 无 | apps/server/src/core/types.ts:582 |
-| safe_mode_at | null | 无 | apps/server/src/core/types.ts:583 |
-| model_tier | primary | 无 | apps/server/src/core/types.ts:585 |
-| external_admin | false | 无 | apps/server/src/core/types.ts:597 |
+| speak_policy | mention | 无 | apps/server/src/core/types.ts:565 |
+| mention_mode | exclusive | 无 | apps/server/src/core/types.ts:566 |
+| pool_window | 10 | 1..200 | apps/server/src/core/types.ts:567；夹取 apps/server/src/core/brakes.ts:16 |
+| pool_size | 2 | 1..8 | apps/server/src/core/types.ts:568；夹取 apps/server/src/core/brakes.ts:15 |
+| pool_mode | once | 无 | apps/server/src/core/types.ts:569 |
+| agent_can_pass | true | 无 | apps/server/src/core/types.ts:570 |
+| gate_mode | llm | 无 | apps/server/src/core/types.ts:571 |
+| summary_mode | inherit | 无 | apps/server/src/core/types.ts:572 |
+| rules_mode | custom | 无 | apps/server/src/core/types.ts:573 |
+| min_speakers | 0 | 0..5 | apps/server/src/core/types.ts:574；夹取 apps/server/src/core/brakes.ts:32 |
+| max_speakers_per_round | 5 | 1..10 | apps/server/src/core/types.ts:575；夹取 apps/server/src/core/brakes.ts:17 |
+| max_speaks_per_agent | 1 | 1..5 | apps/server/src/core/types.ts:577；夹取 apps/server/src/core/brakes.ts:28 |
+| max_agent_chain | 2 | 0..10 | apps/server/src/core/types.ts:578；夹取 apps/server/src/core/brakes.ts:29 |
+| maxAutoTurns | 6 | 1..50 | apps/server/src/core/types.ts:579；夹取 apps/server/src/core/brakes.ts:30 |
+| poolBudget | 3 | 1..10 | apps/server/src/core/types.ts:580；夹取 apps/server/src/core/brakes.ts:31 |
+| round_seed | 0 | 无 | apps/server/src/core/types.ts:581 |
+| auto_continue | true | 无 | apps/server/src/core/types.ts:582 |
+| cooldown_seconds | 30 | 0..3600 | apps/server/src/core/types.ts:583；夹取 apps/server/src/core/brakes.ts:33 |
+| cooldown_max | 2 | 0..50 | apps/server/src/core/types.ts:584；夹取 apps/server/src/core/brakes.ts:34 |
+| cooldown_scope | continue | 无 | apps/server/src/core/types.ts:585 |
+| budget_max_tokens | 0 | 无 | apps/server/src/core/types.ts:586 |
+| budget_max_cost | 0 | 无 | apps/server/src/core/types.ts:587 |
+| safe_mode | false | 无 | apps/server/src/core/types.ts:589 |
+| safe_mode_until | null | 无 | apps/server/src/core/types.ts:590 |
+| safe_mode_reason | '' | 无 | apps/server/src/core/types.ts:591 |
+| safe_mode_at | null | 无 | apps/server/src/core/types.ts:592 |
+| model_tier | primary | 无 | apps/server/src/core/types.ts:594 |
+| external_admin | false | 无 | apps/server/src/core/types.ts:606 |
 
 ## ② 全局设置（settings 表，38 键）
 
