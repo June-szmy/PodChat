@@ -44,14 +44,23 @@ import {
   waitForVideoQueueIdle,
 } from '../apps/server/src/core/video.ts';
 import {
+  HARD_INLINE_VIDEO_BASE64_CAP,
   applyTurnVideo,
+  base64BytesOf,
   collectWindowVideos,
   diffOutOfContextVideos,
+  downgradeInlineVideosToKeyframes,
+  maxInlineVideoBase64Bytes,
   outOfContextVideoPlaceholder,
   planInlineVideos,
   prepareTurnVideo,
+  refreshInjectedVideoFileUris,
   subsampleKeyframes,
 } from '../apps/server/src/core/videoinline.ts';
+import { isPayloadTooLargeError } from '../apps/server/src/core/loop-guard.ts';
+import { runToolLoop } from '../apps/server/src/core/turn/tool-loop.ts';
+import { TurnBudget } from '../apps/server/src/core/files.ts';
+import { readVisionConfig } from '../apps/server/src/core/vision.ts';
 import {
   VIDEO_TOOLS,
   isVideoTool,
@@ -80,6 +89,7 @@ import { feedVideoSniff, writeBlob } from '../apps/server/src/media/upload.ts';
 import { buildFastify } from '../apps/server/src/api/app.ts';
 import { registerCostRoutes } from '../apps/server/src/api/routes/cost.ts';
 import { registerFilesRoutes } from '../apps/server/src/api/routes/files.ts';
+import { registerSystemRoutes } from '../apps/server/src/api/routes/system.ts';
 import { registerVisionRoutes } from '../apps/server/src/api/routes/vision.ts';
 import { renderMessageText } from '../apps/server/src/core/context.ts';
 import {
@@ -351,6 +361,7 @@ async function main() {
   registerFilesRoutes(app, deps);
   registerVisionRoutes(app, deps);
   registerCostRoutes(app, deps);
+  registerSystemRoutes(app, deps);
 
   // 初始化主隔离库 + 解锁密钥环
   getDb();
@@ -596,8 +607,9 @@ async function main() {
       const invalidPayloads = [
         { mode: 'turbo', windowTurns: 2 },
         { maxUploadBytes: 1 * 1024 * 1024, mode: 'vlm' },
-        { maxUploadBytes: 500 * 1024 * 1024, mode: 'vlm' },
-        { inlineVideosPerTurn: 5, mode: 'both' },
+        { maxUploadBytes: 501 * 1024 * 1024, mode: 'vlm' },
+        { inlineVideosPerTurn: 21, mode: 'both' },
+        { windowTurns: 6, mode: 'self' },
       ];
       for (const bad of invalidPayloads) {
         const res = await api('/api/video', { method: 'PUT', body: JSON.stringify(bad) });
@@ -1811,9 +1823,9 @@ async function main() {
         `missing anti-hallucination headerNote: ${planFull.videos[0].headerNote}`,
       );
 
-      // ② 同轮已占 11 MiB 图片 base64（余 1,048,576 B；3 * 349,528 = 1,048,584 超墙 8 B）→ 严格抽疏 M = 2 帧 [1.5, 16.5]
-      const IMG_11M = 11 * 1024 * 1024;
-      const REM_1M = 12 * 1024 * 1024 - IMG_11M; // 1,048,576 B
+      // ② 同轮已占 63 MiB 图片 base64（余 1,048,576 B；3 * 349,528 = 1,048,584 超墙 8 B）→ 严格抽疏 M = 2 帧 [1.5, 16.5]
+      const IMG_63M = 63 * 1024 * 1024;
+      const REM_1M = 64 * 1024 * 1024 - IMG_63M; // 1,048,576 B
       const directSub = subsampleKeyframes(keyframes, REM_1M);
       assert(
         directSub.length === 2 && directSub[0].tsSec === 1.5 && directSub[1].tsSec === 16.5,
@@ -1826,7 +1838,7 @@ async function main() {
         agentId: 'ag_d02',
         decision,
         cfg: { ...DEFAULT_VIDEO, mode: 'self' },
-        existingImageBase64Bytes: IMG_11M,
+        existingImageBase64Bytes: IMG_63M,
       });
       assert(planTight.videos.length === 1, 'tight plan expected 1 video');
       const vTight = planTight.videos[0];
@@ -1838,7 +1850,7 @@ async function main() {
         `tight keyframes mismatch: ${JSON.stringify(vTight.keyframes.map((k) => k.tsSec))}`,
       );
       assert(vTight.base64Bytes === 699_056, `expected added base64 699056, got ${vTight.base64Bytes}`);
-      assert(IMG_11M + planTight.base64Bytes <= 12 * 1024 * 1024, 'exceeded shared 12 MiB wall');
+      assert(IMG_63M + planTight.base64Bytes <= 64 * 1024 * 1024, 'exceeded shared 64 MiB wall');
       assert(vTight.headerNote.includes('2/6'), `headerNote must indicate 2/6 frames: ${vTight.headerNote}`);
     });
 
@@ -2380,15 +2392,15 @@ async function main() {
         `second inspect must hit dedup with zero injection: ${JSON.stringify(r2)}`,
       );
 
-      // ② 预占共享 viewState.injectedBytes 至 11.5 MiB（余 524,288 B，仅容 1 帧 349,528 B）→ 抽疏不破 12 MiB 墙
-      const WALL = 12 * 1024 * 1024;
-      const sharedImg = newViewImageState(Math.round(11.5 * 1024 * 1024));
+      // ② 预占共享 viewState.injectedBytes 至 63.5 MiB（余 524,288 B，仅容 1 帧 349,528 B）→ 抽疏不破 64 MiB 墙
+      const WALL = 64 * 1024 * 1024;
+      const sharedImg = newViewImageState(Math.round(63.5 * 1024 * 1024));
       const state2 = newViewVideoState({ sharedImageState: sharedImg });
       const rTight = await runVideoTool({ message_id: m.id, video_index: 0, action: 'inspect' }, { chatId: chat.id, sessionId: sess.id, decision, cfg, state: state2 });
-      assert(rTight.ok && rTight.result.mode === 'keyframes', `11.5MiB tight inspect should subsample 1 frame: ${JSON.stringify(rTight.result)}`);
+      assert(rTight.ok && rTight.result.mode === 'keyframes', `63.5MiB tight inspect should subsample 1 frame: ${JSON.stringify(rTight.result)}`);
       const imgPartsTight = (rTight.injectParts ?? []).filter((p) => p.type === 'image_url');
       assert(imgPartsTight.length === 1, `expected 1 subsampled frame in 0.5MiB remaining, got ${imgPartsTight.length}`);
-      assert(sharedImg.injectedBytes <= WALL, `breached shared 12 MiB wall: ${sharedImg.injectedBytes} > ${WALL}`);
+      assert(sharedImg.injectedBytes <= WALL, `breached shared 64 MiB wall: ${sharedImg.injectedBytes} > ${WALL}`);
 
       // ③ 剩余空间不足 1 帧且无 VLM → 拒收 over_bytes，不破墙
       const sharedFull = newViewImageState(WALL - 1024);
@@ -2663,6 +2675,765 @@ async function main() {
         timeout: 15_000,
       });
     });
+
+    // ================================================================ N 组（v1.22.3 批 2 强断言）
+
+    await runCase('V-N1', '内联动态墙校验（18 MiB 不再被旧 20 MiB 墙误杀 + 160 MiB 硬保护顶拦住）', async () => {
+      assert(HARD_INLINE_VIDEO_BASE64_CAP === 160 * 1024 * 1024, `HARD_INLINE_VIDEO_BASE64_CAP expected 160 MiB, got ${HARD_INLINE_VIDEO_BASE64_CAP}`);
+
+      const cfg20 = { ...DEFAULT_VIDEO, mode: 'self', inlineMaxBytes: 20 * 1024 * 1024, inlineVideosPerTurn: 1 };
+      const cap20 = maxInlineVideoBase64Bytes(cfg20);
+      assert(
+        cap20 === base64BytesOf(20 * 1024 * 1024) && cap20 > 20 * 1024 * 1024,
+        `cap20 mismatch: ${cap20}`,
+      );
+
+      // 多段超大配置受 160 MiB 硬顶封顶
+      const cfg100x2 = { ...DEFAULT_VIDEO, mode: 'self', inlineMaxBytes: 100 * 1024 * 1024, inlineVideosPerTurn: 2, maxUploadBytes: 500 * 1024 * 1024 };
+      assert(
+        maxInlineVideoBase64Bytes(cfg100x2) === HARD_INLINE_VIDEO_BASE64_CAP,
+        `expected cap clamped to HARD_INLINE_VIDEO_BASE64_CAP, got ${maxInlineVideoBase64Bytes(cfg100x2)}`,
+      );
+
+      // 1) videoinline planInlineVideos：18 MiB 原视频（base64 = 24 MiB > 旧 20 MiB 墙）在 inlineMaxBytes=20 MiB 下成功走 native inline
+      const nativeDec = {
+        effective: 'self',
+        delivery: 'native',
+        fallback: null,
+        capable: true,
+        nativeCapable: true,
+        keyframeCapable: true,
+      };
+      const fakeMsg18 = {
+        id: 'msg_vn1_18m',
+        chat_id: 'chat_vn1',
+        session_id: 'sess_vn1',
+        seq: 1,
+        sender_kind: 'user',
+        sender_id: 'user:june',
+        kind: 'video',
+        status: 'done',
+        round_token: 'rt_vn1',
+        created_at: Date.now(),
+        body: {
+          text: '18m video',
+          attachments: [
+            {
+              blob: 'aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000aaaa0000',
+              name: 'clip-18m.mp4',
+              mime: 'video/mp4',
+              size: 18 * 1024 * 1024,
+              video: true,
+              keyframes: [],
+            },
+          ],
+        },
+      };
+      const plan18 = planInlineVideos({
+        picked: [fakeMsg18],
+        roundTokens: ['rt_vn1'],
+        agentId: 'ag_vn1',
+        decision: nativeDec,
+        cfg: cfg20,
+      });
+      assert(
+        plan18.videos.length === 1 && plan18.videos[0].delivery === 'native' && plan18.videos[0].nativeMode === 'inline',
+        `18 MiB video should be native inline under 20 MiB config, got ${JSON.stringify(plan18.videos)}`,
+      );
+
+      // 2) 累计超过 160 MiB 硬顶时，第 2 段 100 MiB 视频不得走 inline
+      const fakeMsg200 = {
+        ...fakeMsg18,
+        id: 'msg_vn1_200m',
+        body: {
+          text: 'two 100m videos',
+          attachments: [
+            {
+              blob: 'bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000bbbb0000',
+              name: 'clip-a.mp4',
+              mime: 'video/mp4',
+              size: 100 * 1024 * 1024,
+              video: true,
+              keyframes: [],
+            },
+            {
+              blob: 'cccc0000cccc0000cccc0000cccc0000cccc0000cccc0000cccc0000cccc0000',
+              name: 'clip-b.mp4',
+              mime: 'video/mp4',
+              size: 100 * 1024 * 1024,
+              video: true,
+              keyframes: [],
+            },
+          ],
+        },
+      };
+      const planHardCap = planInlineVideos({
+        picked: [fakeMsg200],
+        roundTokens: ['rt_vn1'],
+        agentId: 'ag_vn1',
+        decision: nativeDec,
+        cfg: cfg100x2,
+      });
+      assert(
+        planHardCap.videos.length === 2 &&
+          planHardCap.videos[0].nativeMode === 'inline' &&
+          planHardCap.videos[1].nativeMode === 'file_uri',
+        `second 100 MiB video must be blocked by 160 MiB hard cap, got ${JSON.stringify(planHardCap.videos.map((v) => v.nativeMode))}`,
+      );
+
+      // 3) viewvideo 端到端动态墙验证：预置已用 19 MiB base64，再读真实 2 MiB 视频（累计 21.67 MiB > 旧 20 MiB 墙，<= 26.67 MiB 动态墙）应通过；预置接近 160 MiB 硬顶则拦住
+      const vn1Chat = repo.insertChat({ kind: 'group', title: 'vn1-chat', members: [] });
+      const vn1Sess = repo.activeSession(vn1Chat.id);
+      const vid2mBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(2 * 1024 * 1024 - 24, 0x33)]);
+      const vid2mHash = writeBlob(vid2mBuf, '.mp4', 'blobs');
+      const kfHash = writeBlob(PNG_1X1, '.png', 'blobs');
+      const vn1Msg = repo.appendMessage({
+        chatId: vn1Chat.id,
+        sessionId: vn1Sess.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        body: {
+          text: 'viewvideo dynamic cap',
+          attachments: [
+            {
+              blob: vid2mHash,
+              name: 'two-mib.mp4',
+              mime: 'video/mp4',
+              size: vid2mBuf.length,
+              video: true,
+              keyframes: [{ blob: kfHash, tsSec: 1, mime: 'image/png', size: PNG_1X1.length }],
+            },
+          ],
+        },
+      });
+
+      const vvStateOk = newViewVideoState({ existingVideoInlineB64: 19 * 1024 * 1024 });
+      const vvOk = await runVideoTool(
+        { message_id: vn1Msg.id, action: 'inspect' },
+        {
+          chatId: vn1Chat.id,
+          sessionId: vn1Sess.id,
+          decision: nativeDec,
+          cfg: cfg20,
+          providerCfg: { id: 'p_vn1', kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiKey: 'k' },
+          state: vvStateOk,
+        },
+      );
+      assert(
+        vvOk.ok && vvOk.result.mode === 'native_inline' && vvStateOk.injectedInlineVideos.length === 1,
+        `viewvideo dynamic wall should allow 19+2.67 MiB <= 26.67 MiB, got ${JSON.stringify(vvOk.result)}`,
+      );
+
+      const vvStateHard = newViewVideoState({ existingVideoInlineB64: HARD_INLINE_VIDEO_BASE64_CAP - 1024 });
+      const vvHard = await runVideoTool(
+        { message_id: vn1Msg.id, action: 'inspect' },
+        {
+          chatId: vn1Chat.id,
+          sessionId: vn1Sess.id,
+          decision: nativeDec,
+          cfg: cfg100x2,
+          providerCfg: { id: 'p_vn1_vtx', kind: 'gemini', baseUrl: 'https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/google', apiKey: 'k' },
+          state: vvStateHard,
+        },
+      );
+      assert(
+        vvHard.ok && vvHard.result.mode === 'keyframes' && vvStateHard.injectedInlineVideos.length === 0,
+        `viewvideo must reject native_inline when exceeding HARD_INLINE_VIDEO_BASE64_CAP, got ${JSON.stringify(vvHard.result)}`,
+      );
+    });
+
+    await runCase('V-N2', 'Vertex AI 端点超内联阈值 0 ms 短路 Files API（0 次命中 /upload/v1beta/files）直退关键帧', async () => {
+      let uploadHits = 0;
+      const fakeVertex = await startLocalServer(async (req, res) => {
+        if ((req.url ?? '').includes('files') || (req.url ?? '').includes('upload')) {
+          uploadHits += 1;
+        }
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'should never be called' } }));
+      });
+      try {
+        const vertexBaseUrl = `http://127.0.0.1:${fakeVertex.port}/v1beta1/projects/p/locations/global/publishers/google`;
+        const vertexProv = { id: 'prov_vn2_vertex', kind: 'gemini', baseUrl: vertexBaseUrl, apiKey: 'k-vtx' };
+
+        const smallVidBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(64 * 1024, 0x44)]);
+        const vidHash = writeBlob(smallVidBuf, '.mp4', 'blobs');
+        const kfHash = writeBlob(PNG_1X1, '.png', 'blobs');
+        const vidPath = path.join(dirs.blobs, `${vidHash}.mp4`);
+
+        // 1) ensureGeminiFileUri 直接 0 ms 拒收，不发任何请求
+        let caughtCode = '';
+        const t0 = Date.now();
+        try {
+          await ensureGeminiFileUri({
+            cfg: vertexProv,
+            blobHash: vidHash,
+            blobPath: vidPath,
+            mime: 'video/mp4',
+            bytes: smallVidBuf.length,
+          });
+        } catch (err) {
+          caughtCode = err?.code ?? '';
+        }
+        const elapsed = Date.now() - t0;
+        assert(caughtCode === 'FILES_API_UNSUPPORTED', `expected FILES_API_UNSUPPORTED, got ${caughtCode}`);
+        assert(uploadHits === 0, `expected 0 uploadHits after direct ensureGeminiFileUri, got ${uploadHits}`);
+        assert(elapsed < 1000, `expected 0ms short-circuit, took ${elapsed}ms`);
+
+        // 2) view_video 与 videoinline 超内联阈值走 Vertex AI：0 次请求，直接退关键帧且带清晰说明
+        const vn2Chat = repo.insertChat({ kind: 'group', title: 'vn2-chat', members: [] });
+        const vn2Sess = repo.activeSession(vn2Chat.id);
+        const vn2Msg = repo.appendMessage({
+          chatId: vn2Chat.id,
+          sessionId: vn2Sess.id,
+          senderKind: 'user',
+          senderId: 'user:june',
+          kind: 'video',
+          status: 'done',
+          roundToken: 'rt_vn2',
+          body: {
+            text: '看这段超内联阈值的视频',
+            attachments: [
+              {
+                blob: vidHash,
+                name: 'over-threshold.mp4',
+                mime: 'video/mp4',
+                size: smallVidBuf.length,
+                video: true,
+                durationSec: 10,
+                keyframes: [
+                  { blob: kfHash, tsSec: 1.5, mime: 'image/png', size: PNG_1X1.length },
+                  { blob: kfHash, tsSec: 5.0, mime: 'image/png', size: PNG_1X1.length },
+                ],
+              },
+            ],
+          },
+        });
+        const cfgSmallInline = { ...DEFAULT_VIDEO, mode: 'self', inlineMaxBytes: 16 * 1024, maxUploadBytes: 50 * 1024 * 1024 };
+        const nativeDec = {
+          effective: 'self',
+          delivery: 'native',
+          fallback: null,
+          capable: true,
+          nativeCapable: true,
+          keyframeCapable: true,
+        };
+
+        const vvRes = await runVideoTool(
+          { message_id: vn2Msg.id, action: 'inspect' },
+          {
+            chatId: vn2Chat.id,
+            sessionId: vn2Sess.id,
+            decision: nativeDec,
+            cfg: cfgSmallInline,
+            providerCfg: vertexProv,
+            state: newViewVideoState(),
+          },
+        );
+        assert(
+          vvRes.ok &&
+            vvRes.result.mode === 'keyframes' &&
+            String(vvRes.result.text ?? '').includes('Vertex AI') &&
+            String(vvRes.result.text ?? '').includes('Files API'),
+          `view_video vertex fallback unexpected: ${JSON.stringify(vvRes.result)}`,
+        );
+        assert(uploadHits === 0, `view_video hit Files API ${uploadHits} times on Vertex AI`);
+
+        const turnVideoCtx = {
+          active: true,
+          cfg: cfgSmallInline,
+          decision: nativeDec,
+          agentId: 'ag_vn2',
+          roundTokens: ['rt_vn2'],
+          windowVideos: [],
+          outOfContext: [],
+          plan: null,
+          base64Bytes: 0,
+          nativeInlineBase64Bytes: 0,
+          injectedFileUris: [],
+          injectedInlineVideos: [],
+          reserveTokens: 0,
+        };
+        const ctxMsgs = [
+          { role: 'system', content: 'sys' },
+          { role: 'user', content: '看这段超内联阈值的视频' },
+        ];
+        await applyTurnVideo({ picked: [vn2Msg], messages: ctxMsgs }, turnVideoCtx, 0, {
+          providerCfg: vertexProv,
+        });
+        const userParts = Array.isArray(ctxMsgs[1].content) ? ctxMsgs[1].content : [];
+        const hasImg = userParts.some((p) => p.type === 'image_url');
+        const hasFileUri = userParts.some((p) => p.type === 'video_file_uri');
+        const texts = userParts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+        assert(
+          hasImg && !hasFileUri && texts.includes('Vertex AI') && texts.includes('Files API'),
+          `applyTurnVideo vertex fallback unexpected: hasImg=${hasImg} hasFileUri=${hasFileUri} texts=${texts}`,
+        );
+        assert(uploadHits === 0, `applyTurnVideo hit Files API ${uploadHits} times on Vertex AI`);
+      } finally {
+        await fakeVertex.close();
+      }
+    });
+
+    await runCase('V-N5', 'refreshInjectedVideoFileUris 同时覆盖挂在 role:tool mediaParts 上的 video_file_uri', async () => {
+      let uploadCalls = 0;
+      const fakeFilesSrv = await startLocalServer(async (req, res) => {
+        const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && !u.searchParams.get('upload_id')) {
+          uploadCalls += 1;
+          await readReqBody(req);
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'x-goog-upload-url': `http://127.0.0.1:${fakeFilesSrv.port}/upload/v1beta/files?upload_id=vn5_${uploadCalls}`,
+          });
+          res.end('{}');
+          return;
+        }
+        if (req.method === 'POST' && u.pathname === '/upload/v1beta/files' && (u.searchParams.get('upload_id') ?? '').startsWith('vn5_')) {
+          await readReqBody(req);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              file: {
+                name: `files/vn5_${uploadCalls}`,
+                uri: `https://generativelanguage.googleapis.com/v1beta/files/refreshed-vn5-${uploadCalls}`,
+                state: 'ACTIVE',
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end('not found');
+      });
+      try {
+        const vidBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(1024, 0x55)]);
+        const vidHash = 'vn5_blob_00000000000000000000000000000000000000000000000000000001';
+        const vidPath = path.join(DATA, 'vn5-sample.mp4');
+        fs.writeFileSync(vidPath, vidBuf);
+        const provCfg = {
+          id: 'prov_vn5',
+          kind: 'gemini',
+          baseUrl: `${fakeFilesSrv.baseUrl}/v1beta`,
+          apiKey: 'k-vn5',
+        };
+        const oldUri = 'https://generativelanguage.googleapis.com/v1beta/files/expired-vn5';
+        const messages = [
+          {
+            role: 'tool',
+            toolCallId: 'call_vn5',
+            content: 'ok',
+            mediaParts: [
+              { type: 'text', text: 'note' },
+              { type: 'video_file_uri', mime: 'video/mp4', fileUri: oldUri },
+            ],
+          },
+        ];
+        const uris = [
+          {
+            blobHash: vidHash,
+            blobPath: vidPath,
+            mime: 'video/mp4',
+            bytes: vidBuf.length,
+            displayName: 'vn5.mp4',
+            fileUri: oldUri,
+          },
+        ];
+        const refreshed = await refreshInjectedVideoFileUris({
+          messages,
+          uris,
+          providerCfg: provCfg,
+          timeoutMs: 10_000,
+        });
+        assert(refreshed === true, 'refreshInjectedVideoFileUris should return true');
+        assert(
+          messages[0].mediaParts[1].fileUri === 'https://generativelanguage.googleapis.com/v1beta/files/refreshed-vn5-1',
+          `mediaParts fileUri not refreshed: ${messages[0].mediaParts[1].fileUri}`,
+        );
+        assert(uploadCalls === 1, `expected 1 upload call, got ${uploadCalls}`);
+      } finally {
+        await fakeFilesSrv.close();
+      }
+    });
+
+    await runCase('V-N6', 'D3 降级闭环（413 / payload 400 剥离 video_inline 退关键帧单次重发不重跑工具 + 500/无关 400 阴性对照）', async () => {
+      // 1) isPayloadTooLargeError 纯函数矩阵
+      assert(isPayloadTooLargeError(413, 'Request Entity Too Large') === true, '413 must match');
+      assert(isPayloadTooLargeError(400, 'Request payload size exceeds the limit: 20971520 bytes.') === true, '400 payload size must match');
+      assert(isPayloadTooLargeError(400, 'context_length_exceeded: prompt too long') === false, 'context_length must NOT match');
+      assert(isPayloadTooLargeError(400, 'Invalid API key provided') === false, 'unrelated 400 must NOT match');
+      assert(isPayloadTooLargeError(500, 'Request payload size exceeds the limit') === false, '500 must NOT match');
+
+      // 2) 准备真实视频 + 2 帧关键帧消息
+      const vn6Chat = repo.insertChat({ kind: 'group', title: 'vn6-chat', members: [] });
+      const vn6Sess = repo.activeSession(vn6Chat.id);
+      const vn6VidBuf = Buffer.concat([makeMp4Header('isom', ['isom', 'mp41']), Buffer.alloc(4096, 0x66)]);
+      const vn6VidHash = writeBlob(vn6VidBuf, '.mp4', 'blobs');
+      const vn6Kf1 = writeBlob(PNG_1X1, '.png', 'blobs');
+      const vn6Kf2 = writeBlob(Buffer.concat([PNG_1X1, Buffer.from('k2')]), '.png', 'blobs');
+      const vn6Msg = repo.appendMessage({
+        chatId: vn6Chat.id,
+        sessionId: vn6Sess.id,
+        senderKind: 'user',
+        senderId: 'user:june',
+        kind: 'video',
+        status: 'done',
+        body: {
+          text: '请看这段视频',
+          attachments: [
+            {
+              blob: vn6VidHash,
+              name: 'd3-clip.mp4',
+              mime: 'video/mp4',
+              size: vn6VidBuf.length,
+              video: true,
+              durationSec: 6,
+              keyframes: [
+                { blob: vn6Kf1, tsSec: 1.0, mime: 'image/png', size: PNG_1X1.length },
+                { blob: vn6Kf2, tsSec: 4.0, mime: 'image/png', size: PNG_1X1.length + 2 },
+              ],
+            },
+          ],
+        },
+      });
+
+      const sendSse = (res, chunks) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+        for (const c of chunks) res.write(`data: ${JSON.stringify(c)}\n\n`);
+        res.end();
+      };
+
+      let mode = '413';
+      let reqCount = 0;
+      const seenBodies = [];
+      const fakeGem = await startLocalServer(async (req, res) => {
+        const raw = (await readReqBody(req)).toString('utf8');
+        const body = raw ? JSON.parse(raw) : {};
+        seenBodies.push(body);
+        reqCount += 1;
+
+        if (reqCount === 1) {
+          sendSse(res, [
+            {
+              modelVersion: 'gemini-4-neon',
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [
+                      {
+                        functionCall: { id: 'fc_vn6', name: 'view_video', args: { message_id: vn6Msg.id, action: 'inspect' } },
+                        thoughtSignature: 'sig_vn6',
+                      },
+                    ],
+                  },
+                  finishReason: 'STOP',
+                },
+              ],
+            },
+          ]);
+          return;
+        }
+
+        if (reqCount === 2) {
+          if (mode === '413') {
+            res.writeHead(413, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 413, message: 'Request Entity Too Large' } }));
+            return;
+          }
+          if (mode === '400_payload') {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Request payload size exceeds the limit: 20971520 bytes.' } }));
+            return;
+          }
+          if (mode === '500') {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 500, message: 'Internal Server Error' } }));
+            return;
+          }
+          if (mode === '400_unrelated') {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Invalid parameter foo' } }));
+            return;
+          }
+        }
+
+        sendSse(res, [
+          {
+            modelVersion: 'gemini-4-neon',
+            candidates: [
+              {
+                content: { role: 'model', parts: [{ text: `降级关键帧重试成功(${mode})` }] },
+                finishReason: 'STOP',
+              },
+            ],
+          },
+        ]);
+      });
+
+      try {
+        const provRow = {
+          id: 'prov_vn6',
+          kind: 'gemini',
+          baseUrl: `http://127.0.0.1:${fakeGem.port}/v1beta`,
+          apiKey: 'k-vn6',
+        };
+        const ag = repo.insertAgent({
+          name: 'VN6Agent',
+          persona: 'test',
+          provider_id: null,
+          model_id: 'gemini-4-neon',
+        });
+        const nativeDec = {
+          effective: 'self',
+          delivery: 'native',
+          fallback: null,
+          capable: true,
+          nativeCapable: true,
+          keyframeCapable: true,
+        };
+
+        const runOnce = async (testMode) => {
+          mode = testMode;
+          reqCount = 0;
+          seenBodies.length = 0;
+          const viewState = newViewImageState(0);
+          const viewVideoState = newViewVideoState({ sharedImageState: viewState });
+          const state = {
+            ctx: {
+              picked: [],
+              messages: [{ role: 'user', content: '看这段视频' }],
+              stats: { segments: [], budget: { total: 32000, used: 0, ratio: 0 } },
+            },
+            model: 'gemini-4-neon',
+            caps: gemini.capabilities,
+            requestParams: {},
+            folded: false,
+            latchedFlag: false,
+            runtimeFallback: null,
+            visionPrepareFailed: 0,
+            visionRejectDetail: null,
+            text: '',
+            pendingToolsBeforeFirst: [],
+            reasoning: '',
+            thoughtAll: '',
+            usage: null,
+            streamDebug: null,
+            toolRound: 0,
+            budgetExhausted: false,
+            selfHealed: false,
+            spoken: [],
+            spokenBreaks: [],
+            toolsAfterSegment: [],
+            toolEffects: [],
+            hopUsages: [],
+            truncations: [],
+            badArgCalls: [],
+            reviewed: [],
+            sentFiles: [],
+            generatedImages: [],
+            chatLeases: [],
+          };
+          const deps = {
+            opts: {
+              chat: vn6Chat,
+              agent: ag,
+              sessionId: vn6Sess.id,
+              roundToken: `rt_vn6_${testMode}`,
+              triggerText: '看这段视频',
+              msgId: `msg_vn6_${testMode}`,
+              brakeEpoch: 0,
+            },
+            chat: vn6Chat,
+            agent: ag,
+            sessionId: vn6Sess.id,
+            roundToken: `rt_vn6_${testMode}`,
+            msgId: `msg_vn6_${testMode}`,
+            adapter: gemini,
+            providerRow: provRow,
+            choice: { tier: 'main', providerId: provRow.id, modelId: 'gemini-4-neon' },
+            altKey: '',
+            params: {},
+            toolMode: 'native',
+            toolsForNative: VIDEO_TOOLS,
+            useNativeToolRole: true,
+            baseToolRounds: 4,
+            fileBudget: new TurnBudget(),
+            handoff: { push: () => {} },
+            searchBudget: { used: 0, max: 3 },
+            hasImageTurn: false,
+            visionCfg: readVisionConfig(),
+            visionDecision: { effective: 'self', fallback: null, capable: true },
+            visionPlan: null,
+            viewState,
+            inContextImages: new Set(),
+            videoDecision: nativeDec,
+            viewVideoState,
+            inContextVideos: new Set(),
+            controller: new AbortController(),
+            buildCtx: () => state.ctx,
+            markTurn: () => {},
+          };
+          await runToolLoop(deps, state);
+          return { state, viewVideoState, reqCount, seenBodies: [...seenBodies] };
+        };
+
+        // 正向 1：HTTP 413 触发降级退关键帧并单次重发成功，view_video 仅执行 1 次
+        const r413 = await runOnce('413');
+        assert(r413.reqCount === 3, `413 expected 3 HTTP calls, got ${r413.reqCount}`);
+        assert(r413.viewVideoState.reviewed.length === 1, `view_video must execute only once, got ${r413.viewVideoState.reviewed.length}`);
+        assert(r413.state.text.includes('降级关键帧重试成功(413)'), `413 unexpected text: ${r413.state.text}`);
+        const hop2FrParts = r413.seenBodies[1]?.contents?.[2]?.parts?.[0]?.functionResponse?.parts ?? [];
+        const hop3Fr = r413.seenBodies[2]?.contents?.[2]?.parts?.[0]?.functionResponse;
+        const hop3FrParts = hop3Fr?.parts ?? [];
+        assert(
+          hop2FrParts.some((p) => p?.inlineData?.mimeType === 'video/mp4'),
+          `hop 2 must contain video/mp4 inlineData: ${JSON.stringify(hop2FrParts)}`,
+        );
+        assert(
+          !hop3FrParts.some((p) => p?.inlineData?.mimeType === 'video/mp4') &&
+            hop3FrParts.filter((p) => p?.inlineData?.mimeType === 'image/png').length === 2 &&
+            String(hop3Fr?.response?.mediaNote ?? '').includes('建议调小内联阈值'),
+          `hop 3 must strip video_inline and send 2 keyframes + note: ${JSON.stringify(hop3Fr)}`,
+        );
+
+        // 正向 2：HTTP 400 payload size 超限同样触发降级成功
+        const r400p = await runOnce('400_payload');
+        assert(r400p.reqCount === 3 && r400p.viewVideoState.reviewed.length === 1, `400_payload retry mismatch: reqs=${r400p.reqCount}`);
+        assert(r400p.state.text.includes('降级关键帧重试成功(400_payload)'), `400_payload unexpected text: ${r400p.state.text}`);
+
+        // 阴性对照 1：HTTP 500 不触发降级重试
+        let threw500 = false;
+        try {
+          await runOnce('500');
+        } catch {
+          threw500 = true;
+        }
+        assert(threw500 && reqCount === 2, `HTTP 500 must NOT trigger video_inline downgrade: threw=${threw500} reqCount=${reqCount}`);
+
+        // 阴性对照 2：无关 HTTP 400 不触发降级重试
+        let threw400 = false;
+        try {
+          await runOnce('400_unrelated');
+        } catch {
+          threw400 = true;
+        }
+        assert(threw400 && reqCount === 2, `unrelated 400 must NOT trigger video_inline downgrade: threw=${threw400} reqCount=${reqCount}`);
+
+        // 直接调用 downgradeInlineVideosToKeyframes 验证无关键帧兜底文本
+        const noKfMsgs = [{ role: 'user', content: [{ type: 'video_inline', mime: 'video/mp4', data: 'AAAA' }] }];
+        const dRes = downgradeInlineVideosToKeyframes({ messages: noKfMsgs });
+        assert(
+          dRes.stripped === 1 &&
+            dRes.replacedWithKeyframes === 0 &&
+            noKfMsgs[0].content[0].type === 'text' &&
+            noKfMsgs[0].content[0].text.includes('建议调小内联阈值'),
+          `no-keyframe downgrade fallback mismatch: ${JSON.stringify({ dRes, noKfMsgs })}`,
+        );
+      } finally {
+        await fakeGem.close();
+      }
+    });
+
+    await runCase('V-N3', '视频新上限接受校验 + files.ts 复用 readVideoConfig().maxUploadBytes 动态生效', async () => {
+      const putMax = await api('/api/video', {
+        method: 'PUT',
+        body: JSON.stringify({
+          maxUploadBytes: 500 * 1024 * 1024,
+          inlineMaxBytes: 100 * 1024 * 1024,
+          inlineVideosPerTurn: 20,
+          windowTurns: 5,
+          keyframeCount: 32,
+          keyframeMaxBytes: 2048 * 1024,
+          maxPerTurn: 30,
+          timeoutMs: 600_000,
+          maxTokens: 8192,
+        }),
+      });
+      assert(putMax.status === 200 && putMax.body?.ok === true, `max bounds PUT failed: ${putMax.status} ${putMax.raw}`);
+      const g = await api('/api/video');
+      assert(
+        g.body.config.maxUploadBytes === 500 * 1024 * 1024 &&
+          g.body.config.inlineMaxBytes === 100 * 1024 * 1024 &&
+          g.body.config.inlineVideosPerTurn === 20 &&
+          g.body.config.windowTurns === 5 &&
+          g.body.config.keyframeCount === 32 &&
+          g.body.config.keyframeMaxBytes === 2048 * 1024 &&
+          g.body.config.maxPerTurn === 30 &&
+          g.body.config.timeoutMs === 600_000 &&
+          g.body.config.maxTokens === 8192,
+        `max bounds not persisted: ${JSON.stringify(g.body.config)}`,
+      );
+      assert(
+        g.body.limits.maxUploadBytesMax === 500 * 1024 * 1024 &&
+          g.body.limits.inlineMaxBytesMax === 100 * 1024 * 1024 &&
+          g.body.limits.inlineVideosPerTurnMax === 20 &&
+          g.body.limits.windowTurnsAllowed.join(',') === '0,1,2,3,4,5' &&
+          g.body.limits.keyframeCountMax === 32 &&
+          g.body.limits.keyframeMaxBytesMax === 2048 * 1024 &&
+          g.body.limits.maxPerTurnMax === 30 &&
+          g.body.limits.timeoutMsMax === 600_000 &&
+          g.body.limits.maxTokensMax === 8192,
+        `limits mismatch: ${JSON.stringify(g.body.limits)}`,
+      );
+
+      // files.ts 源码必须复用 readVideoConfig，不得保留旧硬编码上限
+      const filesSrc = fs.readFileSync(path.join(ROOT, 'apps/server/src/api/routes/files.ts'), 'utf8');
+      assert(!filesSrc.includes('VIDEO_UPLOAD_MAX_BYTES') && filesSrc.includes('readVideoConfig'), 'files.ts must reuse readVideoConfig');
+
+      // 动态阈值：设 10 MiB → 11 MiB 拒 413；设 20 MiB → 11 MiB 通过 200
+      const head = makeMp4Header('isom', ['isom', 'mp42']);
+      const chunk256K = Buffer.alloc(256 * 1024, 0x55);
+      const chunks11M = [head, Buffer.alloc(256 * 1024 - head.length, 0x55)];
+      for (let i = 1; i < 44; i++) chunks11M.push(chunk256K); // 11 MiB
+      const SIZE_11M = 11 * 1024 * 1024;
+
+      await api('/api/video', { method: 'PUT', body: JSON.stringify({ maxUploadBytes: 10 * 1024 * 1024 }) });
+      const rReject = await streamUpload({ urlPath: '/api/upload/video?name=vn3-11m.mp4', contentType: 'video/mp4', chunks: chunks11M, chunked: true });
+      assert(rReject.status === 413, `11MiB under 10MiB cap expected 413, got ${rReject.status}`);
+
+      await api('/api/video', { method: 'PUT', body: JSON.stringify({ maxUploadBytes: 20 * 1024 * 1024 }) });
+      const rAllow = await streamUpload({ urlPath: '/api/upload/video?name=vn3-11m.mp4', contentType: 'video/mp4', chunks: chunks11M, totalLength: SIZE_11M });
+      assert(rAllow.status === 200 && rAllow.body?.ok === true, `11MiB under 20MiB cap expected 200, got ${rAllow.status} ${rAllow.raw}`);
+
+      await api('/api/video', { method: 'PUT', body: JSON.stringify({ ...DEFAULT_VIDEO }) });
+    });
+
+    await runCase('V-N4', 'GET /api/bootstrap.videoExtract 透传 + Composer/videoExtract/VideoCard 源码联动', async () => {
+      await api('/api/video', {
+        method: 'PUT',
+        body: JSON.stringify({ maxUploadBytes: 200 * 1024 * 1024, keyframeCount: 24, keyframeMaxBytes: 1024 * 1024 }),
+      });
+      const boot = await api('/api/bootstrap');
+      assert(
+        boot.status === 200 &&
+          boot.body?.videoExtract?.maxUploadBytes === 200 * 1024 * 1024 &&
+          boot.body?.videoExtract?.keyframeCount === 24 &&
+          boot.body?.videoExtract?.keyframeMaxBytes === 1024 * 1024,
+        `bootstrap.videoExtract mismatch: ${JSON.stringify(boot.body?.videoExtract)}`,
+      );
+      await api('/api/video', { method: 'PUT', body: JSON.stringify({ ...DEFAULT_VIDEO }) });
+
+      const composerSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/Composer.tsx'), 'utf8');
+      const extractSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/lib/videoExtract.ts'), 'utf8');
+      const videoCardSrc = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/settings/VideoCard.tsx'), 'utf8');
+      assert(
+        composerSrc.includes('const MAX_ATTACH = 20;') &&
+          composerSrc.includes('s.videoExtract') &&
+          composerSrc.includes('keyframeCount: videoExtract.keyframeCount') &&
+          composerSrc.includes('keyframeMaxBytes: videoExtract.keyframeMaxBytes'),
+        'Composer.tsx missing MAX_ATTACH=20 or videoExtract pass-through',
+      );
+      assert(
+        extractSrc.includes('MAX_FRAME_EDGE = 1536') &&
+          extractSrc.includes('FALLBACK_FRAME_EDGE = 1024') &&
+          extractSrc.includes('Math.min(32,') &&
+          extractSrc.includes('Math.min(60_000, Math.max(15_000, keyframeCount * 2_500))'),
+        'videoExtract.ts missing 1536/1024/32/dynamic timeout updates',
+      );
+      assert(videoCardSrc.includes('setVideoExtract('), 'VideoCard.tsx must sync videoExtract to store after save');
+    });
   } finally {
     resetInFlightForTest();
     setVideoVlmRunnerForTest(null);
@@ -2682,7 +3453,7 @@ async function main() {
 
   const pass = results.filter((r) => r.pass).length;
   console.log(`\n视频理解：${pass}/${results.length} 通过`);
-  process.exitCode = pass === results.length && results.length === 28 ? 0 : 1;
+  process.exitCode = pass === results.length && results.length === 34 ? 0 : 1;
 }
 
 await main();

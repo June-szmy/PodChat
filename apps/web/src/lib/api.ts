@@ -1231,7 +1231,20 @@ export const api = {
       ready: boolean;
       cache: { entries: number; hits: number; cost: number };
       defaultPrompt: string;
-      limits: { inlinePerTurnMin: number; inlinePerTurnMax: number; maxImageBytes: number; maxTotalBytes: number; degradedDescribe: number };
+      limits: {
+        inlinePerTurnMin: number;
+        inlinePerTurnMax: number;
+        maxImageBytes: number;
+        maxTotalBytes: number;
+        degradedDescribe: number;
+        maxPerTurnMin: number;
+        maxPerTurnMax: number;
+        windowTurnsAllowed: readonly number[];
+        maxTokensMin: number;
+        maxTokensMax: number;
+        timeoutMsMin: number;
+        timeoutMsMax: number;
+      };
       modes: ('off' | 'vlm' | 'self' | 'both')[];
     }>('/api/vision'),
   /** ★ v0.21 切档预检：会回退的 agent 清单 */

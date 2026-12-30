@@ -67,6 +67,7 @@ import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWir
 import { BIO_MAX_BYTES, NAME_MAX_BYTES, readUserProfile, writeUserProfile } from '../../core/user.js';
 import { readPrefs, writePrefs, type Prefs } from '../../core/prefs.js';
 import { readCoreLimitsRecord } from '../../core/core-limits.js';
+import { readVideoConfig } from '../../core/video.js';
 import { readFx as readCostFx } from '../../core/cost.js';
 import { backupDb } from '../../core/backup.js';
 import {
@@ -290,6 +291,15 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
         return {
           coreLimits: { persona: rec.persona, relation: rec.relation, rules: rec.rules },
           coreLimitsVersion: rec.version,
+        };
+      })(),
+      /** ★ v1.22.3：前端视频上传与离线抽帧配置（只读派生，不暴露敏感字段） */
+      videoExtract: (() => {
+        const vc = readVideoConfig();
+        return {
+          maxUploadBytes: vc.maxUploadBytes,
+          keyframeCount: vc.keyframeCount,
+          keyframeMaxBytes: vc.keyframeMaxBytes,
         };
       })(),
     };

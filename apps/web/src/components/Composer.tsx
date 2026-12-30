@@ -71,8 +71,8 @@ const MIN_H = 68;
 const DRAG_KEY = 'podchat.composerHeight';
 /** 「放共享区」的勾选状态也记住（v0.14.5） */
 const SHARE_KEY = 'podchat.shareToShared';
-/** 单条消息最多带几个附件（再多就不是聊天了，是发压缩包） */
-const MAX_ATTACH = 6;
+/** 单条消息最多带几个附件（v1.22.3 放宽至 20） */
+const MAX_ATTACH = 20;
 
 function maxH(): number {
   // 最多占窗口 55%，再多就没法看对话了
@@ -95,6 +95,7 @@ export function Composer() {
   const setSessionFilter = useStore((s) => s.setSessionFilter);
   const anchorHint = useStore((s) => s.anchorHint);
   const clearAnchorHint = useStore((s) => s.clearAnchorHint);
+  const videoExtract = useStore((s) => s.videoExtract);
   const newestId = useMemo(() => newestActiveId(sessions), [sessions]);
   const sendTarget = useMemo(() => resolveSendSessionId(sessionFilter, sessions), [sessionFilter, sessions]);
   const explicitSessionId = sendTarget.kind === 'explicit' ? sendTarget.sessionId : null;
@@ -355,7 +356,10 @@ export function Composer() {
       ]);
 
       try {
-        const extractPromise = extractVideoMetaAndFrames(f).then((res) => {
+        const extractPromise = extractVideoMetaAndFrames(f, {
+          keyframeCount: videoExtract.keyframeCount,
+          keyframeMaxBytes: videoExtract.keyframeMaxBytes,
+        }).then((res) => {
           if (abortCtrl.signal.aborted) return res;
           if (res.posterBlob) {
             localPosterUrl = URL.createObjectURL(res.posterBlob);
@@ -439,7 +443,7 @@ export function Composer() {
     });
 
     await Promise.all([normalJob, ...videoJobs]);
-  }, [attachments.length, sendTarget]);
+  }, [attachments.length, sendTarget, videoExtract]);
 
   /** 拖拽：整个窗口都能接，不只是输入框 —— 拖图进来时人会随手往屏幕中间扔 */
   useEffect(() => {

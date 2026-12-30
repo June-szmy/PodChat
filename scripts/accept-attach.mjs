@@ -197,10 +197,16 @@ async function main() {
   const docx = await upload(Buffer.from('PK fake docx', 'utf8'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'a.docx');
   ok('（对照）不在白名单里的 docx → 415', docx.status === 415, `status=${docx.status}`);
 
-  const big = Buffer.alloc(5 * 1024 * 1024 + 1024);
-  png.copy(big, 0); // 前 12 字节仍是 PNG 头 → 会被判成图片，然后被 5MB 挡住
+  // I-N1：人类聊天图片上限放宽至 25 MiB（6 MiB 允许、25 MiB+1 KiB 拒收 413）
+  const mid6m = Buffer.alloc(6 * 1024 * 1024);
+  png.copy(mid6m, 0);
+  const ok6m = await upload(mid6m, 'image/png', 'mid6m.png');
+  ok('★ I-N1：6 MiB 聊天图片允许上传 → 200（上限 25 MiB）', ok6m.status === 200 && !!ok6m.body?.blob, `status=${ok6m.status}`);
+
+  const big = Buffer.alloc(25 * 1024 * 1024 + 1024);
+  png.copy(big, 0); // 前 12 字节仍是 PNG 头 → 会被判成图片，然后被 25 MiB 挡住
   const tooBig = await upload(big, 'image/png', 'big.png');
-  ok('★ 超过 5MB 的图片 → 413', tooBig.status === 413, `status=${tooBig.status}`);
+  ok('★ I-N1：超过 25 MiB 的聊天图片 → 413', tooBig.status === 413, `status=${tooBig.status}`);
 
   // ---------- ⑤ 消息带附件落库 ----------
   const sent = await api(`/api/chats/${chatId}/messages`, {
@@ -247,6 +253,15 @@ async function main() {
     body: Buffer.from('not an image'),
   });
   ok('★ 非图片冒充头像 → 415', badAv.status === 415, `status=${badAv.status}`);
+
+  const bigAvBuf = Buffer.alloc(5 * 1024 * 1024 + 1024);
+  png.copy(bigAvBuf, 0);
+  const bigAv = await fetch(`${BASE}/api/agents/${agentId}/avatar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png' },
+    body: bigAvBuf,
+  });
+  ok('★ I-N1：头像上传仍守住 5 MiB 上限 → 413', bigAv.status === 413, `status=${bigAv.status}`);
 
   // ---------- 收尾 ----------
   child.kill('SIGTERM');

@@ -1,6 +1,6 @@
 # podchat 已知问题与不做的事
 
-> 对照 DESIGN.md **v1.22.2**（schema v16）· 更新于 2026-12-30 · by 知鱼（原稿 by 知理）
+> 对照 DESIGN.md **v1.22.3**（schema v16）· 更新于 2026-12-30 · by 知鱼（原稿 by 知理）
 >
 > 定稿文档 + 这一份，比一份「全绿」的表更值得信任。
 > 这里只写**现在就有意识留着**的东西：已知缺陷、明确的边界、按设计不做的功能。
@@ -10,7 +10,7 @@
 
 ## 〇、未发版 Windows 桌面壳 PoC（2026-12-30）的边界与未手测
 
-> 状态：**已实现并通过自动验收（`accept-desktop-shell` 24 项、Rust 单测 27、全量 169 套 / 5261 项），但未改版本号、未打包发布 GitHub Release**（按排期先 `v1.23.0` 同步数据底座）。设计稿 `docs/design/20261230/DESIGN-20261230-windows-client-draft.md`（v3 定稿，3 轮 3/3「能」）。
+> 状态：**已实现并通过自动验收（`accept-desktop-shell` 24 项、Rust 单测 27、全量 169 套 / 5281 项），但未改版本号、未打包发布 GitHub Release**（按排期先 `v1.23.0` 同步数据底座）。设计稿 `docs/design/20261230/DESIGN-20261230-windows-client-draft.md`（v3 定稿，3 轮 3/3「能」）。
 
 - **桌面 GUI 只做过实机启动冒烟**：从 `backups/podchat-desktop-v1.22.2-win-x64.zip` 解压启动，窗口标题 `PodChat`、首次设密引导界面正常渲染（临时端口 2334，`/api/health` 200）；强杀 `PodChat.exe` 后 Job Object 带走自起的 node（无残留）；二次启动只留一个壳进程、node 不新增。**均未手测**：托盘左键/右键菜单/「重新启动服务」/「退出 PodChat」实机点击、关窗隐藏后唤回、启动期快速双击、外部实例只复用不接管、WebView2 的导航/新窗/下载/拖放、`data_directory` 落盘持久化、无 WebView2 Runtime 机器的提示、Windows 注销/关机、`MessageBoxW` 弹框、托盘「退出」的优雅停机全链路。
 - **WebView2 Runtime 缺失不兜底**：首版不内嵌、不自检、不下载；缺 runtime 靠 Tauri 自带错误对话框（官方 issue #13817，本机未复现）+ README 说明。Win10 22H2 并非每台都已装。
@@ -416,7 +416,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 169 套 / 5261 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 169 套 / 5281 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -582,7 +582,7 @@
 |---|---|---|---|
 | 1 | **语义改写式复读超出字面与同参守卫范围** | 若模型在多跳循环中每跳改写措辞（`normalizeSpokenForLoop` 归一化字面不同）并持续发起不同参数的工具调用，不触发 `repeat_spoken_with_tools` 或 `repeat_identical_tool_calls` 提前熔断，运行至 `allowRounds` 上限后由 `budgetNoticeSent` + `toolChoice: 'none'` 兜底收口 | 规则 A 仅比对归一化后 `>= 24` 字的紧邻上一段，规则 B 仅比对规范化完全相同的 `(toolName, args)` 连续 3 次调用，避免引入语义相似度依赖或误杀正常分片翻页与模板句复用 |
 | 2 | **非标代理返 HTTP 500 或 200 内嵌错帧不触发 400/422 降级** | 当第三方代理拒收 `reasoning_content` 或 `tool_choice: 'none'` 时返回 HTTP 500 或 HTTP 200 内嵌错误帧而非 400/422，`tool-loop.ts` 的 400/422 双单调开关降级分支不触发，按既有错误路径透传（`accept-tool-loop-guard` E7 为 HTTP 500 阴性对照）；同轮 `reasoning_content` 回传亦受单跳 `4,096` 字 / 整轮 `12,000` 字双上限约束 | HTTP 500 属上游服务端故障而非字段 schema 拒收，盲目剥离字段重试会掩盖真实故障并产生重复计费；双上限用于防止长思考多跳输入膨胀并维持前序 Prompt Cache 前缀稳定 |
-| 3 | **真实上游推理模型活体收敛率待线上复测** | 多跳熔断、规则 B 切段自洽、终态去重、四家 `toolChoice: 'none'` 协议映射、`openai-compat` 同轮思考回传与 400/422 分步双拒状态机已由 `accept-tool-loop-guard`（24 项）及全量 **169 套 / 5261 项**覆盖，但真实上游推理模型（如 `kimi-k3.2-flash-eco` 等）在活体多跳对话中的收敛率与费用表现尚未线上复测 | 自动化验收采用隔离假端点校验确定性协议与状态机，活体解码收敛效果取决于真实上游模型行为 |
+| 3 | **真实上游推理模型活体收敛率待线上复测** | 多跳熔断、规则 B 切段自洽、终态去重、四家 `toolChoice: 'none'` 协议映射、`openai-compat` 同轮思考回传与 400/422 分步双拒状态机已由 `accept-tool-loop-guard`（24 项）及全量 **169 套 / 5281 项**覆盖，但真实上游推理模型（如 `kimi-k3.2-flash-eco` 等）在活体多跳对话中的收敛率与费用表现尚未线上复测 | 自动化验收采用隔离假端点校验确定性协议与状态机，活体解码收敛效果取决于真实上游模型行为 |
 
 ---
 
@@ -592,16 +592,25 @@
 |---|---|---|---|
 | 1 | **原生视频直传目前仅面向 Gemini 原生协议** | `GeminiNativeAdapter.videoParts = true` 已于 `v1.22.0` 落地（15 MiB 内走 `inlineData`，15~50 MiB 走 Gemini Files API 46h 单飞复用 + `POST /api/video/files/prune` + 403/404 自愈重传）；OpenAI / Anthropic / Ollama 走关键帧降级或 VLM 描述，遇到视频 part 时降级为占位文本 | 非视频协议避免透传未知字段触发上游 400；外部上传端点按 `4A` 拍板暂不开放 |
 | 2 | **浏览器离线抽帧依赖原生解码器** | 前端 `apps/web/src/lib/videoExtract.ts` 零 `ffmpeg` 离线抽帧依赖宿主机浏览器内置视频解码能力；遇到浏览器无法解码的编解码器（如部分 HEVC）时，自动降级为无预览帧并放行原视频上传 | 保持零原生编译分发前提，不阻断原视频上传与落盘存储 |
-| 3 | **视频上传播放、设置卡片与真实上游 Gemini 原生调用未实机手测** | 全链路后端协议、Files API 单飞/404 自愈、`view_video`、前端源码接线与设置声明守卫均已由 `accept-video`（28 项）及全量 **169 套 / 5261 项**覆盖，但浏览器内上传 MP4/MOV/WebM、Range 206 拖拽播放、`VideoCard`/`AgentsTab` 表单交互以及真实上游 Gemini 原生视频直传/Files API 调用尚未人工实机点验 | 自动化验收采用本地隔离假端点验证状态机与契约，实机解码兼容性与真实上游延迟表现留待线上点验 |
+| 3 | **视频上传播放、设置卡片与真实上游 Gemini 原生调用未实机手测** | 全链路后端协议、Files API 单飞/404 自愈、`view_video`、前端源码接线与设置声明守卫均已由 `accept-video`（28 项）及全量 **169 套 / 5281 项**覆盖，但浏览器内上传 MP4/MOV/WebM、Range 206 拖拽播放、`VideoCard`/`AgentsTab` 表单交互以及真实上游 Gemini 原生视频直传/Files API 调用尚未人工实机点验 | 自动化验收采用本地隔离假端点验证状态机与契约，实机解码兼容性与真实上游延迟表现留待线上点验 |
 | 4 | **Gemini Files API 流式上传与单次自愈边界** | 大视频流式上传使用 `Readable.toWeb(fs.createReadStream)` + `duplex: 'half'`；主聊天 403/404 远端句柄自愈重试仅在零输出（无正文/思考/工具调用）前触发至多一次 | 避免上游已输出半截文本后再重试造成重复内容；部分非标准第三方反代对流式上传的支持取决于反代本身 |
+
+---
+
+## 二·三十八、v1.22.3 新增的边界（2026-12-30 · by 知鱼）
+
+| # | 边界 | 影响 | 说明 |
+|---|---|---|---|
+| 1 | **旧版 Gemini 1.x/2.x 及不支持 `functionResponse.parts` 的中转模型调 `view_image`/`view_video` 自动退文字描述兜底** | 面对不支持多模态 `functionResponse.parts` 的旧版 Gemini 1.x/2.x 或非标中转模型，服务端自动剥离工具回执中的媒体并改写回执说明「未附带媒体，请勿臆测」，改走文字描述兜底，不直接看到原图/原视频帧 | 避免发送不被接受的多模态 `functionResponse.parts` 引发整轮 400，并防止模型在未见图/视频的情况下臆测画面内容 |
+| 2 | **`video.inlineMaxBytes` 放宽至 100 MiB 后仍受上游网关/反代隐性请求体上限约束** | 应用侧动态内联墙已按配置联动放宽（封顶 160 MiB），且 Vertex AI 端点自动 0ms 短路 Files API；但单次请求实际能发送的视频体积仍受具体上游网关或反代隐性请求体大小限制（遇到明确 413 或 payload 过大类 400 时已自动剥离原生视频并退回关键帧重试 1 次） | 不同中转/代理的网关 body 限制无法在发前探测，通过单次自动退关键帧自愈兜底保证整轮不中断 |
 
 ---
 
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 169 套 / 5261 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「169 套 / 5261 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 169 套 / 5281 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「169 套 / 5281 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：

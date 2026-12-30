@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { getDb } from '../db/index.js';
 import { resolveBlob } from '../media/blobs.js';
+import { geminiSupportsFilesApi } from '../providers/gemini.js';
 import { ensureGeminiFileUri } from '../providers/gemini-files.js';
 import type { ContentPart, ProviderConfig, ToolSchema } from '../providers/types.js';
 import { getMessage } from './repo.js';
@@ -16,8 +17,9 @@ import {
   buildNativeVideoHeaderNote,
   isVideoAttachment,
   keyframeBase64Bytes,
-  MAX_INLINE_VIDEO_BASE64_BYTES,
+  maxInlineVideoBase64Bytes,
   subsampleKeyframes,
+  type InjectedInlineVideo,
   type InjectedVideoFileUri,
 } from './videoinline.js';
 import type { VideoDecision } from './videomode.js';
@@ -87,12 +89,14 @@ export interface ViewVideoState {
   injected: Set<string>;
   /** 本轮已注入的视频段数（受 inlineVideosPerTurn 约束） */
   injectedCount: number;
-  /** 本轮原生内联视频已占 base64 字节（独立 20 MiB 墙） */
+  /** 本轮原生内联视频已占 base64 字节（受 maxInlineVideoBase64Bytes 动态墙与 160 MiB 硬顶约束） */
   nativeInlineBytes: number;
   /** 与 view_image 共享的 12 MiB 关键帧/图片 base64 墙引用 */
   sharedImageState: ViewImageState;
   /** 本轮通过 view_video 注入的 Gemini file_uri 清单（供 403/404 自愈重传） */
   injectedFileUris: InjectedVideoFileUri[];
+  /** 本轮通过 view_video 注入的原生内联视频清单（供 D3 413 降级退关键帧查询） */
+  injectedInlineVideos: InjectedInlineVideo[];
   /** 写入 turnMetaBody.video.reviewed[] 的审计条目 */
   reviewed: ReviewedVideoEntry[];
 }
@@ -109,6 +113,7 @@ export function newViewVideoState(opts?: {
     nativeInlineBytes: Math.max(0, Math.floor(opts?.existingVideoInlineB64 ?? 0)),
     sharedImageState: opts?.sharedImageState ?? newViewImageState(opts?.existingImageB64 ?? 0),
     injectedFileUris: [],
+    injectedInlineVideos: [],
     reviewed: [],
   };
 }
@@ -495,6 +500,7 @@ export async function runVideoTool(
   const underCountLimit = state.injectedCount < cfg.inlineVideosPerTurn;
 
   // 5a) 原生直看（delivery === 'native'）
+  let filesApiFallbackNote = '';
   if (canDirect && decision.delivery === 'native' && underCountLimit) {
     const found = resolveBlob(att.blob, 'full');
     if (found) {
@@ -508,14 +514,28 @@ export async function runVideoTool(
       }
       const mime = att.mime || found.mime || 'video/mp4';
       const b64Bytes = base64BytesOf(size);
+      const inlineCap = maxInlineVideoBase64Bytes(cfg);
 
-      if (size > 0 && size <= cfg.inlineMaxBytes && state.nativeInlineBytes + b64Bytes <= MAX_INLINE_VIDEO_BASE64_BYTES) {
+      if (size > 0 && size <= cfg.inlineMaxBytes && state.nativeInlineBytes + b64Bytes <= inlineCap) {
         try {
           const data = fs.readFileSync(found.path).toString('base64');
-          if (state.nativeInlineBytes + data.length <= MAX_INLINE_VIDEO_BASE64_BYTES) {
+          if (state.nativeInlineBytes + data.length <= inlineCap) {
             state.nativeInlineBytes += data.length;
             state.injected.add(key);
             state.injectedCount += 1;
+            const inlineKeyframes = Array.isArray(att.keyframes) ? att.keyframes : [];
+            state.injectedInlineVideos.push({
+              msgId: msg.id,
+              videoIndex: askIndex,
+              blob: att.blob,
+              name: displayName,
+              mime,
+              durationSec: att.durationSec,
+              keyframes: inlineKeyframes,
+              totalKeyframes: inlineKeyframes.length,
+              dataPrefix: data.slice(0, 64),
+              dataLength: data.length,
+            });
             state.reviewed.push({
               msgId: msg.id,
               videoIndex: askIndex,
@@ -551,67 +571,72 @@ export async function runVideoTool(
         }
       } else if (size > 0 && size <= cfg.maxUploadBytes) {
         if (ctx.providerCfg?.kind === 'gemini') {
-          try {
-            const uploaded = await ensureGeminiFileUri({
-              cfg: ctx.providerCfg,
-              blobHash: att.blob,
-              blobPath: found.path,
-              mime,
-              bytes: size,
-              displayName,
-              signal: ctx.signal,
-              timeoutMs: cfg.timeoutMs,
-            });
-            state.injectedFileUris.push({
-              blobHash: att.blob,
-              blobPath: found.path,
-              mime: uploaded.mime,
-              bytes: uploaded.bytes,
-              displayName,
-              fileUri: uploaded.fileUri,
-            });
-            state.injected.add(key);
-            state.injectedCount += 1;
-            state.reviewed.push({
-              msgId: msg.id,
-              videoIndex: askIndex,
-              mode: 'native_file_uri',
-              charged: false,
-              cached: uploaded.cached,
-              at: Date.now(),
-            });
-            return {
-              name: 'view_video',
-              ok: true,
-              brief: `view_video(#${shortRef(msg.id)}[${askIndex}]) → 原生 Files API 直看`,
-              result: {
-                ok: true,
-                mode: 'native_file_uri',
+          if (!geminiSupportsFilesApi(ctx.providerCfg.baseUrl)) {
+            const limitMiB = Math.round((cfg.inlineMaxBytes / (1024 * 1024)) * 10) / 10;
+            filesApiFallbackNote = `Vertex AI 不支持 Files API，且原视频超过当前内联阈值（${limitMiB} MiB），已退回关键帧；需要原视频可调大内联阈值`;
+          } else {
+            try {
+              const uploaded = await ensureGeminiFileUri({
+                cfg: ctx.providerCfg,
+                blobHash: att.blob,
+                blobPath: found.path,
+                mime,
+                bytes: size,
+                displayName,
+                signal: ctx.signal,
+                timeoutMs: cfg.timeoutMs,
+              });
+              state.injectedFileUris.push({
+                blobHash: att.blob,
+                blobPath: found.path,
+                mime: uploaded.mime,
+                bytes: uploaded.bytes,
+                displayName,
+                fileUri: uploaded.fileUri,
+              });
+              state.injected.add(key);
+              state.injectedCount += 1;
+              state.reviewed.push({
                 msgId: msg.id,
                 videoIndex: askIndex,
-                name: displayName,
-                text: existingDesc
-                  ? `原视频已通过 Files API 附带在下一条消息（已有文字转述供参考，冲突时以原视频为准）：${existingDesc}`
-                  : '原视频已通过 Files API 附带在下一条消息，请直接查看。',
+                mode: 'native_file_uri',
                 charged: false,
                 cached: uploaded.cached,
-              },
-              injectParts: [
-                { type: 'text', text: buildNativeVideoHeaderNote(displayName) },
-                { type: 'video_file_uri', mime: uploaded.mime, fileUri: uploaded.fileUri },
-              ],
-            };
-          } catch (e) {
-            const err = e as { code?: string; name?: string };
-            if (ctx.signal?.aborted || err?.code === 'ABORTED' || err?.name === 'AbortError') {
+                at: Date.now(),
+              });
               return {
                 name: 'view_video',
-                ok: false,
-                brief: `view_video(#${shortRef(msg.id)}[${askIndex}]) 已中止`,
-                result: { ok: false, mode: 'error', msgId: msg.id, videoIndex: askIndex, name: displayName, error: '视频上传已中止', code: 'aborted' },
+                ok: true,
+                brief: `view_video(#${shortRef(msg.id)}[${askIndex}]) → 原生 Files API 直看`,
+                result: {
+                  ok: true,
+                  mode: 'native_file_uri',
+                  msgId: msg.id,
+                  videoIndex: askIndex,
+                  name: displayName,
+                  text: existingDesc
+                    ? `原视频已通过 Files API 附带在下一条消息（已有文字转述供参考，冲突时以原视频为准）：${existingDesc}`
+                    : '原视频已通过 Files API 附带在下一条消息，请直接查看。',
+                  charged: false,
+                  cached: uploaded.cached,
+                },
+                injectParts: [
+                  { type: 'text', text: buildNativeVideoHeaderNote(displayName) },
+                  { type: 'video_file_uri', mime: uploaded.mime, fileUri: uploaded.fileUri },
+                ],
               };
+            } catch (e) {
+              const err = e as { code?: string; name?: string };
+              if (ctx.signal?.aborted || err?.code === 'ABORTED' || err?.name === 'AbortError') {
+                return {
+                  name: 'view_video',
+                  ok: false,
+                  brief: `view_video(#${shortRef(msg.id)}[${askIndex}]) 已中止`,
+                  result: { ok: false, mode: 'error', msgId: msg.id, videoIndex: askIndex, name: displayName, error: '视频上传已中止', code: 'aborted' },
+                };
+              }
+              /* 上传失败优雅降级到关键帧或描述 */
             }
-            /* 上传失败优雅降级到关键帧或描述 */
           }
         } else if (ctx.providerCfg?.kind === 'mock') {
           const mockUri = `mock://files/${att.blob.slice(0, 16)}`;
@@ -670,6 +695,12 @@ export async function runVideoTool(
         cached: false,
         at: Date.now(),
       });
+      if (filesApiFallbackNote && built.parts[0]?.type === 'text') {
+        built.parts[0] = { type: 'text', text: `（${filesApiFallbackNote}。）\n${built.parts[0].text}` };
+      }
+      const kfBaseText = existingDesc
+        ? `已注入 ${built.usedFrames}/${allKeyframes.length} 张关键帧（已有文字转述供参考）：${existingDesc}`
+        : `已注入 ${built.usedFrames}/${allKeyframes.length} 张关键帧到下一条消息，请查看。`;
       return {
         name: 'view_video',
         ok: true,
@@ -680,9 +711,7 @@ export async function runVideoTool(
           msgId: msg.id,
           videoIndex: askIndex,
           name: displayName,
-          text: existingDesc
-            ? `已注入 ${built.usedFrames}/${allKeyframes.length} 张关键帧（已有文字转述供参考）：${existingDesc}`
-            : `已注入 ${built.usedFrames}/${allKeyframes.length} 张关键帧到下一条消息，请查看。`,
+          text: filesApiFallbackNote ? `${filesApiFallbackNote}。${kfBaseText}` : kfBaseText,
           charged: false,
           cached: false,
         },

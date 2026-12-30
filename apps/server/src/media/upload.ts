@@ -17,7 +17,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ensureDirs } from '../config.js';
 
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 头像/图片 5MB（DESIGN §11.1）
+export const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 人类发图 / 共享区 / AI 生图 25 MiB
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 头像维持 5 MiB（DESIGN §11.1）
+export const EXT_MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 外部 Agent 发图维持 5 MiB（防刷盘）
 export const MAX_FILE_BYTES = 32 * 1024 * 1024; // 普通附件跟 Fastify bodyLimit 对齐
 
 /** 允许的图片类型 → 落盘扩展名。白名单，别信客户端给的 mime。 */

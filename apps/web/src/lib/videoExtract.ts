@@ -30,9 +30,8 @@ export interface VideoExtractResult {
 const DEFAULT_KEYFRAME_COUNT = 6;
 const DEFAULT_KEYFRAME_MAX_BYTES = 262_144; // 256 KiB
 const DEFAULT_FRAME_TIMEOUT_MS = 2_500;
-const DEFAULT_TOTAL_TIMEOUT_MS = 12_000;
-const MAX_FRAME_EDGE = 1024;
-const FALLBACK_FRAME_EDGE = 768;
+const MAX_FRAME_EDGE = 1536;
+const FALLBACK_FRAME_EDGE = 1024;
 const MAX_POSTER_EDGE = 640;
 const EXTRACT_WARNING_TEXT = '浏览器无法离线抽帧，将以原视频上传';
 
@@ -92,7 +91,7 @@ function detectHasAudio(video: HTMLVideoElement): boolean | undefined {
 function computeSampleTimestamps(durationSec: number, keyframeCount: number): number[] {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return [];
   if (durationSec < 1) return [0.1];
-  const k = Math.max(1, Math.min(12, Math.round(keyframeCount)));
+  const k = Math.max(1, Math.min(32, Math.round(keyframeCount)));
   const out: number[] = [];
   let prev = -1;
   for (let i = 0; i < k; i++) {
@@ -143,10 +142,11 @@ export async function extractVideoMetaAndFrames(
   file: File,
   opts?: VideoExtractOptions,
 ): Promise<VideoExtractResult> {
-  const keyframeCount = Math.max(1, Math.min(12, Math.round(opts?.keyframeCount ?? DEFAULT_KEYFRAME_COUNT)));
+  const keyframeCount = Math.max(1, Math.min(32, Math.round(opts?.keyframeCount ?? DEFAULT_KEYFRAME_COUNT)));
   const keyframeMaxBytes = Math.max(16_384, Math.round(opts?.keyframeMaxBytes ?? DEFAULT_KEYFRAME_MAX_BYTES));
   const frameTimeoutMs = Math.max(200, Math.round(opts?.frameTimeoutMs ?? DEFAULT_FRAME_TIMEOUT_MS));
-  const totalTimeoutMs = Math.max(frameTimeoutMs, Math.round(opts?.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS));
+  const defaultTotalTimeoutMs = Math.min(60_000, Math.max(15_000, keyframeCount * 2_500));
+  const totalTimeoutMs = Math.max(frameTimeoutMs, Math.round(opts?.totalTimeoutMs ?? defaultTotalTimeoutMs));
 
   const url = URL.createObjectURL(file);
   const video = document.createElement('video');

@@ -14,7 +14,7 @@ import {
   resolveSendSessionId,
   shouldWarnAnchorTail,
 } from './sendtarget.ts';
-import type { Agent, Attachment, Chat, Message, Prefs, Provider } from './types.ts';
+import type { Agent, Attachment, Chat, Message, Prefs, Provider, VideoExtractConfig } from './types.ts';
 import { previewOfMessage } from './chatpreview.ts';
 import { applyTheme } from './theme.ts';
 import { refreshStickers } from './stickers.ts';
@@ -29,6 +29,11 @@ import { RAIL_OPEN_KEY, parseRailOpen, serializeRailOpen, type RailContent, type
  */
 const HIDDEN_NOTICES_KEY = 'podchat.hiddenNotices';
 const HIDDEN_NOTICES_MAX = 500;
+const DEFAULT_VIDEO_EXTRACT: VideoExtractConfig = {
+  maxUploadBytes: 52_428_800,
+  keyframeCount: 6,
+  keyframeMaxBytes: 262_144,
+};
 
 function loadHiddenNotices(): Record<string, true> {
   try {
@@ -67,6 +72,9 @@ interface State {
   /** ★ v1.20.2：全局人设与 L3 核心记忆字数上限 + 乐观并发版本号 */
   coreLimits: CoreLimits;
   coreLimitsVersion: number;
+  /** ★ v1.22.3：视频离线抽帧与上传阈值（随 bootstrap 下发，保存视频配置后同步更新） */
+  videoExtract: VideoExtractConfig;
+  setVideoExtract: (cfg: VideoExtractConfig) => void;
   activeChatId: string | null;
   messages: Message[];
   messagesHasMore: boolean;
@@ -352,6 +360,7 @@ export const useStore = create<State>((set, get) => {
   fxRate: 0,
   coreLimits: { ...CORE_LIMIT_DEFAULTS },
   coreLimitsVersion: 0,
+  videoExtract: { ...DEFAULT_VIDEO_EXTRACT },
   activeChatId: null,
   messages: [],
   messagesHasMore: false,
@@ -411,6 +420,7 @@ export const useStore = create<State>((set, get) => {
         fxRate: b.fx?.cnyPerUsd ?? 0,
         coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
         coreLimitsVersion: b.coreLimitsVersion ?? 0,
+        videoExtract: b.videoExtract ?? { ...DEFAULT_VIDEO_EXTRACT },
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
@@ -452,6 +462,7 @@ export const useStore = create<State>((set, get) => {
                   providers: b.providers,
                   coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
                   coreLimitsVersion: b.coreLimitsVersion ?? 0,
+                  videoExtract: b.videoExtract ?? { ...DEFAULT_VIDEO_EXTRACT },
                   chatLayout: b.chatLayout ?? 'grouped',
                   locked: b.lock.locked,
                   needsSetup: Boolean(b.lock.needsSetup),
@@ -513,6 +524,7 @@ export const useStore = create<State>((set, get) => {
         fxRate: b.fx?.cnyPerUsd ?? 0,
         coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
         coreLimitsVersion: b.coreLimitsVersion ?? 0,
+        videoExtract: b.videoExtract ?? { ...DEFAULT_VIDEO_EXTRACT },
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
@@ -866,6 +878,10 @@ export const useStore = create<State>((set, get) => {
 
   clearError() {
     set({ error: null, errorAt: 0 });
+  },
+
+  setVideoExtract(cfg) {
+    set({ videoExtract: cfg });
   },
 
   hideNotice(id) {

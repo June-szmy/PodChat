@@ -31,6 +31,7 @@ export interface StreamHopOptions {
   messages: ChatMessage[] | unknown[];
   tools: ToolSchema[] | undefined;
   toolChoice?: 'auto' | 'none' | 'omit';
+  disableGeminiFunctionResponseParts?: boolean;
   params: Record<string, unknown>;
   signal: AbortSignal;
   toolMode: 'native' | 'text-protocol' | 'none';
@@ -49,7 +50,21 @@ export interface StreamHopResult {
  * ★ 残渣守卫走 `createStreamResidueGuard()`（严格 O(N)），不再每 chunk 对整段正文重跑 `stripToolResidue`。
  */
 export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopResult> {
-  const { adapter, providerRow, chatId, msgId, model, messages, tools, toolChoice, params, signal, toolMode, acc } = opts;
+  const {
+    adapter,
+    providerRow,
+    chatId,
+    msgId,
+    model,
+    messages,
+    tools,
+    toolChoice,
+    disableGeminiFunctionResponseParts,
+    params,
+    signal,
+    toolMode,
+    acc,
+  } = opts;
   acc.lastFinishReason = null;
   acc.roundUsage = null;
   acc.providerBlocks = [];
@@ -63,6 +78,7 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
     messages: messages as never,
     tools,
     ...(toolChoice ? { toolChoice } : {}),
+    ...(disableGeminiFunctionResponseParts ? { disableGeminiFunctionResponseParts: true } : {}),
     params,
     signal,
   };

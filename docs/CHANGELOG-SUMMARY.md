@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.2**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.3**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-30（沿用知理整理版）
+
+## v1.22.3 · 2026-12-30
+
+彻底修复 Gemini 原生多模态工具 400、视频内联动态墙与 Vertex AI Files API 0ms 短路、前端抽帧透传与发图/发视频上限调优（by 知鱼；六月原话「流汗了，还有个问题就是感觉现在的很多设置项上限都太保守了，放不开手脚。你先看看是什么问题」/「看图也400」/「目前感觉最明显的上限就是发图发视频。我觉得做上限最主要考虑的是防止重复读导致浪费消耗，而不是成本问题。你修吧」/「你提的都没问题，我觉得问题是次数的上限比较紧。视频图片只保留一两轮，后面也不会进上下文，只用按需调用工具看，所以我觉得次数限制可以放得很松」，经小嘎 / 小白 / 小咪 1 轮评审拍板 `D1=A+自愈 / D2=160 MiB / D3=A / D4=B`；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖）：① `providers/types.ts` `ChatMessage` 新增当轮内存字段 `mediaParts`，`core/turn/tool-loop.ts` 与 `providers/gemini.ts` 让 Gemini 3+/4 的 `view_image` / `view_video` 走官方 `functionResponse.parts`（`inlineData`/`fileData`），严禁含 `functionResponse` 的 `user` turn 顶层混拼 `text`/`inlineData`/`fileData`（同步加固 `emptyNudges` 等循环内催答合并走 `system_notice`），旧版 1.x/2.x 与中转改名返回 `Unknown name "parts"` 400 时单次降级剥离 `parts` 并同步改写回执防模型编图，OpenAI/Anthropic 原协议零改动；② `core/videoinline.ts`、`core/video.ts`、`core/viewvideo.ts` 移除 3 处写死 20 MiB base64 硬墙改为编码前预判 `maxInlineVideoBase64Bytes(cfg)`（硬顶 `160 MiB` base64 防 OOM），`providers/gemini.ts` 新增 `geminiSupportsFilesApi(baseUrl)` 在 `gemini-files.ts` / `videoinline.ts` / `viewvideo.ts` 0ms 短路 Vertex AI 端点省去 6 秒盲等并给清晰降级提示，遇明确 413 / payload size 400 自动剥离 `video_inline` 退关键帧单次重发模型请求（不重跑工具）；③ `GET /api/bootstrap` 下发 `videoExtract`、`store.ts` 与 `VideoCard.tsx` 保存即同步、`Composer.tsx` 透传 `keyframeCount` / `keyframeMaxBytes` / `maxUploadBytes` 结束 6 帧死锁，`videoExtract.ts` 放开至 32 帧、边长 `1536/1024` 与按帧数动态总超时（15–60s）；④ 守住 `windowTurns=1` 与 `dedup` 防重复读前提下全面放宽上限——视频 `maxUploadBytes` `100→500 MiB`（去除 `files.ts` 100 MiB 独立硬编码）、`inlineMaxBytes` `20→100 MiB`、`inlineVideosPerTurn` `2→20`、`windowTurns` `0..2→0..5`、`keyframeCount` `12→32`、`keyframeMaxBytes` `512 KiB→2 MiB`、`maxPerTurn` `4→30`、`maxTokens` `2048→8192`、`timeoutMs` `300→600s`；人类发图/共享区/生图 `MAX_IMAGE_BYTES` `5→25 MiB`（头像与外部 Agent 发图维持独立 `5 MiB` 防刷盘）、`MAX_INLINE_IMAGE_BYTES` `4→20 MiB`、图+帧共享墙 `MAX_INLINE_TOTAL_BYTES` `12→64 MiB`、`vision.inlinePerTurn` `8→50`、`vision.maxPerTurn` `20→50`、`MAX_DEGRADED_DESCRIBE_PER_TURN` `9→30`、`vision.windowTurns` `0..2→0..5`、`vision.maxTokens` 补前端控件与 `8192` 上限、`vision.timeoutMs` `120→300s`、单条附件数 `MAX_ATTACH` `6→20`。验收基线 **169 套 / 5,281 项**全绿（净增 +20 项：`accept-provider-gemini` 24→31/+7、`accept-video` 28→34/+6、`accept-vision-modes` 57→62/+5、`accept-attach` 30→32/+2；`accept-config-doc` 10/10、`accept-ext-image` 18/18、`accept-v1131-fixes` 16/16、`accept-shared` 49/49 全绿），`typecheck` 0 错、`build` + `dist/server.js` 重启冒烟通过（`version=1.22.3`, `schema=16`）；本地干净测试群（`01MB3KS83M35GQ5N40ZB9JZFKM`）实测真实 Vertex AI（`@gemini` 猫猫 / `gemini-4-neon`）验证 `view_image` 零 400 准确读出滑窗外原图红色报错文案、400 状态码、时间戳 `20:41:01`、`调用了 2 次工具 · view_image` 与模型名，`view_video` 20.0156 MiB 视频 0ms 短路 Vertex AI Files API 退回关键帧零 400 且准确识别画面细节。
 
 ## v1.22.2 · 2026-12-30
 

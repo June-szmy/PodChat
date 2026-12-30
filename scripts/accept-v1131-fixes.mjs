@@ -605,10 +605,17 @@ try {
     const gContents1 = seenG[0]?.contents ?? [];
 
     // 8b: metadata protection (thought / thoughtSignature / inlineData / functionCall / functionResponse)
+    // 注：v1.22.3 起 Gemini/Vertex 禁止把 inlineData/text 混入 functionResponse 顶层，
+    // 因此普通 user 的 inlineData + 相邻 text 放前置 user turn 验证，functionResponse 单独验证不被改写。
     for await (const _ of gAdapter.stream(
       {
         model: 'gemini-4-neon',
         messages: [
+          {
+            role: 'user',
+            content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }],
+          },
+          { role: 'user', content: '图后说明' },
           {
             role: 'assistant',
             content: '思考前文',
@@ -620,13 +627,6 @@ try {
           },
           { role: 'assistant', content: '紧接模型正文' },
           { role: 'tool', toolCallId: 'fc_1', name: 'echo', content: '{"ok":true}' },
-          {
-            role: 'user',
-            content: [
-              { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
-              { type: 'text', text: '图后说明' },
-            ],
-          },
         ],
       },
       gCfg,
@@ -634,23 +634,24 @@ try {
       /* drain */
     }
     const gContents2 = seenG[1]?.contents ?? [];
+    const firstUserParts = gContents2[0]?.role === 'user' ? gContents2[0].parts : [];
     const modelParts = gContents2.find((c) => c.role === 'model')?.parts ?? [];
-    const userParts = gContents2.find((c) => c.role === 'user')?.parts ?? [];
+    const toolUserParts = gContents2[2]?.role === 'user' ? gContents2[2].parts : [];
     ok(
       '8. P1-Gemini 原生相邻同 role 前置 \\n\\n（3 parts 拼接为一\\n\\n二\\n\\n三）且 thought/thoughtSignature/inlineData/functionCall/functionResponse 不被改写',
       gContents1.length === 1 &&
         gContents1[0].parts.length === 3 &&
         gContents1[0].parts.map((p) => p.text).join('') === '一\n\n二\n\n三' &&
+        Boolean(firstUserParts[0]?.inlineData) &&
+        firstUserParts[1]?.text === '图后说明' &&
         modelParts[0]?.thought === true &&
         modelParts[0]?.text === '内部思考' &&
         modelParts[1]?.thoughtSignature === 'sig_abc' &&
         modelParts[1]?.text === '带签名正文' &&
         modelParts[2]?.functionCall?.name === 'echo' &&
         modelParts[3]?.text === '紧接模型正文' &&
-        userParts[0]?.functionResponse?.name === 'echo' &&
-        Boolean(userParts[1]?.inlineData) &&
-        userParts[2]?.text === '图后说明',
-      JSON.stringify({ g1: gContents1, modelParts, userParts }),
+        toolUserParts[0]?.functionResponse?.name === 'echo',
+      JSON.stringify({ g1: gContents1, firstUserParts, modelParts, toolUserParts }),
     );
   }
 

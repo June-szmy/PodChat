@@ -62,6 +62,14 @@ export function isVertexPublisherBase(apiBase: string): boolean {
   return /\/publishers\/[^/]+$/i.test((apiBase || '').trim().replace(/\/+$/, ''));
 }
 
+export function geminiSupportsFilesApi(baseUrl: string): boolean {
+  const trimmed = (baseUrl || '').trim();
+  if (!trimmed) return true;
+  if (isVertexAiHost(trimmed) || isVertexPublisherBase(trimmed)) return false;
+  if (/\/projects\/[^/]+\/locations\/[^/]+\/publishers\//i.test(trimmed)) return false;
+  return true;
+}
+
 /**
  * 历史误配 fail-closed 防护（D9）：
  * 拒绝将 OpenAI 兼容路径（.../openai 或 .../endpoints/openapi）静默改写为原生 Gemini 端点。
@@ -124,6 +132,75 @@ export function stripGeminiModelPrefix(model: string): string {
   const s = String(model ?? '').trim();
   const m = /(?:^|\/)models\/(.+)$/.exec(s);
   return m ? m[1]! : s;
+}
+
+export const GEMINI_MULTIMODAL_TOOL_FALLBACK_RESULT =
+  '[系统降级] 当前模型或中转不支持在工具响应内回传图片/视频原件，本次未附带媒体，请勿臆测画面内容，仅基于已有文字描述作答或说明无法查看。';
+
+export function supportsMultimodalFunctionResponse(bareModel: string): boolean {
+  const clean = stripGeminiModelPrefix(bareModel);
+  return !/^gemini-(?:1(?:\.\d+)?|2(?:\.\d+)?)(?:[-.]|$)/i.test(clean);
+}
+
+function extForMediaMime(mime: string): string {
+  const lower = (mime || '').trim().toLowerCase();
+  if (lower === 'image/jpeg' || lower === 'image/jpg') return 'jpg';
+  if (lower === 'image/png') return 'png';
+  if (lower === 'image/webp') return 'webp';
+  if (lower === 'image/gif') return 'gif';
+  if (lower === 'video/mp4') return 'mp4';
+  if (lower === 'video/webm') return 'webm';
+  if (lower === 'video/quicktime') return 'mov';
+  const sub = lower.split('/')[1]?.replace(/[^a-z0-9]/g, '') ?? '';
+  return sub || 'bin';
+}
+
+function extractMediaNameHint(prevText: string, mediaNote: string, resultText: string): string {
+  const sources = [prevText, mediaNote, resultText];
+  for (const s of sources) {
+    if (!s) continue;
+    const mOrig = /\[原图\s+(?:#[A-Za-z0-9_-]+\s+)?([^\]]+)\]/.exec(s);
+    if (mOrig?.[1]?.trim()) return mOrig[1].trim();
+    const mQuote = /「([^」]+)」/.exec(s);
+    if (mQuote?.[1]?.trim()) return mQuote[1].trim();
+    const mJson = /"name"\s*:\s*"([^"]+)"/.exec(s);
+    if (mJson?.[1]?.trim()) return mJson[1].trim();
+  }
+  return '';
+}
+
+function buildMediaDisplayName(args: {
+  mime: string;
+  index: number;
+  prevText: string;
+  mediaNote: string;
+  resultText: string;
+  used: Set<string>;
+  fallbackPrefix: string;
+}): string {
+  const ext = extForMediaMime(args.mime);
+  const rawHint = extractMediaNameHint(args.prevText, args.mediaNote, args.resultText);
+  const sanitized = rawHint
+    .replace(/[\\/:*?"<>|\r\n]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  const tsMatch = /(\d+(?:\.\d+)?s)/i.exec(args.prevText);
+  const baseStem = sanitized || `${args.fallbackPrefix}_${args.index + 1}`;
+  const dotIdx = baseStem.lastIndexOf('.');
+  const hasExt = dotIdx > 0 && dotIdx >= baseStem.length - 6;
+  const stem = hasExt ? baseStem.slice(0, dotIdx) : baseStem;
+  const finalExt = hasExt ? baseStem.slice(dotIdx + 1) : ext;
+  let candidate = tsMatch ? `${stem}_${tsMatch[1]}.${ext}` : `${stem}.${finalExt}`;
+  if (args.used.has(candidate)) {
+    let seq = args.index + 1;
+    do {
+      candidate = tsMatch ? `${stem}_${tsMatch[1]}_${seq}.${ext}` : `${stem}_${seq}.${finalExt}`;
+      seq += 1;
+    } while (args.used.has(candidate));
+  }
+  args.used.add(candidate);
+  return candidate;
 }
 
 /** 递归清洗工具 JSON Schema 中 Gemini 不支持的元键 */
@@ -329,6 +406,144 @@ export function buildGeminiBody(req: StreamRequest): Record<string, unknown> {
       const name = (m.toolCallId ? callIdToName.get(m.toolCallId) : undefined) ?? m.name ?? 'tool';
       const resultText = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
       const emitId = Boolean(m.toolCallId && wireCallIds.has(m.toolCallId));
+      const mediaParts = Array.isArray(m.mediaParts) && m.mediaParts.length > 0 ? m.mediaParts : null;
+
+      if (mediaParts) {
+        const mediaTexts: string[] = [];
+        for (const mp of mediaParts) {
+          if (mp.type === 'text' && mp.text.trim()) {
+            mediaTexts.push(mp.text.trim());
+          }
+        }
+        const mediaNote = mediaTexts.join('\n');
+        const hasMediaPayload = mediaParts.some(
+          (mp) => mp.type === 'image_url' || mp.type === 'video_inline' || mp.type === 'video_file_uri',
+        );
+        const allowMediaParts =
+          supportsMultimodalFunctionResponse(bareModel) && !req.disableGeminiFunctionResponseParts;
+
+        if (allowMediaParts) {
+          const fnParts: Record<string, unknown>[] = [];
+          const usedNames = new Set<string>();
+          let prevText = '';
+          let mediaIdx = 0;
+          for (const mp of mediaParts) {
+            if (mp.type === 'text') {
+              prevText = mp.text;
+              continue;
+            }
+            if (mp.type === 'image_url') {
+              const url = mp.image_url?.url ?? '';
+              const match = /^data:([^;]+);base64,(.+)$/s.exec(url);
+              if (match) {
+                const mimeType = match[1]!.trim();
+                const displayName = buildMediaDisplayName({
+                  mime: mimeType,
+                  index: mediaIdx,
+                  prevText,
+                  mediaNote,
+                  resultText,
+                  used: usedNames,
+                  fallbackPrefix: 'image',
+                });
+                fnParts.push({
+                  inlineData: {
+                    mimeType,
+                    data: match[2]!.trim(),
+                    displayName,
+                  },
+                });
+                mediaIdx += 1;
+              }
+            } else if (mp.type === 'video_inline') {
+              const displayName = buildMediaDisplayName({
+                mime: mp.mime,
+                index: mediaIdx,
+                prevText,
+                mediaNote,
+                resultText,
+                used: usedNames,
+                fallbackPrefix: 'video',
+              });
+              fnParts.push({
+                inlineData: {
+                  mimeType: mp.mime,
+                  data: mp.data,
+                  displayName,
+                },
+              });
+              mediaIdx += 1;
+            } else if (mp.type === 'video_file_uri') {
+              const displayName = buildMediaDisplayName({
+                mime: mp.mime,
+                index: mediaIdx,
+                prevText,
+                mediaNote,
+                resultText,
+                used: usedNames,
+                fallbackPrefix: 'video',
+              });
+              fnParts.push({
+                fileData: {
+                  mimeType: mp.mime,
+                  fileUri: mp.fileUri,
+                  displayName,
+                },
+              });
+              mediaIdx += 1;
+            }
+          }
+          const responseObj: Record<string, unknown> = { result: resultText };
+          if (mediaNote) responseObj.mediaNote = mediaNote;
+          rawTurns.push({
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  ...(emitId ? { id: m.toolCallId } : {}),
+                  name,
+                  response: responseObj,
+                  ...(fnParts.length > 0 ? { parts: fnParts } : {}),
+                },
+              },
+            ],
+          });
+        } else if (hasMediaPayload) {
+          const responseObj: Record<string, unknown> = {
+            result: GEMINI_MULTIMODAL_TOOL_FALLBACK_RESULT,
+            mediaFallbackNote: mediaNote || resultText,
+          };
+          rawTurns.push({
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  ...(emitId ? { id: m.toolCallId } : {}),
+                  name,
+                  response: responseObj,
+                },
+              },
+            ],
+          });
+        } else {
+          const responseObj: Record<string, unknown> = { result: resultText };
+          if (mediaNote) responseObj.mediaNote = mediaNote;
+          rawTurns.push({
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  ...(emitId ? { id: m.toolCallId } : {}),
+                  name,
+                  response: responseObj,
+                },
+              },
+            ],
+          });
+        }
+        continue;
+      }
+
       rawTurns.push({
         role: 'user',
         parts: [
@@ -360,10 +575,52 @@ export function buildGeminiBody(req: StreamRequest): Record<string, unknown> {
     p.thoughtSignature === undefined &&
     Object.keys(p).every((k) => k === 'text');
 
+  const hasFunctionResponse = (t: { parts: Record<string, unknown>[] }): boolean =>
+    t.parts.some((p) => p.functionResponse !== undefined);
+  const attachSystemNotice = (
+    targetParts: Record<string, unknown>[],
+    noticeTexts: string[],
+    fromEnd: boolean,
+  ): void => {
+    const joined = noticeTexts.join('\n\n').trim();
+    if (!joined) return;
+    const start = fromEnd ? targetParts.length - 1 : 0;
+    const step = fromEnd ? -1 : 1;
+    for (let i = start; fromEnd ? i >= 0 : i < targetParts.length; i += step) {
+      const fr = targetParts[i]?.functionResponse as { response?: Record<string, unknown> } | undefined;
+      if (fr && typeof fr === 'object') {
+        if (!fr.response || typeof fr.response !== 'object') fr.response = {};
+        const existing = typeof fr.response.system_notice === 'string' ? fr.response.system_notice : '';
+        fr.response.system_notice = existing ? `${existing}\n\n${joined}` : joined;
+        return;
+      }
+    }
+  };
+
   const merged: { role: 'user' | 'model'; parts: Record<string, unknown>[] }[] = [];
   for (const turn of rawTurns) {
     const prev = merged[merged.length - 1];
     if (prev && prev.role === turn.role) {
+      if (prev.role === 'user' && (hasFunctionResponse(prev) || hasFunctionResponse(turn))) {
+        const prevHasFr = hasFunctionResponse(prev);
+        const turnHasFr = hasFunctionResponse(turn);
+        if (prevHasFr && turnHasFr) {
+          prev.parts.push(...turn.parts);
+        } else if (prevHasFr && !turnHasFr) {
+          const texts = turn.parts
+            .map((p) => (typeof p.text === 'string' ? p.text.trim() : ''))
+            .filter(Boolean);
+          attachSystemNotice(prev.parts, texts, true);
+        } else {
+          const texts = prev.parts
+            .map((p) => (typeof p.text === 'string' ? p.text.trim() : ''))
+            .filter(Boolean);
+          const nextParts = [...turn.parts];
+          attachSystemNotice(nextParts, texts, false);
+          prev.parts = nextParts;
+        }
+        continue;
+      }
       const prevLast = prev.parts[prev.parts.length - 1];
       const first = turn.parts[0];
       if (

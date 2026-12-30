@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { getDb } from '../db/index.js';
 import { resolveBlob } from '../media/blobs.js';
+import { geminiSupportsFilesApi } from '../providers/gemini.js';
 import {
   ensureGeminiFileUri,
   invalidateGeminiFileUri,
@@ -26,11 +27,24 @@ import { resolveVideoMode, type VideoDecision, type VideoDropReason } from './vi
 import { shortRef } from './viewimage.js';
 import { MAX_INLINE_TOTAL_BYTES } from './vision.js';
 
-/** 原生内联视频 base64 硬墙：20 MiB（15 MiB 原始字节 base64 后恰好 20.00 MiB） */
+/** 向后兼容导出（历史 20 MiB base64 墙）；内部校验一律使用 maxInlineVideoBase64Bytes(cfg) */
 export const MAX_INLINE_VIDEO_BASE64_BYTES = 20 * 1024 * 1024;
+
+/** 原生内联视频 base64 硬保护顶（160 MiB base64 ≈ 120 MiB 原视频总计，遵循 D2 拍板防 Node OOM） */
+export const HARD_INLINE_VIDEO_BASE64_CAP = 160 * 1024 * 1024;
 
 export function base64BytesOf(n: number): number {
   return Math.ceil(Math.max(0, n) / 3) * 4;
+}
+
+/** 按当前视频配置计算本轮原生内联视频 base64 动态墙（不超过 HARD_INLINE_VIDEO_BASE64_CAP） */
+export function maxInlineVideoBase64Bytes(
+  cfg: Pick<VideoConfig, 'inlineMaxBytes' | 'inlineVideosPerTurn'>,
+): number {
+  return Math.min(
+    base64BytesOf(cfg.inlineMaxBytes) * Math.max(1, cfg.inlineVideosPerTurn),
+    HARD_INLINE_VIDEO_BASE64_CAP,
+  );
 }
 
 export function isVideoAttachment(a: Attachment): boolean {
@@ -284,6 +298,19 @@ export interface InjectedVideoFileUri {
   fileUri: string;
 }
 
+export interface InjectedInlineVideo {
+  msgId: string;
+  videoIndex: number;
+  blob: string;
+  name: string;
+  mime: string;
+  durationSec?: number;
+  keyframes: VideoKeyframe[];
+  totalKeyframes: number;
+  dataPrefix?: string;
+  dataLength: number;
+}
+
 export interface VideoSlotStatus {
   attached: boolean;
   delivery?: 'keyframes' | 'native';
@@ -436,12 +463,13 @@ export function planInlineVideos(args: {
       const allKeyframes = Array.isArray(att.keyframes) ? att.keyframes : [];
 
       if (decision.delivery === 'native') {
+        const inlineVideoCap = maxInlineVideoBase64Bytes(cfg);
         const rawSize = resolveVideoRawSize(att);
         const rawB64 = base64BytesOf(rawSize);
         const canNativeInline =
           rawSize > 0 &&
           rawSize <= cfg.inlineMaxBytes &&
-          totalNativeInlineB64 + rawB64 <= MAX_INLINE_VIDEO_BASE64_BYTES;
+          totalNativeInlineB64 + rawB64 <= inlineVideoCap;
         const canNativeUpload = rawSize > 0 && rawSize <= cfg.maxUploadBytes;
 
         if (canNativeInline) {
@@ -597,7 +625,9 @@ async function buildVideoContentPartsAsync(args: {
   signal?: AbortSignal;
   conflictArbitration?: boolean;
   remainingKeyframeBudget: { bytes: number };
+  nativeInlineUsedB64: { bytes: number };
   injectedFileUris: InjectedVideoFileUri[];
+  injectedInlineVideos: InjectedInlineVideo[];
   fallbackDrops: { msgId: string; videoIndex: number; name?: string; reason: VideoDropReason }[];
 }): Promise<{ parts: ContentPart[]; nativeCount: number; keyframeCount: number; addedKeyframeB64: number }> {
   const parts: ContentPart[] =
@@ -610,6 +640,7 @@ async function buildVideoContentPartsAsync(args: {
   let nativeCount = 0;
   let keyframeCount = 0;
   let addedKeyframeB64 = 0;
+  const inlineVideoCap = maxInlineVideoBase64Bytes(args.cfg);
 
   for (const item of args.items) {
     if (args.signal?.aborted) {
@@ -619,6 +650,7 @@ async function buildVideoContentPartsAsync(args: {
     if (item.delivery === 'native') {
       const found = resolveBlob(item.blob, 'full');
       let deliveredNative = false;
+      let filesApiUnsupportedNote = '';
 
       if (found) {
         let size = item.size ?? 0;
@@ -630,13 +662,32 @@ async function buildVideoContentPartsAsync(args: {
           }
         }
         const mime = item.mime || found.mime || 'video/mp4';
+        const estB64 = base64BytesOf(size);
 
-        if (item.nativeMode === 'inline' && size > 0 && size <= args.cfg.inlineMaxBytes) {
+        if (
+          item.nativeMode === 'inline' &&
+          size > 0 &&
+          size <= args.cfg.inlineMaxBytes &&
+          args.nativeInlineUsedB64.bytes + estB64 <= inlineVideoCap
+        ) {
           try {
             const data = fs.readFileSync(found.path).toString('base64');
-            if (data.length <= MAX_INLINE_VIDEO_BASE64_BYTES) {
+            if (args.nativeInlineUsedB64.bytes + data.length <= inlineVideoCap) {
+              args.nativeInlineUsedB64.bytes += data.length;
               parts.push({ type: 'text', text: item.headerNote });
               parts.push({ type: 'video_inline', mime, data });
+              args.injectedInlineVideos.push({
+                msgId: item.msgId,
+                videoIndex: item.videoIndex,
+                blob: item.blob,
+                name: item.name,
+                mime,
+                durationSec: item.durationSec,
+                keyframes: item.keyframes,
+                totalKeyframes: item.totalKeyframes || item.keyframes.length,
+                dataPrefix: data.slice(0, 64),
+                dataLength: data.length,
+              });
               nativeCount += 1;
               deliveredNative = true;
             }
@@ -645,35 +696,40 @@ async function buildVideoContentPartsAsync(args: {
           }
         } else if (size > 0 && size <= args.cfg.maxUploadBytes) {
           if (args.providerCfg?.kind === 'gemini') {
-            try {
-              const uploaded = await ensureGeminiFileUri({
-                cfg: args.providerCfg,
-                blobHash: item.blob,
-                blobPath: found.path,
-                mime,
-                bytes: size,
-                displayName: item.name,
-                signal: args.signal,
-                timeoutMs: args.cfg.timeoutMs,
-              });
-              parts.push({ type: 'text', text: item.headerNote });
-              parts.push({ type: 'video_file_uri', mime: uploaded.mime, fileUri: uploaded.fileUri });
-              args.injectedFileUris.push({
-                blobHash: item.blob,
-                blobPath: found.path,
-                mime: uploaded.mime,
-                bytes: uploaded.bytes,
-                displayName: item.name,
-                fileUri: uploaded.fileUri,
-              });
-              nativeCount += 1;
-              deliveredNative = true;
-            } catch (e) {
-              const err = e as { code?: string; name?: string };
-              if (args.signal?.aborted || err?.code === 'ABORTED' || err?.name === 'AbortError') {
-                throw e;
+            if (!geminiSupportsFilesApi(args.providerCfg.baseUrl)) {
+              const limitMiB = Math.round((args.cfg.inlineMaxBytes / (1024 * 1024)) * 10) / 10;
+              filesApiUnsupportedNote = `（Vertex AI 端点不支持 Files API，且原视频「${item.name}」超过当前内联阈值 ${limitMiB} MiB，已退回关键帧；需要看原视频可调大内联阈值。）`;
+            } else {
+              try {
+                const uploaded = await ensureGeminiFileUri({
+                  cfg: args.providerCfg,
+                  blobHash: item.blob,
+                  blobPath: found.path,
+                  mime,
+                  bytes: size,
+                  displayName: item.name,
+                  signal: args.signal,
+                  timeoutMs: args.cfg.timeoutMs,
+                });
+                parts.push({ type: 'text', text: item.headerNote });
+                parts.push({ type: 'video_file_uri', mime: uploaded.mime, fileUri: uploaded.fileUri });
+                args.injectedFileUris.push({
+                  blobHash: item.blob,
+                  blobPath: found.path,
+                  mime: uploaded.mime,
+                  bytes: uploaded.bytes,
+                  displayName: item.name,
+                  fileUri: uploaded.fileUri,
+                });
+                nativeCount += 1;
+                deliveredNative = true;
+              } catch (e) {
+                const err = e as { code?: string; name?: string };
+                if (args.signal?.aborted || err?.code === 'ABORTED' || err?.name === 'AbortError') {
+                  throw e;
+                }
+                /* 上传失败不阻断整轮对话，降级到关键帧或文字占位 */
               }
-              /* 上传失败不阻断整轮对话，降级到关键帧或文字占位 */
             }
           } else if (args.providerCfg?.kind === 'mock') {
             const mockUri = `mock://files/${item.blob.slice(0, 16)}`;
@@ -694,18 +750,19 @@ async function buildVideoContentPartsAsync(args: {
           const usedB64 = selected.reduce((sum, kf) => sum + keyframeBase64Bytes(kf), 0);
           args.remainingKeyframeBudget.bytes = Math.max(0, args.remainingKeyframeBudget.bytes - usedB64);
           addedKeyframeB64 += usedB64;
+          const kfHeader = buildKeyframeHeaderNote({
+            name: item.name,
+            used: selected.length,
+            total: item.totalKeyframes || item.keyframes.length,
+            durationSec: item.durationSec,
+            keyframes: selected,
+          });
           const fallbackItem: InlineVideoItem = {
             ...item,
             delivery: 'keyframes',
             keyframes: selected,
             base64Bytes: usedB64,
-            headerNote: buildKeyframeHeaderNote({
-              name: item.name,
-              used: selected.length,
-              total: item.totalKeyframes || item.keyframes.length,
-              durationSec: item.durationSec,
-              keyframes: selected,
-            }),
+            headerNote: filesApiUnsupportedNote ? `${filesApiUnsupportedNote}\n${kfHeader}` : kfHeader,
           };
           keyframeCount += appendKeyframeParts(parts, fallbackItem, args.conflictArbitration);
           continue;
@@ -714,7 +771,9 @@ async function buildVideoContentPartsAsync(args: {
 
       parts.push({
         type: 'text',
-        text: `（视频「${item.name}」原视频直传失败且无可用关键帧，本轮未附带视频画面。）`,
+        text: filesApiUnsupportedNote
+          ? `${filesApiUnsupportedNote}（无可用关键帧，本轮未附带视频画面。）`
+          : `（视频「${item.name}」原视频直传失败且无可用关键帧，本轮未附带视频画面。）`,
       });
       args.fallbackDrops.push({
         msgId: item.msgId,
@@ -735,7 +794,7 @@ async function buildVideoContentPartsAsync(args: {
  * 遇到 Gemini 403/404 远端句柄失效时：失效本地缓存、重新上传并原地替换消息中的 fileUri。
  */
 export async function refreshInjectedVideoFileUris(args: {
-  messages: { content: string | ContentPart[] }[];
+  messages: { content: string | ContentPart[]; mediaParts?: ContentPart[] }[];
   uris: InjectedVideoFileUri[];
   providerCfg: ProviderConfig;
   timeoutMs?: number;
@@ -770,9 +829,9 @@ export async function refreshInjectedVideoFileUris(args: {
 
   if (oldToNew.size === 0) return false;
   let replaced = false;
-  for (const msg of args.messages) {
-    if (!Array.isArray(msg.content)) continue;
-    for (const part of msg.content) {
+  const replaceInParts = (parts: ContentPart[] | undefined): void => {
+    if (!Array.isArray(parts)) return;
+    for (const part of parts) {
       if (part.type === 'video_file_uri') {
         const nextUri = oldToNew.get(part.fileUri);
         if (nextUri) {
@@ -781,8 +840,140 @@ export async function refreshInjectedVideoFileUris(args: {
         }
       }
     }
+  };
+  for (const msg of args.messages) {
+    if (Array.isArray(msg.content)) replaceInParts(msg.content);
+    if (Array.isArray(msg.mediaParts)) replaceInParts(msg.mediaParts);
   }
   return replaced;
+}
+
+export const VIDEO_INLINE_PAYLOAD_DOWNGRADE_NOTE =
+  '原视频内联体积超出上游接口限制，已自动退回关键帧，建议调小内联阈值';
+
+/** 判断消息列表（覆盖 content 与 role:'tool' mediaParts）是否包含 video_inline 部件 */
+export function hasVideoInlineParts(
+  messages: readonly { content: string | ContentPart[]; mediaParts?: ContentPart[] }[],
+): boolean {
+  const hasIn = (parts: ContentPart[] | undefined): boolean =>
+    Array.isArray(parts) && parts.some((p) => p.type === 'video_inline');
+  return messages.some((m) => (Array.isArray(m.content) && hasIn(m.content)) || hasIn(m.mediaParts));
+}
+
+/**
+ * D3 拍板降级 helper：剥离 messages（覆盖 content 与 mediaParts）中的所有 video_inline 部件，
+ * 替换为对应视频的预抽关键帧（无关键帧时替换为明确文本提示），并附带建议调小内联阈值的提示。
+ */
+export function downgradeInlineVideosToKeyframes(args: {
+  messages: { content: string | ContentPart[]; mediaParts?: ContentPart[] }[];
+  inlineVideos?: readonly InjectedInlineVideo[];
+  existingKeyframeBase64Bytes?: number;
+}): { stripped: number; replacedWithKeyframes: number; addedKeyframeB64: number } {
+  const remaining = {
+    bytes: Math.max(0, MAX_INLINE_TOTAL_BYTES - Math.max(0, args.existingKeyframeBase64Bytes ?? 0)),
+  };
+  const pool = [...(args.inlineVideos ?? [])];
+  const usedPoolIdx = new Set<number>();
+
+  let stripped = 0;
+  let replacedWithKeyframes = 0;
+  let addedKeyframeB64 = 0;
+
+  const matchInlineVideo = (mime: string, data: string): InjectedInlineVideo | null => {
+    for (let i = 0; i < pool.length; i++) {
+      if (usedPoolIdx.has(i)) continue;
+      const v = pool[i]!;
+      if (
+        v.mime === mime &&
+        v.dataLength === data.length &&
+        (!v.dataPrefix || data.startsWith(v.dataPrefix))
+      ) {
+        usedPoolIdx.add(i);
+        return v;
+      }
+    }
+    for (let i = 0; i < pool.length; i++) {
+      if (usedPoolIdx.has(i)) continue;
+      usedPoolIdx.add(i);
+      return pool[i]!;
+    }
+    return null;
+  };
+
+  const rewriteParts = (parts: ContentPart[]): ContentPart[] => {
+    if (!parts.some((p) => p.type === 'video_inline')) return parts;
+    const out: ContentPart[] = [];
+    for (const part of parts) {
+      if (part.type !== 'video_inline') {
+        out.push(part);
+        continue;
+      }
+      stripped += 1;
+      const matched = matchInlineVideo(part.mime, part.data);
+      // 若紧邻前一条是原视频提示头，则移除避免与关键帧降级说明冲突
+      if (matched && out.length > 0) {
+        const prev = out[out.length - 1]!;
+        if (prev.type === 'text' && prev.text === buildNativeVideoHeaderNote(matched.name)) {
+          out.pop();
+        }
+      }
+
+      if (matched && matched.keyframes.length > 0 && remaining.bytes > 0) {
+        const selected = subsampleKeyframes(matched.keyframes, remaining.bytes);
+        if (selected.length > 0) {
+          const imgParts: ContentPart[] = [];
+          const actualFrames: VideoKeyframe[] = [];
+          let usedB64 = 0;
+          for (const kf of selected) {
+            const found = resolveBlob(kf.blob, 'full');
+            if (!found) continue;
+            try {
+              const b64 = fs.readFileSync(found.path).toString('base64');
+              if (usedB64 + b64.length > remaining.bytes) continue;
+              usedB64 += b64.length;
+              actualFrames.push(kf);
+              imgParts.push({ type: 'image_url', image_url: { url: `data:${kf.mime || found.mime};base64,${b64}` } });
+            } catch {
+              /* 单帧读盘失败跳过 */
+            }
+          }
+          if (imgParts.length > 0) {
+            remaining.bytes = Math.max(0, remaining.bytes - usedB64);
+            addedKeyframeB64 += usedB64;
+            replacedWithKeyframes += 1;
+            const kfHeader = buildKeyframeHeaderNote({
+              name: matched.name,
+              used: actualFrames.length,
+              total: matched.totalKeyframes || matched.keyframes.length,
+              durationSec: matched.durationSec,
+              keyframes: actualFrames,
+            });
+            out.push({ type: 'text', text: `（${VIDEO_INLINE_PAYLOAD_DOWNGRADE_NOTE}。）\n${kfHeader}` });
+            out.push(...imgParts);
+            continue;
+          }
+        }
+      }
+
+      const nameHint = matched ? `视频「${matched.name}」` : '';
+      out.push({
+        type: 'text',
+        text: `（${nameHint}${VIDEO_INLINE_PAYLOAD_DOWNGRADE_NOTE}；当前无可用关键帧，本轮未附带视频画面。）`,
+      });
+    }
+    return out;
+  };
+
+  for (const msg of args.messages) {
+    if (Array.isArray(msg.content) && msg.content.some((p) => p.type === 'video_inline')) {
+      msg.content = rewriteParts(msg.content);
+    }
+    if (Array.isArray(msg.mediaParts) && msg.mediaParts.some((p) => p.type === 'video_inline')) {
+      msg.mediaParts = rewriteParts(msg.mediaParts);
+    }
+  }
+
+  return { stripped, replacedWithKeyframes, addedKeyframeB64 };
 }
 
 // ---------------------------------------------------------------- turn.ts 接线封装（批 2A-2 + 批 3B 原生异步化）
@@ -802,6 +993,8 @@ export interface TurnVideoContext {
   nativeInlineBase64Bytes: number;
   /** 本轮注入过的 Gemini video_file_uri 清单（供 403/404 自愈重传） */
   injectedFileUris: InjectedVideoFileUri[];
+  /** 本轮注入过的原生内联视频清单（供 D3 413 降级退关键帧查询） */
+  injectedInlineVideos: InjectedInlineVideo[];
   reserveTokens: number;
 }
 
@@ -857,6 +1050,7 @@ export function prepareTurnVideo(args: {
       base64Bytes: 0,
       nativeInlineBase64Bytes: 0,
       injectedFileUris: [],
+      injectedInlineVideos: [],
       reserveTokens: 0,
     };
   }
@@ -886,6 +1080,7 @@ export function prepareTurnVideo(args: {
       base64Bytes: 0,
       nativeInlineBase64Bytes: 0,
       injectedFileUris: [],
+      injectedInlineVideos: [],
       reserveTokens,
     };
   }
@@ -919,6 +1114,7 @@ export function prepareTurnVideo(args: {
     base64Bytes: plan.base64Bytes,
     nativeInlineBase64Bytes: plan.nativeInlineBase64Bytes,
     injectedFileUris: [],
+    injectedInlineVideos: [],
     reserveTokens,
   };
 }
@@ -964,6 +1160,7 @@ export async function applyTurnVideo(
   const remainingKeyframeBudget = {
     bytes: Math.max(0, MAX_INLINE_TOTAL_BYTES - Math.max(0, existingImageBase64Bytes ?? 0) - (plan?.base64Bytes ?? 0)),
   };
+  const nativeInlineUsedB64 = { bytes: 0 };
   const fallbackDrops: { msgId: string; videoIndex: number; name?: string; reason: VideoDropReason }[] = [];
   let actualFrames = 0;
   let actualNative = 0;
@@ -990,7 +1187,9 @@ export async function applyTurnVideo(
         signal: opts?.signal,
         conflictArbitration: hasDesc,
         remainingKeyframeBudget,
+        nativeInlineUsedB64,
         injectedFileUris: turnVideo.injectedFileUris,
+        injectedInlineVideos: turnVideo.injectedInlineVideos,
         fallbackDrops,
       });
       target.content = built.parts;

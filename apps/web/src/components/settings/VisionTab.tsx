@@ -173,8 +173,8 @@ export function VisionTab() {
           每轮最多识
           <input
             type="number"
-            min={1}
-            max={20}
+            min={cfg?.limits.maxPerTurnMin ?? 1}
+            max={cfg?.limits.maxPerTurnMax ?? 50}
             value={c?.maxPerTurn ?? 3}
             onChange={(e) => void save({ maxPerTurn: Number(e.target.value) })}
             className={styles.input}
@@ -186,8 +186,8 @@ export function VisionTab() {
           每轮最多带
           <input
             type="number"
-            min={1}
-            max={8}
+            min={cfg?.limits.inlinePerTurnMin ?? 1}
+            max={cfg?.limits.inlinePerTurnMax ?? 50}
             value={c?.inlinePerTurn ?? 4}
             onChange={(e) => void save({ inlinePerTurn: Number(e.target.value) })}
             className={styles.input}
@@ -199,8 +199,8 @@ export function VisionTab() {
           超时
           <input
             type="number"
-            min={3}
-            max={120}
+            min={Math.round((cfg?.limits.timeoutMsMin ?? 3000) / 1000)}
+            max={Math.round((cfg?.limits.timeoutMsMax ?? 300000) / 1000)}
             value={Math.round((c?.timeoutMs ?? 30000) / 1000)}
             onChange={(e) => void save({ timeoutMs: Number(e.target.value) * 1000 })}
             className={styles.input}
@@ -222,11 +222,14 @@ export function VisionTab() {
             value={c?.windowTurns ?? 1}
             onChange={(e) => void save({ windowTurns: Number(e.target.value) })}
             className={styles.input}
-            style={{ width: 130 }}
+            style={{ width: 145 }}
           >
             <option value={0}>只看当前轮</option>
             <option value={1}>当前 + 上一轮</option>
-            <option value={2}>再往前一轮</option>
+            <option value={2}>当前 + 前 2 轮</option>
+            <option value={3}>当前 + 前 3 轮</option>
+            <option value={4}>当前 + 前 4 轮</option>
+            <option value={5}>当前 + 前 5 轮</option>
           </select>
         </label>
       </div>
@@ -235,8 +238,8 @@ export function VisionTab() {
         窗口调大每轮会多花 token —— 一张图按 1200 token 估。
       </p>
       <p className={styles.note}>
-        「每轮最多识」是主动跑 VLM 的额度（默认 3）；「最多带原图」是 self/both 透传的额度（默认 4，1~8）。
-        单张 &gt; 4 MiB、总字节 &gt; 12 MiB（base64 后）、或格式不支持（HEIC）的图不会带原图，会改用识图描述兜底。
+        「每轮最多识」是主动跑 VLM 的额度（默认 3，1~50）；「最多带原图」是 self/both 透传的额度（默认 4，1~50）。
+        单张 &gt; 20 MiB、总字节 &gt; 64 MiB（base64 后）、或格式不支持（HEIC）的图不会带原图，会改用识图描述兜底。
         动图<b>只识别第一帧</b>（抽帧要 ffmpeg，会破坏零原生依赖这条线）。
       </p>
 

@@ -555,15 +555,15 @@ async function main() {
   {
     const chatS = await mkChat('限额穿透');
     await setMode('self', { inlinePerTurn: 4 });
-    // 造一张 4.5 MiB 的图：上传上限 5 MiB 收得下，自动带图上限 4 MiB 会拒
-    const big = await upload(pngBytes(Math.round(4.5 * 1024 * 1024)), 'big45.png');
-    ok('4.5 MiB 的图上传成功（上传上限 5 MiB）', big.status === 200 && !!big.body.blob, `${big.status}`);
-    const bigAtt = [{ blob: big.body.blob, name: 'big45.png', mime: 'image/png', size: Math.round(4.5 * 1024 * 1024) }];
+    // 造一张 21 MiB 的图：上传上限 25 MiB 收得下，自动带图上限 20 MiB 会拒
+    const big = await upload(pngBytes(21 * 1024 * 1024), 'big21.png');
+    ok('21 MiB 的图上传成功（上传上限 25 MiB）', big.status === 200 && !!big.body.blob, `${big.status}`);
+    const bigAtt = [{ blob: big.body.blob, name: 'big21.png', mime: 'image/png', size: 21 * 1024 * 1024 }];
 
     // 自动带图：应该 over_size
     calls = [];
     const s1 = await send(chatS, '自动带图看这张。', bigAtt);
-    ok('★ 自动带图：4.5 MiB 超 4 MiB → over_size', ((replyOf(s1.list, s1.token)?.body?.vision?.fallbacks ?? []).includes('over_size')), JSON.stringify(replyOf(s1.list, s1.token)?.body?.vision?.fallbacks ?? []));
+    ok('★ 自动带图：21 MiB 超 20 MiB → over_size', ((replyOf(s1.list, s1.token)?.body?.vision?.fallbacks ?? []).includes('over_size')), JSON.stringify(replyOf(s1.list, s1.token)?.body?.vision?.fallbacks ?? []));
     const sMsgId = s1.list.find((m) => m.roundToken === s1.token && m.senderKind === 'user')?.id ?? '';
 
     // 推过锚点，让它只能靠 view_image 拿
@@ -572,7 +572,7 @@ async function main() {
     toolScript = [{ name: 'view_image', args: { message_id: sMsgId, index: 0 } }, { text: '好。' }];
     await send(chatS, '那你重看一下这张。', undefined);
     ok(
-      '★★ 洞⑧：view_image **也不许**把超 4 MiB 的原图塞进去（旧代码会放行）',
+      '★★ 洞⑧：view_image **也不许**把超 20 MiB 的原图塞进去（旧代码会放行）',
       chatCalls().every((c) => c.imageCount === 0),
       JSON.stringify(chatCalls().map((c) => c.imageCount)),
     );

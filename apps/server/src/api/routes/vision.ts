@@ -60,7 +60,24 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
 
   /** 读识图配置 + 缓存概况（设置页那块用它渲染） */
   app.get('/api/vision', async () => {
-    const { readVisionConfig, cacheStats, visionReady, DEFAULT_VISION_PROMPT, MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TOTAL_BYTES, MAX_DEGRADED_DESCRIBE_PER_TURN, INLINE_PER_TURN_MIN, INLINE_PER_TURN_MAX } = await import('../../core/vision.js');
+    const {
+      readVisionConfig,
+      cacheStats,
+      visionReady,
+      DEFAULT_VISION_PROMPT,
+      MAX_INLINE_IMAGE_BYTES,
+      MAX_INLINE_TOTAL_BYTES,
+      MAX_DEGRADED_DESCRIBE_PER_TURN,
+      INLINE_PER_TURN_MIN,
+      INLINE_PER_TURN_MAX,
+      VISION_WINDOW_TURNS_ALLOWED,
+      VISION_MAX_PER_TURN_MIN,
+      VISION_MAX_PER_TURN_MAX,
+      VISION_MAX_TOKENS_MIN,
+      VISION_MAX_TOKENS_MAX,
+      VISION_TIMEOUT_MS_MIN,
+      VISION_TIMEOUT_MS_MAX,
+    } = await import('../../core/vision.js');
     const cfg = readVisionConfig();
     return {
       config: cfg,
@@ -73,6 +90,13 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
         maxImageBytes: MAX_INLINE_IMAGE_BYTES,
         maxTotalBytes: MAX_INLINE_TOTAL_BYTES,
         degradedDescribe: MAX_DEGRADED_DESCRIBE_PER_TURN,
+        maxPerTurnMin: VISION_MAX_PER_TURN_MIN,
+        maxPerTurnMax: VISION_MAX_PER_TURN_MAX,
+        windowTurnsAllowed: VISION_WINDOW_TURNS_ALLOWED,
+        maxTokensMin: VISION_MAX_TOKENS_MIN,
+        maxTokensMax: VISION_MAX_TOKENS_MAX,
+        timeoutMsMin: VISION_TIMEOUT_MS_MIN,
+        timeoutMsMax: VISION_TIMEOUT_MS_MAX,
       },
       modes: ['off', 'vlm', 'self', 'both'],
     };

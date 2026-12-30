@@ -15,7 +15,7 @@ import { keyring } from '../crypto/envelope.js';
 import { getDb } from '../db/index.js';
 import { providerConfig, VaultLockedError } from './config.js';
 import {
-  invalidateGoogleTokenCache,
+  geminiSupportsFilesApi, invalidateGoogleTokenCache,
   normalizeGeminiApiBase,
   resolveGeminiHeaders,
   type GeminiResolvedHeaders,
@@ -663,6 +663,13 @@ async function runEnsureGeminiFileUri(
 export async function ensureGeminiFileUri(args: EnsureGeminiFileUriArgs): Promise<UploadedGeminiFile> {
   if (args.signal?.aborted) {
     throw new ProviderError('ABORTED', '视频上传已中止', { retryable: false });
+  }
+  if (!geminiSupportsFilesApi(args.cfg.baseUrl)) {
+    throw new ProviderError(
+      'FILES_API_UNSUPPORTED',
+      'Vertex AI 端点不支持 Gemini Files API，请增大内联阈值或使用关键帧',
+      { retryable: false },
+    );
   }
 
   const key = `${args.cfg.id}:${args.blobHash}`;

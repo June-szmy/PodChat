@@ -100,6 +100,22 @@ export function isReasoningReplayRejectError(text: string): boolean {
   return !isContextLengthError(text) && /reasoning_content/i.test(text);
 }
 
+export function isGeminiFunctionResponsePartsRejectError(text: string): boolean {
+  return (
+    !isContextLengthError(text) &&
+    /Unknown name \\?["']parts\\?["']|function_response\.parts|functionResponse\.parts|invalid.*functionResponse.*parts/i.test(text)
+  );
+}
+
+export function isPayloadTooLargeError(status: number | undefined, text: string): boolean {
+  if (status === 413) return true;
+  return (
+    status === 400 &&
+    !isContextLengthError(text) &&
+    /payload.*size|request.*too large|exceeds.*limit|entity too large|body.*too large|too large/i.test(text)
+  );
+}
+
 export function isGenericSchemaRejectError(text: string): boolean {
   return (
     !isContextLengthError(text) &&

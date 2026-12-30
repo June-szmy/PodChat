@@ -72,15 +72,32 @@ export const DEFAULT_VISION: VisionConfig = {
 
 /** 带原图的张数上限（设置里的范围） */
 export const INLINE_PER_TURN_MIN = 1;
-export const INLINE_PER_TURN_MAX = 8;
-/** 单张原图透传上限（磁盘字节）：4 MiB */
-export const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
-/** 每 turn 视觉 parts 总字节上限：12 MiB，按 base64 后口径 */
-export const MAX_INLINE_TOTAL_BYTES = 12 * 1024 * 1024;
+export const INLINE_PER_TURN_MAX = 50;
+/** 单张原图透传上限（磁盘字节）：20 MiB */
+export const MAX_INLINE_IMAGE_BYTES = 20 * 1024 * 1024;
+/** 每 turn 视觉 parts 总字节上限：64 MiB，按 base64 后口径 */
+export const MAX_INLINE_TOTAL_BYTES = 64 * 1024 * 1024;
 /** 降级描述的 VLM 额度（不占 maxPerTurn） */
-export const MAX_DEGRADED_DESCRIBE_PER_TURN = 9;
+export const MAX_DEGRADED_DESCRIBE_PER_TURN = 30;
+/** 识图窗口允许档位（0..5，默认 1 守住防重复读） */
+export const VISION_WINDOW_TURNS_ALLOWED = [0, 1, 2, 3, 4, 5] as const;
+/** 后台 VLM 每轮上限范围 */
+export const VISION_MAX_PER_TURN_MIN = 1;
+export const VISION_MAX_PER_TURN_MAX = 50;
+/** 后台 VLM 最大输出 tokens 范围 */
+export const VISION_MAX_TOKENS_MIN = 64;
+export const VISION_MAX_TOKENS_MAX = 8192;
+/** 后台 VLM 超时范围（毫秒） */
+export const VISION_TIMEOUT_MS_MIN = 3_000;
+export const VISION_TIMEOUT_MS_MAX = 300_000;
 /** 允许透传的图片格式（HEIC 等一律走「格式不支持」占位） */
 export const INLINE_MIME_ALLOW = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+function parseVisionWindowTurns(val: unknown, fallback: number): number {
+  if (val === undefined || val === null || val === '' || typeof val === 'boolean') return fallback;
+  const n = Number(val);
+  return Number.isInteger(n) && (VISION_WINDOW_TURNS_ALLOWED as readonly number[]).includes(n) ? n : fallback;
+}
 
 const SETTING_KEY = 'vision.config';
 
@@ -124,11 +141,11 @@ export function readVisionConfig(): VisionConfig {
        * ★ v0.21.14：缺省 / 坏值一律回落到 1（= 现状语义）。
        *   `0` 是**合法值**（只当前轮），所以不能用 `|| 默认值` 那种写法 —— 那会把 0 吞掉。
        */
-      windowTurns: [0, 1, 2].includes(Number(parsed.windowTurns)) ? Number(parsed.windowTurns) : DEFAULT_VISION.windowTurns,
+      windowTurns: parseVisionWindowTurns(parsed.windowTurns, DEFAULT_VISION.windowTurns),
       enabled: mode !== 'off',
-      maxPerTurn: Math.max(1, Number(parsed.maxPerTurn ?? DEFAULT_VISION.maxPerTurn) || 3),
-      maxTokens: Math.max(64, Number(parsed.maxTokens ?? DEFAULT_VISION.maxTokens) || 400),
-      timeoutMs: Math.max(3000, Number(parsed.timeoutMs ?? DEFAULT_VISION.timeoutMs) || 30000),
+      maxPerTurn: Math.min(VISION_MAX_PER_TURN_MAX, Math.max(VISION_MAX_PER_TURN_MIN, Number(parsed.maxPerTurn ?? DEFAULT_VISION.maxPerTurn) || 3)),
+      maxTokens: Math.min(VISION_MAX_TOKENS_MAX, Math.max(VISION_MAX_TOKENS_MIN, Number(parsed.maxTokens ?? DEFAULT_VISION.maxTokens) || 400)),
+      timeoutMs: Math.min(VISION_TIMEOUT_MS_MAX, Math.max(VISION_TIMEOUT_MS_MIN, Number(parsed.timeoutMs ?? DEFAULT_VISION.timeoutMs) || 30000)),
       cacheLimit: Math.max(1, Number(parsed.cacheLimit ?? DEFAULT_VISION.cacheLimit) || 500),
     };
   } catch {
@@ -155,11 +172,11 @@ export function writeVisionConfig(patch: Partial<VisionConfig> & { enabled?: boo
       INLINE_PER_TURN_MAX,
       Math.max(INLINE_PER_TURN_MIN, Number(patch.inlinePerTurn ?? cur.inlinePerTurn) || cur.inlinePerTurn),
     ),
-    windowTurns: [0, 1, 2].includes(Number(patch.windowTurns)) ? Number(patch.windowTurns) : cur.windowTurns,
-    // 这几个不能靠 patch 传成 0 / 负数
-    maxPerTurn: Math.max(1, Number(patch.maxPerTurn ?? cur.maxPerTurn) || cur.maxPerTurn),
-    maxTokens: Math.max(64, Number(patch.maxTokens ?? cur.maxTokens) || cur.maxTokens),
-    timeoutMs: Math.max(3000, Number(patch.timeoutMs ?? cur.timeoutMs) || cur.timeoutMs),
+    windowTurns: parseVisionWindowTurns(patch.windowTurns, cur.windowTurns),
+    // 这几个不能靠 patch 传成 0 / 负数，且受上界夹紧
+    maxPerTurn: Math.min(VISION_MAX_PER_TURN_MAX, Math.max(VISION_MAX_PER_TURN_MIN, Number(patch.maxPerTurn ?? cur.maxPerTurn) || cur.maxPerTurn)),
+    maxTokens: Math.min(VISION_MAX_TOKENS_MAX, Math.max(VISION_MAX_TOKENS_MIN, Number(patch.maxTokens ?? cur.maxTokens) || cur.maxTokens)),
+    timeoutMs: Math.min(VISION_TIMEOUT_MS_MAX, Math.max(VISION_TIMEOUT_MS_MIN, Number(patch.timeoutMs ?? cur.timeoutMs) || cur.timeoutMs)),
     cacheLimit: Math.max(1, Number(patch.cacheLimit ?? cur.cacheLimit) || cur.cacheLimit),
   };
   setSetting(SETTING_KEY, { plain: JSON.stringify(next) });

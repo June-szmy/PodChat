@@ -11,6 +11,7 @@ import { money } from './shared.tsx';
 
 export function VideoCard() {
   const providers = useStore((s) => s.providers);
+  const setVideoExtract = useStore((s) => s.setVideoExtract);
   const [expanded, setExpanded] = useState(true);
   const [state, setState] = useState<VideoStatusResponse | null>(null);
   const [precheck, setPrecheck] = useState<VideoPrecheckResponse | null>(null);
@@ -46,6 +47,11 @@ export function VideoCard() {
     try {
       const res = await api.saveVideo(patch);
       setState(res); setGuardDraft(guardDraftFromConfig(res.config)); setMsg(okText);
+      setVideoExtract({
+        maxUploadBytes: res.config.maxUploadBytes,
+        keyframeCount: res.config.keyframeCount,
+        keyframeMaxBytes: res.config.keyframeMaxBytes,
+      });
       await loadPrecheck(precheckMode ?? res.config.mode);
     } catch (e) { setErrMsg(`保存失败：${(e as Error).message}`); if (precheckMode) await loadPrecheck(precheckMode); }
     finally { setBusy(false); }

@@ -19,7 +19,18 @@ import { DEFAULT_TURN_TIMEOUT_MS, MAX_TURN_TIMEOUT_MS } from '../apps/server/src
 import { AUTOLOCK_OPTIONS, DEFAULT_AUTOLOCK_MINUTES } from '../apps/server/src/core/autolock.ts';
 import { DEFAULT_PREFS } from '../apps/server/src/core/prefs.ts';
 import { DEFAULT_SEARCH } from '../apps/server/src/core/websearch.ts';
-import { DEFAULT_VISION, INLINE_PER_TURN_MIN, INLINE_PER_TURN_MAX } from '../apps/server/src/core/vision.ts';
+import {
+  DEFAULT_VISION,
+  INLINE_PER_TURN_MIN,
+  INLINE_PER_TURN_MAX,
+  VISION_WINDOW_TURNS_ALLOWED,
+  VISION_MAX_PER_TURN_MIN,
+  VISION_MAX_PER_TURN_MAX,
+  VISION_MAX_TOKENS_MIN,
+  VISION_MAX_TOKENS_MAX,
+  VISION_TIMEOUT_MS_MIN,
+  VISION_TIMEOUT_MS_MAX,
+} from '../apps/server/src/core/vision.ts';
 import { DEFAULT_VIDEO, VIDEO_LIMITS, VIDEO_VLM_STRATEGIES } from '../apps/server/src/core/video.ts';
 import { VIDEO_MODES } from '../apps/server/src/core/videomode.ts';
 import { DEFAULT_IMAGEGEN } from '../apps/server/src/core/imagegen.ts';
@@ -262,10 +273,10 @@ export function buildDoc() {
   }
   const VISION_CLAMP = {
     inlinePerTurn: `${INLINE_PER_TURN_MIN}..${INLINE_PER_TURN_MAX}`,
-    windowTurns: '0 / 1 / 2',
-    maxPerTurn: '不小于 1',
-    maxTokens: '不小于 64',
-    timeoutMs: '不小于 3000',
+    windowTurns: VISION_WINDOW_TURNS_ALLOWED.join(' / '),
+    maxPerTurn: `${VISION_MAX_PER_TURN_MIN}..${VISION_MAX_PER_TURN_MAX}`,
+    maxTokens: `${VISION_MAX_TOKENS_MIN}..${VISION_MAX_TOKENS_MAX}`,
+    timeoutMs: `${VISION_TIMEOUT_MS_MIN}..${VISION_TIMEOUT_MS_MAX}`,
     cacheLimit: '不小于 1',
   };
   for (const key of Object.keys(DEFAULT_VISION)) {

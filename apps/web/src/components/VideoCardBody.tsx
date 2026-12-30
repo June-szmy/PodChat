@@ -51,23 +51,24 @@ export function validateVideoGuardDraft(
   limits?: VideoStatusResponse['limits'],
 ): { ok: true; patch: Partial<VideoConfigDto> } | { ok: false; error: string } {
   const minUploadMiB = Math.round((limits?.maxUploadBytesMin ?? 10 * 1024 * 1024) / (1024 * 1024));
-  const maxUploadMiB = Math.round((limits?.maxUploadBytesMax ?? 100 * 1024 * 1024) / (1024 * 1024));
+  const maxUploadMiB = Math.round((limits?.maxUploadBytesMax ?? 500 * 1024 * 1024) / (1024 * 1024));
   const minInlineMiB = Math.round((limits?.inlineMaxBytesMin ?? 2 * 1024 * 1024) / (1024 * 1024));
-  const maxInlineMiB = Math.round((limits?.inlineMaxBytesMax ?? 20 * 1024 * 1024) / (1024 * 1024));
+  const maxInlineMiB = Math.round((limits?.inlineMaxBytesMax ?? 100 * 1024 * 1024) / (1024 * 1024));
   const minInlinePerTurn = limits?.inlineVideosPerTurnMin ?? 1;
-  const maxInlinePerTurn = limits?.inlineVideosPerTurnMax ?? 2;
+  const maxInlinePerTurn = limits?.inlineVideosPerTurnMax ?? 20;
   const minKf = limits?.keyframeCountMin ?? 2;
-  const maxKf = limits?.keyframeCountMax ?? 12;
+  const maxKf = limits?.keyframeCountMax ?? 32;
   const minKfKiB = Math.round((limits?.keyframeMaxBytesMin ?? 64 * 1024) / 1024);
-  const maxKfKiB = Math.round((limits?.keyframeMaxBytesMax ?? 512 * 1024) / 1024);
+  const maxKfKiB = Math.round((limits?.keyframeMaxBytesMax ?? 2048 * 1024) / 1024);
   const minPerTurn = limits?.maxPerTurnMin ?? 1;
-  const maxPerTurn = limits?.maxPerTurnMax ?? 4;
+  const maxPerTurn = limits?.maxPerTurnMax ?? 30;
   const minTimeoutSec = Math.round((limits?.timeoutMsMin ?? 15_000) / 1000);
-  const maxTimeoutSec = Math.round((limits?.timeoutMsMax ?? 300_000) / 1000);
+  const maxTimeoutSec = Math.round((limits?.timeoutMsMax ?? 600_000) / 1000);
   const minTokens = limits?.maxTokensMin ?? 128;
-  const maxTokens = limits?.maxTokensMax ?? 2048;
+  const maxTokens = limits?.maxTokensMax ?? 8192;
   const minCache = limits?.cacheLimitMin ?? 10;
   const maxCache = limits?.cacheLimitMax ?? 2000;
+  const allowedWindowTurns = limits?.windowTurnsAllowed ?? [0, 1, 2, 3, 4, 5];
 
   const uploadMiB = Number(draft.maxUploadMiB);
   const inlineMiB = Number(draft.inlineMaxMiB);
@@ -85,8 +86,8 @@ export function validateVideoGuardDraft(
     return { ok: false, error: `内联直传阈值须为 ${minInlineMiB}~${maxInlineMiB} MiB 之间的整数` };
   if (!Number.isInteger(inlinePerTurn) || inlinePerTurn < minInlinePerTurn || inlinePerTurn > maxInlinePerTurn)
     return { ok: false, error: `单轮直传/关键帧视频数须为 ${minInlinePerTurn}~${maxInlinePerTurn} 之间的整数` };
-  if (![0, 1, 2].includes(draft.windowTurns))
-    return { ok: false, error: '轮次窗口只能是 0 / 1 / 2' };
+  if (!allowedWindowTurns.includes(draft.windowTurns))
+    return { ok: false, error: `轮次窗口只能是 ${allowedWindowTurns.join(' / ')}` };
   if (!Number.isInteger(kfCount) || kfCount < minKf || kfCount > maxKf)
     return { ok: false, error: `抽帧数须为 ${minKf}~${maxKf} 之间的整数` };
   if (!Number.isInteger(kfKiB) || kfKiB < minKfKiB || kfKiB > maxKfKiB)
@@ -319,36 +320,39 @@ export function VideoCardBody({
       <div className={styles.sectionTitle} style={{ marginTop: 16 }}>护栏参数与提示词</div>
       <div className={styles.row2} style={{ flexWrap: 'wrap', gap: 10 }}>
         <label className={styles.keyMask}>
-          上传上限 <input type="number" className={styles.input} style={{ width: 68 }} min={Math.round((limits?.maxUploadBytesMin ?? 10 * 1024 * 1024) / (1024 * 1024))} max={Math.round((limits?.maxUploadBytesMax ?? 100 * 1024 * 1024) / (1024 * 1024))} value={guardDraft.maxUploadMiB} onChange={(e) => setGuardDraft((d) => ({ ...d, maxUploadMiB: e.target.value }))} /> MiB
+          上传上限 <input type="number" className={styles.input} style={{ width: 68 }} min={Math.round((limits?.maxUploadBytesMin ?? 10 * 1024 * 1024) / (1024 * 1024))} max={Math.round((limits?.maxUploadBytesMax ?? 500 * 1024 * 1024) / (1024 * 1024))} value={guardDraft.maxUploadMiB} onChange={(e) => setGuardDraft((d) => ({ ...d, maxUploadMiB: e.target.value }))} /> MiB
         </label>
         <label className={styles.keyMask}>
-          内联阈值 <input type="number" className={styles.input} style={{ width: 64 }} min={Math.round((limits?.inlineMaxBytesMin ?? 2 * 1024 * 1024) / (1024 * 1024))} max={Math.round((limits?.inlineMaxBytesMax ?? 20 * 1024 * 1024) / (1024 * 1024))} value={guardDraft.inlineMaxMiB} onChange={(e) => setGuardDraft((d) => ({ ...d, inlineMaxMiB: e.target.value }))} /> MiB
+          内联阈值 <input type="number" className={styles.input} style={{ width: 64 }} min={Math.round((limits?.inlineMaxBytesMin ?? 2 * 1024 * 1024) / (1024 * 1024))} max={Math.round((limits?.inlineMaxBytesMax ?? 100 * 1024 * 1024) / (1024 * 1024))} value={guardDraft.inlineMaxMiB} onChange={(e) => setGuardDraft((d) => ({ ...d, inlineMaxMiB: e.target.value }))} /> MiB
         </label>
         <label className={styles.keyMask}>
-          单轮直传上限 <input type="number" className={styles.input} style={{ width: 58 }} min={limits?.inlineVideosPerTurnMin ?? 1} max={limits?.inlineVideosPerTurnMax ?? 2} value={guardDraft.inlineVideosPerTurn} onChange={(e) => setGuardDraft((d) => ({ ...d, inlineVideosPerTurn: e.target.value }))} /> 段
+          单轮直传上限 <input type="number" className={styles.input} style={{ width: 58 }} min={limits?.inlineVideosPerTurnMin ?? 1} max={limits?.inlineVideosPerTurnMax ?? 20} value={guardDraft.inlineVideosPerTurn} onChange={(e) => setGuardDraft((d) => ({ ...d, inlineVideosPerTurn: e.target.value }))} /> 段
         </label>
         <label className={styles.keyMask}>
           视频活几轮{' '}
-          <select className={styles.input} style={{ width: 130 }} value={guardDraft.windowTurns} onChange={(e) => setGuardDraft((d) => ({ ...d, windowTurns: Number(e.target.value) }))}>
+          <select className={styles.input} style={{ width: 145 }} value={guardDraft.windowTurns} onChange={(e) => setGuardDraft((d) => ({ ...d, windowTurns: Number(e.target.value) }))}>
             <option value={0}>仅当前轮 (0)</option>
             <option value={1}>当前 + 上一轮 (1)</option>
-            <option value={2}>再往前一轮 (2)</option>
+            <option value={2}>当前 + 前 2 轮 (2)</option>
+            <option value={3}>当前 + 前 3 轮 (3)</option>
+            <option value={4}>当前 + 前 4 轮 (4)</option>
+            <option value={5}>当前 + 前 5 轮 (5)</option>
           </select>
         </label>
         <label className={styles.keyMask}>
-          抽帧数 <input type="number" className={styles.input} style={{ width: 58 }} min={limits?.keyframeCountMin ?? 2} max={limits?.keyframeCountMax ?? 12} value={guardDraft.keyframeCount} onChange={(e) => setGuardDraft((d) => ({ ...d, keyframeCount: e.target.value }))} /> 帧
+          抽帧数 <input type="number" className={styles.input} style={{ width: 58 }} min={limits?.keyframeCountMin ?? 2} max={limits?.keyframeCountMax ?? 32} value={guardDraft.keyframeCount} onChange={(e) => setGuardDraft((d) => ({ ...d, keyframeCount: e.target.value }))} /> 帧
         </label>
         <label className={styles.keyMask}>
-          单帧上限 <input type="number" className={styles.input} style={{ width: 68 }} min={Math.round((limits?.keyframeMaxBytesMin ?? 64 * 1024) / 1024)} max={Math.round((limits?.keyframeMaxBytesMax ?? 512 * 1024) / 1024)} value={guardDraft.keyframeMaxKiB} onChange={(e) => setGuardDraft((d) => ({ ...d, keyframeMaxKiB: e.target.value }))} /> KiB
+          单帧上限 <input type="number" className={styles.input} style={{ width: 68 }} min={Math.round((limits?.keyframeMaxBytesMin ?? 64 * 1024) / 1024)} max={Math.round((limits?.keyframeMaxBytesMax ?? 2048 * 1024) / 1024)} value={guardDraft.keyframeMaxKiB} onChange={(e) => setGuardDraft((d) => ({ ...d, keyframeMaxKiB: e.target.value }))} /> KiB
         </label>
         <label className={styles.keyMask}>
-          单轮 VLM 上限 <input type="number" className={styles.input} style={{ width: 58 }} min={limits?.maxPerTurnMin ?? 1} max={limits?.maxPerTurnMax ?? 4} value={guardDraft.maxPerTurn} onChange={(e) => setGuardDraft((d) => ({ ...d, maxPerTurn: e.target.value }))} /> 段
+          单轮 VLM 上限 <input type="number" className={styles.input} style={{ width: 58 }} min={limits?.maxPerTurnMin ?? 1} max={limits?.maxPerTurnMax ?? 30} value={guardDraft.maxPerTurn} onChange={(e) => setGuardDraft((d) => ({ ...d, maxPerTurn: e.target.value }))} /> 段
         </label>
         <label className={styles.keyMask}>
-          超时 <input type="number" className={styles.input} style={{ width: 68 }} min={Math.round((limits?.timeoutMsMin ?? 15_000) / 1000)} max={Math.round((limits?.timeoutMsMax ?? 300_000) / 1000)} value={guardDraft.timeoutSec} onChange={(e) => setGuardDraft((d) => ({ ...d, timeoutSec: e.target.value }))} /> 秒
+          超时 <input type="number" className={styles.input} style={{ width: 68 }} min={Math.round((limits?.timeoutMsMin ?? 15_000) / 1000)} max={Math.round((limits?.timeoutMsMax ?? 600_000) / 1000)} value={guardDraft.timeoutSec} onChange={(e) => setGuardDraft((d) => ({ ...d, timeoutSec: e.target.value }))} /> 秒
         </label>
         <label className={styles.keyMask}>
-          最大输出 <input type="number" className={styles.input} style={{ width: 74 }} min={limits?.maxTokensMin ?? 128} max={limits?.maxTokensMax ?? 2048} value={guardDraft.maxTokens} onChange={(e) => setGuardDraft((d) => ({ ...d, maxTokens: e.target.value }))} /> tokens
+          最大输出 <input type="number" className={styles.input} style={{ width: 74 }} min={limits?.maxTokensMin ?? 128} max={limits?.maxTokensMax ?? 8192} value={guardDraft.maxTokens} onChange={(e) => setGuardDraft((d) => ({ ...d, maxTokens: e.target.value }))} /> tokens
         </label>
         <label className={styles.keyMask}>
           缓存上限 <input type="number" className={styles.input} style={{ width: 74 }} min={limits?.cacheLimitMin ?? 10} max={limits?.cacheLimitMax ?? 2000} value={guardDraft.cacheLimit} onChange={(e) => setGuardDraft((d) => ({ ...d, cacheLimit: e.target.value }))} /> 条

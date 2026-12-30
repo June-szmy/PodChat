@@ -98,6 +98,8 @@ export interface ChatMessage {
   providerBlocks?: ProviderOpaqueBlock[];
   /** ★ v1.20.3：openai-compat 同轮多跳思考回传缓冲，仅用于当前 turn 内存，绝不落库 */
   reasoningContent?: string;
+  /** ★ v1.22.3：单条 role:'tool' 关联的多模态媒体回灌部件，仅用于当前 turn 内存，绝不落库 */
+  mediaParts?: ContentPart[];
 }
 
 function extractPlainText(content: string | ContentPart[]): string {
@@ -192,6 +194,8 @@ export interface StreamRequest {
   timeoutMs?: number;
   /** ★ v1.20.3：单跳工具调用策略（'omit' 专供 400 降级后彻底省略 tool_choice 字段） */
   toolChoice?: 'auto' | 'none' | 'omit';
+  /** ★ v1.22.3：Gemini 400 Unknown name "parts" 单次降级开关（剥离 functionResponse.parts 并改写降级回执） */
+  disableGeminiFunctionResponseParts?: boolean;
 }
 
 export interface StreamChunk {

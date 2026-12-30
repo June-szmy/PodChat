@@ -209,10 +209,10 @@ ok('★ 名字里的 ../ 被净化（落在根上）', up4.status === 200 && up4
 ok('★ 外面没有生成 evil.txt', !fs.existsSync(path.join(DATA, 'evil.txt')) && !fs.existsSync(path.join(DATA, '..', 'evil.txt')), '');
 const upDocx = await uploadShared(Buffer.from('PK fake', 'utf8'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'a.docx');
 ok('（对照）docx 仍然 415（白名单没放宽）', upDocx.status === 415, `status=${upDocx.status}`);
-const bigImg = Buffer.alloc(5 * 1024 * 1024 + 1024);
+const bigImg = Buffer.alloc(25 * 1024 * 1024 + 1024);
 Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bigImg, 0);
 const upBig = await uploadShared(bigImg, 'image/png', 'big.png');
-ok('（对照）超 5MB 的图仍然 413', upBig.status === 413, `status=${upBig.status}`);
+ok('（对照）超 25MB 的图仍然 413', upBig.status === 413, `status=${upBig.status}`);
 
 // 手工拖进 shared 根的文件（模拟用户在资源管理器里放）→ 来源应该是 disk
 fs.writeFileSync(path.join(SHARED, 'manual.txt'), '手工放的\n');

@@ -688,21 +688,9 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
   });
 }
 
-const VIDEO_UPLOAD_DEFAULT_BYTES = 50 * 1024 * 1024;
-const VIDEO_UPLOAD_MIN_BYTES = 10 * 1024 * 1024;
-const VIDEO_UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
-
-function readVideoMaxUploadBytes(): number {
-  const row = getSetting('video.config');
-  if (!row?.plain) return VIDEO_UPLOAD_DEFAULT_BYTES;
-  try {
-    const parsed = JSON.parse(row.plain) as { maxUploadBytes?: unknown };
-    const n = Number(parsed?.maxUploadBytes);
-    if (!Number.isFinite(n)) return VIDEO_UPLOAD_DEFAULT_BYTES;
-    return Math.min(VIDEO_UPLOAD_MAX_BYTES, Math.max(VIDEO_UPLOAD_MIN_BYTES, Math.floor(n)));
-  } catch {
-    return VIDEO_UPLOAD_DEFAULT_BYTES;
-  }
+async function readVideoMaxUploadBytes(): Promise<number> {
+  const { readVideoConfig } = await import('../../core/video.js');
+  return readVideoConfig().maxUploadBytes;
 }
 
 type DestroyableStream = NodeJS.ReadableStream & {
@@ -755,7 +743,7 @@ async function registerVideoUploadPlugin(app: FastifyInstance): Promise<void> {
   app.post<{ Querystring: { name?: string }; Body: unknown }>('/api/upload/video', async (req, reply) => {
     const { feedVideoSniff, closeWriteStream, VIDEO_SNIFF_MAX_BYTES } = await import('../../media/upload.js');
     type VideoSniffRes = ReturnType<typeof feedVideoSniff>;
-    const maxBytes = readVideoMaxUploadBytes();
+    const maxBytes = await readVideoMaxUploadBytes();
     const payload = req.body as DestroyableStream | undefined;
 
     const clRaw = req.headers['content-length'];

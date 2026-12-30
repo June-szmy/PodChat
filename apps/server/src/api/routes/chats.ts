@@ -278,16 +278,16 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       reply.code(404);
       return { error: 'chat 不存在' };
     }
-    const { sniffImageMime, writeBlob, MAX_IMAGE_BYTES } = await import('../../media/upload.js');
+    const { sniffImageMime, writeBlob, MAX_AVATAR_BYTES } = await import('../../media/upload.js');
     const raw = req.body as Buffer | string | undefined;
     const buf = rawBodyToBuffer(raw);
     if (!buf.length) {
       reply.code(400);
       return { error: '空内容' };
     }
-    if (buf.length > MAX_IMAGE_BYTES) {
+    if (buf.length > MAX_AVATAR_BYTES) {
       reply.code(413);
-      return { error: `头像太大：${buf.length} 字节，上限 ${MAX_IMAGE_BYTES}` };
+      return { error: `头像太大：${buf.length} 字节，上限 ${MAX_AVATAR_BYTES}` };
     }
     const sniffed = sniffImageMime(buf);
     if (!sniffed) {

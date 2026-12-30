@@ -68,29 +68,29 @@
 | search.config.fetchMode | api | 无 | apps/server/src/core/websearch.ts:51 |
 | search.config.localFetchForceDirect | false | 无 | apps/server/src/core/websearch.ts:52 |
 | vision.config.mode | off | 无 | apps/server/src/core/vision.ts:60 |
-| vision.config.inlinePerTurn | 4 | 1..8 | apps/server/src/core/vision.ts:61 |
-| vision.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/vision.ts:62 |
+| vision.config.inlinePerTurn | 4 | 1..50 | apps/server/src/core/vision.ts:61 |
+| vision.config.windowTurns | 1 | 0 / 1 / 2 / 3 / 4 / 5 | apps/server/src/core/vision.ts:62 |
 | vision.config.enabled | false | 无 | apps/server/src/core/vision.ts:63 |
 | vision.config.provider_id | null | 无 | apps/server/src/core/vision.ts:64 |
 | vision.config.model_id | null | 无 | apps/server/src/core/vision.ts:65 |
-| vision.config.maxPerTurn | 3 | 不小于 1 | apps/server/src/core/vision.ts:66 |
+| vision.config.maxPerTurn | 3 | 1..50 | apps/server/src/core/vision.ts:66 |
 | vision.config.prompt | '' | 无 | apps/server/src/core/vision.ts:67 |
-| vision.config.maxTokens | 400 | 不小于 64 | apps/server/src/core/vision.ts:68 |
-| vision.config.timeoutMs | 30000 | 不小于 3000 | apps/server/src/core/vision.ts:69 |
+| vision.config.maxTokens | 400 | 64..8192 | apps/server/src/core/vision.ts:68 |
+| vision.config.timeoutMs | 30000 | 3000..300000 | apps/server/src/core/vision.ts:69 |
 | vision.config.cacheLimit | 500 | 不小于 1 | apps/server/src/core/vision.ts:70 |
 | video.config.mode | off | off / vlm / self / both | apps/server/src/core/video.ts:74 |
 | video.config.provider_id | null | 无 | apps/server/src/core/video.ts:75 |
 | video.config.model_id | null | 无 | apps/server/src/core/video.ts:76 |
 | video.config.vlmStrategy | auto | auto / native / frames | apps/server/src/core/video.ts:77 |
-| video.config.maxUploadBytes | 52428800 | 10485760..104857600 | apps/server/src/core/video.ts:78 |
-| video.config.inlineMaxBytes | 15728640 | 2097152..20971520 | apps/server/src/core/video.ts:79 |
-| video.config.inlineVideosPerTurn | 1 | 1..2 | apps/server/src/core/video.ts:80 |
-| video.config.windowTurns | 1 | 0 / 1 / 2 | apps/server/src/core/video.ts:81 |
-| video.config.keyframeCount | 6 | 2..12 | apps/server/src/core/video.ts:82 |
-| video.config.keyframeMaxBytes | 262144 | 65536..524288 | apps/server/src/core/video.ts:83 |
-| video.config.maxPerTurn | 2 | 1..4 | apps/server/src/core/video.ts:84 |
-| video.config.timeoutMs | 120000 | 15000..300000 | apps/server/src/core/video.ts:85 |
-| video.config.maxTokens | 800 | 128..2048 | apps/server/src/core/video.ts:86 |
+| video.config.maxUploadBytes | 52428800 | 10485760..524288000 | apps/server/src/core/video.ts:78 |
+| video.config.inlineMaxBytes | 15728640 | 2097152..104857600 | apps/server/src/core/video.ts:79 |
+| video.config.inlineVideosPerTurn | 1 | 1..20 | apps/server/src/core/video.ts:80 |
+| video.config.windowTurns | 1 | 0 / 1 / 2 / 3 / 4 / 5 | apps/server/src/core/video.ts:81 |
+| video.config.keyframeCount | 6 | 2..32 | apps/server/src/core/video.ts:82 |
+| video.config.keyframeMaxBytes | 262144 | 65536..2097152 | apps/server/src/core/video.ts:83 |
+| video.config.maxPerTurn | 2 | 1..30 | apps/server/src/core/video.ts:84 |
+| video.config.timeoutMs | 120000 | 15000..600000 | apps/server/src/core/video.ts:85 |
+| video.config.maxTokens | 800 | 128..8192 | apps/server/src/core/video.ts:86 |
 | video.config.prompt | '' | 0..4000 字符 | apps/server/src/core/video.ts:87 |
 | video.config.cacheLimit | 300 | 10..2000 | apps/server/src/core/video.ts:88 |
 | imagegen.config.enabled | false | 无 | apps/server/src/core/imagegen.ts:78 |

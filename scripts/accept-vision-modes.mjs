@@ -421,23 +421,23 @@ async function main() {
     void t1; void r2;
   }
 
-  // ---------------------------------------------------------------- ⑪ 限额：4 MiB / 每轮 4 张 / 12 MiB 严格前缀
-  const bigOk = await upload(pngBytes(4 * 1024 * 1024), 'exact4m.png');
-  const bigOver = await upload(pngBytes(4 * 1024 * 1024 + 1), 'over4m.png');
-  ok('上传 4MiB 与 4MiB+1 的图', bigOk.status === 200 && bigOver.status === 200, `${bigOk.status}/${bigOver.status}`);
+  // ---------------------------------------------------------------- ⑪ 限额（I-N3）：20 MiB / 每轮 4 张 / 64 MiB 严格前缀
+  const bigOk = await upload(pngBytes(20 * 1024 * 1024), 'exact20m.png');
+  const bigOver = await upload(pngBytes(20 * 1024 * 1024 + 1), 'over20m.png');
+  ok('I-N3：上传 20MiB 与 20MiB+1 的图', bigOk.status === 200 && bigOver.status === 200, `${bigOk.status}/${bigOver.status}`);
 
   await setMode('self', { inlinePerTurn: 4 });
   calls = [];
   {
-    const { token, list } = await send(chatIdYes, '正好 4MiB。', [{ blob: bigOk.body.blob, name: 'exact4m.png', mime: 'image/png', size: 4 * 1024 * 1024 }]);
+    const { token, list } = await send(chatIdYes, '正好 20MiB。', [{ blob: bigOk.body.blob, name: 'exact20m.png', mime: 'image/png', size: 20 * 1024 * 1024 }]);
     const r = replyOf(list, token, aYes);
-    ok('限额：4 MiB 整好能带', r?.body?.vision?.images === 1, JSON.stringify(r?.body?.vision));
+    ok('I-N3 限额：20 MiB 整好能带', r?.body?.vision?.images === 1, JSON.stringify(r?.body?.vision));
   }
   {
-    const { token, list } = await send(chatIdYes, '超了 1 字节。', [{ blob: bigOver.body.blob, name: 'over4m.png', mime: 'image/png', size: 4 * 1024 * 1024 + 1 }]);
+    const { token, list } = await send(chatIdYes, '超了 1 字节。', [{ blob: bigOver.body.blob, name: 'over20m.png', mime: 'image/png', size: 20 * 1024 * 1024 + 1 }]);
     const r = replyOf(list, token, aYes);
     const reasons = (r?.body?.vision?.dropped ?? []).map((d) => d.reason);
-    ok('限额：4 MiB+1 不带 + over_size', (r?.body?.vision?.images ?? 0) === 0 && reasons.includes('over_size'), JSON.stringify(r?.body?.vision));
+    ok('I-N3 限额：20 MiB+1 不带 + over_size', (r?.body?.vision?.images ?? 0) === 0 && reasons.includes('over_size'), JSON.stringify(r?.body?.vision));
   }
 
   // 每轮 4 张（用 5 张小图）
@@ -453,17 +453,17 @@ async function main() {
     ok('限额：每轮 4 张（5 张只带 4、第 5 张 over_count）', r?.body?.vision?.images === 4 && reasons.includes('over_count'), JSON.stringify(r?.body?.vision ?? {}).slice(0, 200));
   }
 
-  // 12 MiB 总字节：4 张 3.2MiB 的图 → base64 约 4.27MiB/张，第 3 张就超 12MiB
+  // 64 MiB 总字节：4 张 17MiB 的图 → base64 约 22.67MiB/张，2 张约 45.33MiB，第 3 张 68MiB 超 64MiB
   const mids = [];
-  for (let i = 0; i < 4; i++) mids.push((await upload(pngBytes(Math.floor(3.2 * 1024 * 1024)), `m${i}.png`)).body);
+  for (let i = 0; i < 4; i++) mids.push((await upload(pngBytes(17 * 1024 * 1024), `m${i}.png`)).body);
   await setMode('self', { inlinePerTurn: 4 });
   calls = [];
   {
-    const atts = mids.map((b, i) => ({ blob: b.blob, name: `m${i}.png`, mime: 'image/png', size: Math.floor(3.2 * 1024 * 1024) }));
+    const atts = mids.map((b, i) => ({ blob: b.blob, name: `m${i}.png`, mime: 'image/png', size: 17 * 1024 * 1024 }));
     const { token, list } = await send(chatIdYes, '四张大图。', atts);
     const r = replyOf(list, token, aYes);
     const reasons = (r?.body?.vision?.dropped ?? []).map((d) => d.reason);
-    ok('限额：12 MiB 严格前缀（第 3 张起 over_bytes）', (r?.body?.vision?.images ?? 0) === 2 && reasons.includes('over_bytes'), JSON.stringify(r?.body?.vision ?? {}).slice(0, 240));
+    ok('I-N3 限额：64 MiB 严格前缀（第 3 张起 over_bytes）', (r?.body?.vision?.images ?? 0) === 2 && reasons.includes('over_bytes'), JSON.stringify(r?.body?.vision ?? {}).slice(0, 240));
   }
 
   // ---------------------------------------------------------------- ⑫ b64 不落库
@@ -615,6 +615,88 @@ async function main() {
     const vs = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'lib', 'visionState.ts'), 'utf8');
     ok('纯函数：vlm/both 会产描述，self/off 不会', vs.includes("mode === 'vlm' || mode === 'both'"));
     ok('设置页切档后作废缓存（否则气泡还按旧档显示）', settingsTabs().includes('invalidateVisionMode(mode)'));
+  }
+
+  // ---------------------------------------------------------------- ㉒ I-N2 / I-N4：新识图上限夹取 + GET /api/vision limits + 前端 UI 同步
+  {
+    const putMax = await api('/api/vision', {
+      method: 'PUT',
+      body: JSON.stringify({
+        inlinePerTurn: 50,
+        maxPerTurn: 50,
+        windowTurns: 5,
+        maxTokens: 8192,
+        timeoutMs: 300_000,
+      }),
+    });
+    const g1 = await api('/api/vision');
+    ok(
+      '★ I-N2：PUT /api/vision 接受新上限（inlinePerTurn=50 / maxPerTurn=50 / windowTurns=5 / maxTokens=8192 / timeoutMs=300000）',
+      putMax.status === 200 &&
+        g1.body?.config?.inlinePerTurn === 50 &&
+        g1.body?.config?.maxPerTurn === 50 &&
+        g1.body?.config?.windowTurns === 5 &&
+        g1.body?.config?.maxTokens === 8192 &&
+        g1.body?.config?.timeoutMs === 300_000,
+      JSON.stringify(g1.body?.config ?? {}).slice(0, 200),
+    );
+    ok(
+      '★ I-N2：GET /api/vision.limits 返回完整新上下限',
+      g1.body?.limits?.inlinePerTurnMax === 50 &&
+        g1.body?.limits?.maxPerTurnMax === 50 &&
+        g1.body?.limits?.maxImageBytes === 20 * 1024 * 1024 &&
+        g1.body?.limits?.maxTotalBytes === 64 * 1024 * 1024 &&
+        g1.body?.limits?.degradedDescribe === 30 &&
+        Array.isArray(g1.body?.limits?.windowTurnsAllowed) &&
+        g1.body?.limits?.windowTurnsAllowed.join(',') === '0,1,2,3,4,5' &&
+        g1.body?.limits?.maxTokensMax === 8192 &&
+        g1.body?.limits?.timeoutMsMax === 300_000,
+      JSON.stringify(g1.body?.limits ?? {}),
+    );
+    // 越界夹取
+    await api('/api/vision', {
+      method: 'PUT',
+      body: JSON.stringify({
+        inlinePerTurn: 999,
+        maxPerTurn: 999,
+        windowTurns: 99,
+        maxTokens: 99999,
+        timeoutMs: 9999999,
+      }),
+    });
+    const g2 = await api('/api/vision');
+    ok(
+      '★ I-N2：PUT /api/vision 越界值被正确夹取（windowTurns 非法保持原有效值 5 不被篡改）',
+      g2.body?.config?.inlinePerTurn === 50 &&
+        g2.body?.config?.maxPerTurn === 50 &&
+        g2.body?.config?.windowTurns === 5 &&
+        g2.body?.config?.maxTokens === 8192 &&
+        g2.body?.config?.timeoutMs === 300_000,
+      JSON.stringify(g2.body?.config ?? {}).slice(0, 200),
+    );
+    // 还原
+    await api('/api/vision', { method: 'PUT', body: JSON.stringify({ inlinePerTurn: 4, maxPerTurn: 3, windowTurns: 1, maxTokens: 400, timeoutMs: 30_000 }) });
+
+    // I-N4：前端 UI 源码同步校验
+    const vtSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'settings', 'VisionTab.tsx'), 'utf8');
+    const vcSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'VideoCardBody.tsx'), 'utf8');
+    ok(
+      '★ I-N4：VisionTab.tsx 同步新上限与 0..5 窗口选项',
+      vtSrc.includes('maxPerTurnMax ?? 50') &&
+        vtSrc.includes('inlinePerTurnMax ?? 50') &&
+        vtSrc.includes('timeoutMsMax ?? 300000') &&
+        vtSrc.includes('<option value={5}>') &&
+        vtSrc.includes('20 MiB') &&
+        vtSrc.includes('64 MiB'),
+    );
+    ok(
+      '★ I-N4：VideoCardBody.tsx 同步新上限与 0..5 窗口选项',
+      vcSrc.includes('500 * 1024 * 1024') &&
+        vcSrc.includes('100 * 1024 * 1024') &&
+        vcSrc.includes('keyframeCountMax ?? 32') &&
+        vcSrc.includes('2048 * 1024') &&
+        vcSrc.includes('<option value={5}>'),
+    );
   }
 
   // ---------------------------------------------------------------- 汇总

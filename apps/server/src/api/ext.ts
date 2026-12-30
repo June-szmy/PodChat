@@ -44,7 +44,7 @@ import { toMessageDtoForWire } from '../core/dto.js';
 import { userName } from '../core/user.js';
 import { currentBrakeEpoch, noteSystem, runEntryVision, startRoundFromMessage, type BrakeEpoch } from '../core/orchestrator.js';
 import { readVisionConfig } from '../core/vision.js';
-import { MAX_IMAGE_BYTES, sniffImageMime, writeBlob } from '../media/upload.js';
+import { EXT_MAX_IMAGE_BYTES, sniffImageMime, writeBlob } from '../media/upload.js';
 import {
   appendExtMessage,
   claimExtUploads,
@@ -585,10 +585,10 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
       const clRaw = req.headers['content-length'];
       if (clRaw !== undefined) {
         const cl = Number(Array.isArray(clRaw) ? clRaw[0] : clRaw);
-        if (Number.isFinite(cl) && cl > MAX_IMAGE_BYTES) {
+        if (Number.isFinite(cl) && cl > EXT_MAX_IMAGE_BYTES) {
           await drainStreamSafely(2000);
           reply.header('Connection', 'close');
-          return extError(reply, 413, 'EXT_IMAGE_TOO_LARGE', { maxBytes: MAX_IMAGE_BYTES });
+          return extError(reply, 413, 'EXT_IMAGE_TOO_LARGE', { maxBytes: EXT_MAX_IMAGE_BYTES });
         }
       }
 
@@ -617,7 +617,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
           if (tooLarge) return;
           const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           total += b.length;
-          if (total > MAX_IMAGE_BYTES) {
+          if (total > EXT_MAX_IMAGE_BYTES) {
             tooLarge = true;
             chunks.length = 0;
             // 停止追加缓冲并安全排空剩余流，避免 Windows TCP RST 导致客户端拿不到 413 JSON
@@ -635,7 +635,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
 
       if (tooLarge) {
         reply.header('Connection', 'close');
-        return extError(reply, 413, 'EXT_IMAGE_TOO_LARGE', { maxBytes: MAX_IMAGE_BYTES });
+        return extError(reply, 413, 'EXT_IMAGE_TOO_LARGE', { maxBytes: EXT_MAX_IMAGE_BYTES });
       }
 
       const buf = Buffer.concat(chunks, total);
