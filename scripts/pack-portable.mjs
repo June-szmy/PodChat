@@ -14,6 +14,7 @@
 //   node scripts/pack-portable.mjs                 # 构建 + 打包 + zip
 //   node scripts/pack-portable.mjs --no-build      # 不构建（dist 已经在）
 //   node scripts/pack-portable.mjs --keep          # 只组装目录，不 zip
+//   node scripts/pack-portable.mjs --desktop --no-build   # 带 Tauri 薄壳的桌面版 zip
 //   node scripts/pack-portable.mjs --node <路径>    # 指定 node.exe（默认 process.execPath）
 //
 // Created by Zhili
@@ -33,7 +34,39 @@ const argOf = (n, d) => {
 
 const NO_BUILD = flag('--no-build');
 const KEEP = flag('--keep');
+const DESKTOP = flag('--desktop');
 const NODE_EXE = argOf('--node', process.execPath);
+const SHELL_EXE = path.join(ROOT, 'apps', 'desktop', 'src-tauri', 'target', 'release', 'PodChat.exe');
+const SHELL_CONF = path.join(ROOT, 'apps', 'desktop', 'src-tauri', 'tauri.conf.json');
+const SHELL_CARGO = path.join(ROOT, 'apps', 'desktop', 'src-tauri', 'Cargo.toml');
+
+/** 壳自身版本（不随 PodChat 三处版本走）：优先 tauri.conf.json 的 version，回落 Cargo.toml。 */
+function readShellVersion() {
+  try {
+    const conf = JSON.parse(fs.readFileSync(SHELL_CONF, 'utf8'));
+    if (typeof conf.version === 'string' && conf.version.trim()) return conf.version.trim();
+  } catch {
+    /* fall through to Cargo.toml */
+  }
+  try {
+    const cargo = fs.readFileSync(SHELL_CARGO, 'utf8');
+    const m = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m);
+    if (m) return m[1];
+  } catch {
+    /* fall through */
+  }
+  return '0.1.0';
+}
+
+/**
+ * README 模板里 {{#if desktop}}…{{else}}…{{endif}} 的两段：
+ * 不传 --desktop 必须逐字节保持旧输出（原来的便携版文案在 else 段原样保留）。
+ */
+function selectReadmeTemplate(tpl, desktop) {
+  const m = /^\{\{#if desktop\}\}\r?\n([\s\S]*?)\{\{else\}\}\r?\n([\s\S]*?)\{\{endif\}\}\r?\n?$/.exec(tpl);
+  if (!m) return tpl;
+  return desktop ? m[1] : m[2];
+}
 
 /**
  * 找 npm 的 cli.js 直接跑（
@@ -84,6 +117,20 @@ if (!NO_BUILD) {
     env: { ...process.env, TMP: path.join(ROOT, 'tmp', 'esbuild-tmp'), TEMP: path.join(ROOT, 'tmp', 'esbuild-tmp') },
   });
   if (b.status !== 0) fail('构建失败', '先单独跑 npm run build 看错误');
+}
+
+if (DESKTOP) {
+  if (!NO_BUILD) {
+    step('构建桌面壳（cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml）…');
+    const c = spawnSync(
+      'cargo',
+      ['build', '--release', '--manifest-path', path.join('apps', 'desktop', 'src-tauri', 'Cargo.toml')],
+      { cwd: ROOT, stdio: 'inherit' },
+    );
+    if (c.error || c.status !== 0) fail('桌面壳构建失败', c.error?.message ?? '先 npm run shell:build 看错误');
+  }
+  // --no-build 时不自动编；没 exe 直接失败，不静默产出「没壳的桌面版」
+  if (!fs.existsSync(SHELL_EXE)) fail(`找不到桌面壳：${path.relative(ROOT, SHELL_EXE)}`, '先 npm run shell:build');
 }
 
 if (!fs.existsSync(path.join(ROOT, 'dist', 'server.js'))) fail('dist/server.js 不存在', '先 npm run build');
@@ -167,7 +214,10 @@ if (fs.existsSync(path.join(PORTABLE, 'NODE-LICENSE.txt'))) {
 const readmeTpl = fs.readFileSync(path.join(PORTABLE, 'README-便携版.txt'), 'utf8');
 fs.writeFileSync(
   path.join(STAGE, 'README-便携版.txt'),
-  readmeTpl.replaceAll('{{VERSION}}', design).replaceAll('{{NODE}}', nodeVersion).replaceAll('{{NODE_SHA}}', nodeSha),
+  selectReadmeTemplate(readmeTpl, DESKTOP)
+    .replaceAll('{{VERSION}}', design)
+    .replaceAll('{{NODE}}', nodeVersion)
+    .replaceAll('{{NODE_SHA}}', nodeSha),
   'utf8',
 );
 
@@ -237,6 +287,16 @@ try {
   step(`更新记录没生成（不阻塞打包）：${String(e).slice(0, 200)}`);
 }
 
+// 8.5) 桌面壳（--desktop）：exe 放 stage 根；sha256/版本进 manifest 与压缩前终检
+let shellInfo = null;
+if (DESKTOP) {
+  step('复制桌面壳 PodChat.exe 到 stage 根…');
+  fs.copyFileSync(SHELL_EXE, path.join(STAGE, 'PodChat.exe'));
+  const shellSha = crypto.createHash('sha256').update(fs.readFileSync(path.join(STAGE, 'PodChat.exe'))).digest('hex');
+  shellInfo = { file: 'PodChat.exe', version: readShellVersion(), sha256: shellSha };
+  step(`PodChat.exe ${shellInfo.version}  sha256=${shellSha.slice(0, 16)}…`);
+}
+
 // ---------------------------------------------------------------- 终检
 
 step('终检：白名单之外的脏东西一律中止');
@@ -290,22 +350,25 @@ if (maxRel > 150) {
 }
 
 // 清单（人读）
+const manifest = {
+  app: 'podchat',
+  design,
+  builtAt: new Date().toISOString(),
+  node: { version: nodeVersion, sha256: nodeSha, source: NODE_EXE },
+  // ★ files/bytes 不含清单自己（写完这个文件后脚本会把它们 +1 再报）
+  files: fileCount,
+  bytes: totalBytes,
+};
+if (DESKTOP) {
+  manifest.desktop = true;
+  manifest.shell = shellInfo;
+}
+manifest.note = DESKTOP
+  ? '解压后双击 PodChat.exe；不想用壳时仍可双击 start.cmd。data/ 首启自建；升级时只把旧的 data/ 拷过来。'
+  : '解压后双击 start.cmd。data/ 首启自建；升级时只把旧的 data/ 拷过来。';
 fs.writeFileSync(
   path.join(STAGE, 'PORTABLE-MANIFEST.json'),
-  JSON.stringify(
-    {
-      app: 'podchat',
-      design,
-      builtAt: new Date().toISOString(),
-      node: { version: nodeVersion, sha256: nodeSha, source: NODE_EXE },
-      // ★ files/bytes 不含清单自己（写完这个文件后脚本会把它们 +1 再报）
-      files: fileCount,
-      bytes: totalBytes,
-      note: '解压后双击 start.cmd。data/ 首启自建；升级时只把旧的 data/ 拷过来。',
-    },
-    null,
-    2,
-  ),
+  JSON.stringify(manifest, null, 2),
   'utf8',
 );
 
@@ -332,7 +395,7 @@ const outDir = path.join(ROOT, 'backups');
 fs.mkdirSync(outDir, { recursive: true });
 // ★ 包名用纯英文：发布签名那条链路里 ssh-keygen 处理不了中文参数路径，
 //   中文名以前逼得签名脚本把文件拷到 ASCII 临时目录；包名英文就少一层坑。
-const zipPath = path.join(outDir, `podchat-portable-${design}-win-x64.zip`);
+const zipPath = path.join(outDir, `${DESKTOP ? 'podchat-desktop' : 'podchat-portable'}-${design}-win-x64.zip`);
 fs.rmSync(zipPath, { force: true });
 step('压缩…');
 const zip = spawnSync(

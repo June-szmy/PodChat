@@ -16,6 +16,15 @@
 
 ## 二、服务端 `apps/server/src`
 
+### 1.5 桌面壳 `apps/desktop`（2026-12-30 未发版 PoC）
+
+| 路径 | 是什么 |
+|---|---|
+| `apps/desktop/src-tauri/` | Tauri v2 薄壳（Rust）：`main.rs`（`--diagnose` 分发）、`contract.rs`（`--print-config` 调用/预检）、`instance.rs`（五态判定 + 进程身份预筛 + health）、`shutdown.rs`（原生 HTTP `/api/shutdown`）、`job.rs`（Job Object 只收 node）、`state.rs`、`diagnose.rs`、`gui.rs`（单实例/托盘/External 窗口/退出守卫/MessageBoxW） |
+| `apps/desktop/src-tauri/tauri.conf.json` / `capabilities/default.json` | 产品名 `PodChat`、identifier `com.podchat.desktop`、`bundle.active=false`、仅 `core:default`（页面零 IPC） |
+| `apps/desktop/ui/index.html` | `frontendDist` 占位（一行空 HTML，从不加载） |
+| `scripts/accept-desktop-shell.mjs` | 桌面壳 24 项验收（A 配置/B 实例/C 停机+Job/D 打包+静态）；串行车道 |
+
 ### 2.1 入口与装配
 
 | 路径 | 是什么 |
@@ -285,9 +294,9 @@
 | `scripts/check-promises.mjs` | 「承诺了但没断言」检查 |
 | `scripts/check-closeout.mjs` | 收尾断言一条命令：版本三处一致 / 必更文档命中 / 新套件已登记 / SUITES.md 行尾 / 两道闸（v1.9.3 新增） |
 | `scripts/build-dist.mjs` | 构建 `dist/`（server + web + schema + 预设素材） |
-| `scripts/pack-portable.mjs` | 打便携包（zip） |
+| `scripts/pack-portable.mjs` | 打便携包（zip）；`--desktop` 加壳并出 `podchat-desktop-v<ver>-win-x64.zip` |
 | `scripts/release-sign.mjs` | 哈希 + 签名 |
-| `scripts/portable/launcher.mjs` / `start.cmd` / `stop.cmd` | 便携包里的启动器与开关 |
+| `scripts/portable/launcher.mjs` / `start.cmd` / `stop.cmd` | 便携包里的启动器与开关；`launcher.mjs --print-config` 是壳的只读严格配置源 |
 | `scripts/portable/verify-release.ps1` | 验签名与哈希 |
 | `scripts/make-update-notes.mjs` | 生成更新说明 |
 | `scripts/probe-wait-cap.mjs` | `wait` 超时语义探针（1s / 3s 两档 + 240 上限） |

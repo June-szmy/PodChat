@@ -16,7 +16,7 @@
 // Executive Produced by June
 
 /**
- * 必须串行（独占）的套件，按「为什么钉死」分三类：
+ * 必须串行（独占）的套件，按「为什么钉死」分四类：
  *
  * ① `accept-queue` —— 真在等 60 秒硬超时 ×2（154 秒）。整机变慢时它的
  *    「60s 后超时收束」和「超时后队列仍可用」两条会互相干扰；
@@ -25,8 +25,11 @@
  *    并行时 CPU 争抢会把 2 秒拖到 4 秒，直接假红。
  * ③ `accept-grep` —— 「卡住期间 /api/health 仍 200（最长 < 400ms）」，
  *    这条验的是「主线程没被占住」，旁边有别的进程抢 CPU 就验不出东西了。
+ * ④ `accept-desktop-shell`（v1.22.2 未发版壳 PoC）—— D20/21 会跑 `pack-portable --desktop`
+ *    重写共享 `tmp/portable/podchat-便携-v<ver>-win-x64` 与桌面 zip；`accept-portable` 也读这个
+ *    stage，不能并发抢。串行车道独占跑完才开池，所以它在前、`accept-portable` 在后不会撞。
  */
-export const SERIAL_FILES = new Set(['scripts/accept-queue.mjs', 'scripts/accept-turn-timeout.mjs', 'scripts/accept-grep.mjs']);
+export const SERIAL_FILES = new Set(['scripts/accept-queue.mjs', 'scripts/accept-turn-timeout.mjs', 'scripts/accept-grep.mjs', 'scripts/accept-desktop-shell.mjs']);
 
 export const SUITES = [
   { name: 'P0 冒烟（20 轮 mock + 留存 + usage）', file: 'scripts/smoke-p0.mjs', tsx: false },
@@ -262,6 +265,8 @@ export const SUITES = [
   { name: 'v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机）', file: 'scripts/accept-tool-loop-guard.mjs', tsx: true },
   // ★ v1.22.0 视频理解全量（批 1~4 收官，拍板 1A/2A/3A/4A/5B，28 项）：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune+404 自愈 / 12MiB 共享墙抽疏 / 四列 video_cache 与原子日预算 / 纯异步后台 VLM 与刹车中止 / view_video 按需回看与 21 工具基线 / 设置卡片与 AST 守卫（by 知鱼）
   { name: 'v1.22.0 视频理解全量（28 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune / 404 自愈 / 12MiB 共享墙与四列缓存·日预算·异步 VLM / view_video 与 21 工具基线 / 164 路由·56 设置声明·AST 守卫）', file: 'scripts/accept-video.mjs', tsx: true },
+  // ★ 2026-12-30 Windows 桌面壳（Tauri 薄壳）验收：按 DESIGN §5.1 的 A/B/C/D 四组 24 项
+  { name: 'Windows 桌面壳', file: 'scripts/accept-desktop-shell.mjs', tsx: false },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

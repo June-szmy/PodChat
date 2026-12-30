@@ -34,6 +34,10 @@ v0.16 起多了一条线：**便携整包**。自带 `node.exe` 和生产依赖�
 **发布前再跑** `node scripts/release-sign.mjs`：算 SHA256、用发布私钥签清单、把校验脚本凑进 `backups\release\v<版本>\`，
 **整个目录一起发**，对方双击目录里的 `verify-release.cmd` 就能验「包没被换过」。细节 → `docs/release/README.md`。
 
+### Windows 桌面壳（未发版）
+
+`apps/desktop`（Tauri v2 薄壳）已实现并通过自动验收，但按排期**未发版**（未改 `APP_VERSION`、未发布）。打包：`node scripts/pack-portable.mjs --desktop` 产出 `backups/podchat-desktop-v<版本>-win-x64.zip`，解压后双击 `PodChat.exe`（需要系统已装 WebView2 Runtime；`start.cmd` 仍可无壳兜底用）。详见 `docs/design/20261230/DESIGN-20261230-windows-client-draft.md`；未手测边界见 `docs/KNOWN-ISSUES.md` 〇节。
+
 ---
 
 ## 三步启动（源码分发 / 开发机）
@@ -228,7 +232,7 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 - **更新日志**（每一版做了什么）：[docs/CHANGELOG-SUMMARY.md](./docs/CHANGELOG-SUMMARY.md)
 - 已知问题与边界：[docs/KNOWN-ISSUES.md](./docs/KNOWN-ISSUES.md)
 - 细节与「定稿和实现哪里不一样」：[docs/reference/PROGRESS.md](./docs/reference/PROGRESS.md) 和 [docs/design/DESIGN-落地差异.md](./docs/design/DESIGN-落地差异.md)
-- 验收：`node scripts/accept-all.mjs`（168 套 / 5237 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
+- 验收：`node scripts/accept-all.mjs`（169 套 / 5261 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
 
 ---
 

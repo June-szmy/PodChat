@@ -35,6 +35,74 @@ const PORTABLE_CONFIG = path.join(BASE, 'portable.json');
 /** ★ v1.19.0：等待服务端优雅停机的上限（严格大于服务端 8_000 ms 硬看门狗，绝不提前 taskkill 截断 WAL checkpoint） */
 const SHUTDOWN_WAIT_MS = 10_000;
 
+const argv = process.argv.slice(2);
+const args = new Set(argv);
+const isPrintConfig = args.has('--print-config');
+
+// ---------------------------------------------------------------- --print-config（只读）
+//
+// 给桌面壳与验收用的**唯一配置解析口径**：stdout 只有一行 JSON，无 banner。
+// 与旧入口（--stop / --check / 主流程）不同：这里对 portable.json **严格**，
+// 坏文件不静默回落默认 —— 否则壳会把「用户写了坏配置」误当成「默认目录」。
+// 只读：不预检、不起服务、不开浏览器、不写文件、不删 .runtime.json。
+
+function resolvePrintConfig() {
+  const envRaw = process.env.DATA_DIR;
+  if (typeof envRaw === 'string' && envRaw.trim()) {
+    return { ok: true, dataDir: path.resolve(BASE, envRaw.trim()), configSource: 'env' };
+  }
+
+  let raw;
+  try {
+    raw = fs.readFileSync(PORTABLE_CONFIG, 'utf8');
+  } catch (e) {
+    if (e && e.code === 'ENOENT') {
+      return { ok: true, dataDir: path.join(BASE, 'data'), configSource: 'default' };
+    }
+    return { ok: false, message: `读取 portable.json 失败：${e?.message ?? String(e)}` };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { ok: false, message: `portable.json 不是合法 JSON：${e?.message ?? String(e)}` };
+  }
+  // ★ 顶层必须是非数组对象；`[]` / `null` / 字符串都是坏配置，不回落默认。
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, message: 'portable.json 顶层必须是对象' };
+  }
+  if (Object.prototype.hasOwnProperty.call(parsed, 'dataDir')) {
+    if (typeof parsed.dataDir !== 'string' || !parsed.dataDir.trim()) {
+      return { ok: false, message: 'portable.json 的 dataDir 必须是非空字符串' };
+    }
+    return { ok: true, dataDir: path.resolve(BASE, parsed.dataDir.trim()), configSource: 'portable' };
+  }
+  return { ok: true, dataDir: path.join(BASE, 'data'), configSource: 'default' };
+}
+
+function emitPrintConfig() {
+  const resolved = resolvePrintConfig();
+  if (!resolved.ok) {
+    const line = JSON.stringify({ ok: false, error: 'PORTABLE_CONFIG_INVALID', message: resolved.message });
+    fs.writeSync(1, line + '\n');
+    process.exit(2);
+  }
+  const dataDir = resolved.dataDir;
+  const line = JSON.stringify({
+    ok: true,
+    root: BASE,
+    node: path.join(BASE, 'node.exe'),
+    server: path.join(BASE, 'dist', 'server.js'),
+    dataDir,
+    runtimeFile: path.join(dataDir, '.runtime.json'),
+    logDir: path.join(dataDir, 'logs'),
+    configSource: resolved.configSource,
+  });
+  fs.writeSync(1, line + '\n');
+  process.exit(0);
+}
+
 function readPortableConfig() {
   try {
     const raw = fs.readFileSync(PORTABLE_CONFIG, 'utf8');
@@ -59,13 +127,13 @@ function resolveDataDir() {
   return path.join(BASE, 'data');
 }
 
+if (isPrintConfig) emitPrintConfig();
+
 const DATA = resolveDataDir();
 const LOGS = path.join(DATA, 'logs');
 const RUNTIME = path.join(DATA, '.runtime.json');
 const SERVER = path.join(BASE, 'dist', 'server.js');
 
-const argv = process.argv.slice(2);
-const args = new Set(argv);
 const isStop = args.has('--stop');
 const isCheck = args.has('--check');
 const setupIdx = argv.indexOf('--setup');

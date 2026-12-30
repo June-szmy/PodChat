@@ -12,7 +12,7 @@
 //      （66 套用前者，smoke-p0 / accept-reconcile 用后者；只认一种会假红）
 //   ④ ★★ 注入失败必须红且点名（`--inject-fail`）
 //   ⑤ ★★ 只跑一套时不得声称「全跑完了」（`--only` 必须跳过对账，不能假绿）
-//   ⑥ 串行车道真的是 3 套、且是真的那 3 套
+//   ⑥ 串行车道真的是 4 套、且是真的那 4 套（v1.22.2 未发版桌面壳 PoC 新增 desktop-shell）
 //   ⑦ 账本字段：并行写 `runner:'parallel'` + `jobs`，串行写 `runner:'serial'`；`accept-count` 都认
 //   ⑧ 每套日志落盘（`tmp/parallel-logs/<suite>.log`），红了能翻
 //
@@ -114,10 +114,10 @@ ok('★ --only 时跳过「全部跑到」这条对账', /else if \(!ONLY\) pass
 ok('★ 对账里保留「有套件压根没跑」这条硬断言（缺套即红）', /有套件压根没跑/.test(parSrc), '');
 
 // ---------------------------------------------------------------- ⑥ 串行车道
-console.log('\n--- ⑥ 串行车道：3 套，而且就是那 3 套 ---');
-ok('★ 串行车道正好 3 套', SERIAL_FILES.size === 3, `${SERIAL_FILES.size} 套`);
-ok('★★ 是 queue / turn-timeout / grep（靠绝对毫秒断言的那三套）', ['scripts/accept-queue.mjs', 'scripts/accept-turn-timeout.mjs', 'scripts/accept-grep.mjs'].every((f) => SERIAL_FILES.has(f)), [...SERIAL_FILES].join(', '));
-ok('★ 划法写成了注释（为什么钉这三套，下一个人不用重新推）', /绝对毫秒|154 秒|2 秒断/.test(fs.readFileSync(path.join(ROOT, 'scripts/lib/suites.mjs'), 'utf8')), '');
+console.log('\n--- ⑥ 串行车道：4 套（3 套绝对时序 + 桌面壳打包舞台），而且就是那 4 套 ---');
+ok('★ 串行车道正好 4 套', SERIAL_FILES.size === 4, `${SERIAL_FILES.size} 套`);
+ok('★★ 是 queue / turn-timeout / grep / desktop-shell（绝对毫秒三套 + 共享打包舞台一套）', ['scripts/accept-queue.mjs', 'scripts/accept-turn-timeout.mjs', 'scripts/accept-grep.mjs', 'scripts/accept-desktop-shell.mjs'].every((f) => SERIAL_FILES.has(f)), [...SERIAL_FILES].join(', '));
+ok('★ 划法写成了注释（为什么钉这四套，下一个人不用重新推）', /绝对毫秒|154 秒|2 秒断/.test(fs.readFileSync(path.join(ROOT, 'scripts/lib/suites.mjs'), 'utf8')), '');
 
 // ---------------------------------------------------------------- ⑦ 账本字段
 console.log('\n--- ⑦ 账本：两个 runner 写的要能分开 ---');

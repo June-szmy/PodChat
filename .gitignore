@@ -28,6 +28,9 @@ node_modules/
 .npm-cache/
 .pnpm-store/
 
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/schemas/
+
 scripts.bak/
 
 todo/

@@ -8,6 +8,24 @@
 
 ---
 
+## 〇、未发版 Windows 桌面壳 PoC（2026-12-30）的边界与未手测
+
+> 状态：**已实现并通过自动验收（`accept-desktop-shell` 24 项、Rust 单测 27、全量 169 套 / 5261 项），但未改版本号、未打包发布 GitHub Release**（按排期先 `v1.23.0` 同步数据底座）。设计稿 `docs/design/20261230/DESIGN-20261230-windows-client-draft.md`（v3 定稿，3 轮 3/3「能」）。
+
+- **桌面 GUI 只做过实机启动冒烟**：从 `backups/podchat-desktop-v1.22.2-win-x64.zip` 解压启动，窗口标题 `PodChat`、首次设密引导界面正常渲染（临时端口 2334，`/api/health` 200）；强杀 `PodChat.exe` 后 Job Object 带走自起的 node（无残留）；二次启动只留一个壳进程、node 不新增。**均未手测**：托盘左键/右键菜单/「重新启动服务」/「退出 PodChat」实机点击、关窗隐藏后唤回、启动期快速双击、外部实例只复用不接管、WebView2 的导航/新窗/下载/拖放、`data_directory` 落盘持久化、无 WebView2 Runtime 机器的提示、Windows 注销/关机、`MessageBoxW` 弹框、托盘「退出」的优雅停机全链路。
+- **WebView2 Runtime 缺失不兜底**：首版不内嵌、不自检、不下载；缺 runtime 靠 Tauri 自带错误对话框（官方 issue #13817，本机未复现）+ README 说明。Win10 22H2 并非每台都已装。
+- **单实例=全局**：同一 Windows 用户同一时刻只有一个 `PodChat.exe` 壳（按 app identifier），不同 `DATA_DIR` 不能并行开两个桌面壳；要并行用无壳的 `start.cmd`/`launcher.mjs`。退出期间（≤10s）再次双击会被单实例吞掉，稍等重开。
+- **外部实例中途消失不自动接管**：`ReadyExternal` 下外部服务断开时页面报连接错、托盘仍「外部运行」且「重新启动服务」置灰；恢复方式=退出壳后重开（判定 stale/none 后起自己的）。
+- **WebView2 用户数据目录** `<DATA_DIR>/.webview2`；数据目录为 UNC/网络盘不支持（预检报 `DATA_DIR_UNSUPPORTED_UNC`）。壳与浏览器的 cookie/localStorage 按 origin 隔离，不共享浏览器会话（服务端数据仍一致）。
+- **首版只发绿色 zip、不签名**：无安装器（NSIS/MSI）、无 Authenticode 签名、无自动更新、无开机自启、无通知/铃声；SmartScreen 是否弹提示不保证。
+- **`--diagnose shutdown` 不强杀**：只做带 `--expect-pid/--expect-instance` 门禁的优雅停机请求，403/超时也不杀；强杀只发生在自有 child 的 Job 上。
+- **进程保护边界**：Job Object 只收自有 node 本体（`SILENT_BREAKAWAY_OK`），node 的 detached 助手（explorer/cmd/默认浏览器）不进 Job、不会被退壳误杀。
+- **`launcher.mjs --print-config` 只读严格**：坏 `portable.json` 报 `PORTABLE_CONFIG_INVALID` 退出 2、不回落默认；普通 launcher 入口（`--stop`/`--check`/双击 `start.cmd`）的旧行为（读坏静默回落）这版**未改**，两入口对坏文件表现不同。
+- **实机环境与体积**：本机 Win10 22H2、WebView2 Runtime 159.0.4402.78、Rust 1.94.0、VS 2022 已装；`PodChat.exe` 约 10.07MB，桌面绿色 zip 约 83.3MB（v1.22.2 便携包 + 壳）。Rust 依赖锁定：tauri 2.13.1 / single-instance 2.5.5 / opener 2.7.3 / ureq 2.12.1 / windows-sys 0.61.2；`cargo-platform` 固定 0.3.3 兼容 rustc 1.94.0；不含 tauri-plugin-shell/updater；首次构建需 crates.io 网络。
+- **Defender 误报（本机环境）**：cargo 注册表的 `cfb-0.14.0/tests/infinite_loops_fuzzed/loop_in_alloc`（Tauri 传递依赖的测试夹具）于 2026-12-30 被 Defender 误报并隔离；未加排除项、未恢复，不影响构建与运行（tests 不参与构建）。
+
+---
+
 ## 一、已知缺陷（知道、暂时不修）
 
 | # | 缺陷 | 影响 | 为什么不修 / 什么时候修 |
@@ -397,7 +415,7 @@
 |---|---|---|---|
 | 1 | **外部发图默认关闭且仅限位图** | `external.image_enabled` 默认 `false`；仅接受魔数校验通过的 PNG / JPEG / WebP / GIF（单张 ≤ 5 MiB、单条 ≤ 4 张），硬拒 SVG 及伪装文件，也不开放通用非位图文件上传 | 避免默认扩大攻击面与 SVG 脚本执行风险；关闭开关可在不停服前提下即时止血 |
 | 2 | **上传即扣配额，失败/过期不退** | `POST /api/ext/uploads/image` 成功后即计入 `quota.json` 当日配额，后续发消息失败、回滚或 15 分钟暂存过期均不退额；配额设 `0` 表示不限制但仍受单日硬顶 500 张 / 500 MiB 约束 | 防止外部脚本通过反复上传不发送绕过日限额并撑爆暂存盘 |
-| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 168 套 / 5237 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
+| 3 | **浏览器「外部 agent 发图」设置面板 UI 未手测** | 后端契约、并发配额、崩溃恢复、入场视觉联动及前端设置接线均由 `accept-ext-image`（18 项）与全量 169 套 / 5261 项验收覆盖，但浏览器视觉与交互尚未人工实机点验 | 自动化验收不替代真实浏览器视觉巡检，留待实机打开设置页复核 |
 
 ---
 
@@ -563,7 +581,7 @@
 |---|---|---|---|
 | 1 | **语义改写式复读超出字面与同参守卫范围** | 若模型在多跳循环中每跳改写措辞（`normalizeSpokenForLoop` 归一化字面不同）并持续发起不同参数的工具调用，不触发 `repeat_spoken_with_tools` 或 `repeat_identical_tool_calls` 提前熔断，运行至 `allowRounds` 上限后由 `budgetNoticeSent` + `toolChoice: 'none'` 兜底收口 | 规则 A 仅比对归一化后 `>= 24` 字的紧邻上一段，规则 B 仅比对规范化完全相同的 `(toolName, args)` 连续 3 次调用，避免引入语义相似度依赖或误杀正常分片翻页与模板句复用 |
 | 2 | **非标代理返 HTTP 500 或 200 内嵌错帧不触发 400/422 降级** | 当第三方代理拒收 `reasoning_content` 或 `tool_choice: 'none'` 时返回 HTTP 500 或 HTTP 200 内嵌错误帧而非 400/422，`tool-loop.ts` 的 400/422 双单调开关降级分支不触发，按既有错误路径透传（`accept-tool-loop-guard` E7 为 HTTP 500 阴性对照）；同轮 `reasoning_content` 回传亦受单跳 `4,096` 字 / 整轮 `12,000` 字双上限约束 | HTTP 500 属上游服务端故障而非字段 schema 拒收，盲目剥离字段重试会掩盖真实故障并产生重复计费；双上限用于防止长思考多跳输入膨胀并维持前序 Prompt Cache 前缀稳定 |
-| 3 | **真实上游推理模型活体收敛率待线上复测** | 多跳熔断、规则 B 切段自洽、终态去重、四家 `toolChoice: 'none'` 协议映射、`openai-compat` 同轮思考回传与 400/422 分步双拒状态机已由 `accept-tool-loop-guard`（24 项）及全量 **168 套 / 5237 项**覆盖，但真实上游推理模型（如 `kimi-k3.2-flash-eco` 等）在活体多跳对话中的收敛率与费用表现尚未线上复测 | 自动化验收采用隔离假端点校验确定性协议与状态机，活体解码收敛效果取决于真实上游模型行为 |
+| 3 | **真实上游推理模型活体收敛率待线上复测** | 多跳熔断、规则 B 切段自洽、终态去重、四家 `toolChoice: 'none'` 协议映射、`openai-compat` 同轮思考回传与 400/422 分步双拒状态机已由 `accept-tool-loop-guard`（24 项）及全量 **169 套 / 5261 项**覆盖，但真实上游推理模型（如 `kimi-k3.2-flash-eco` 等）在活体多跳对话中的收敛率与费用表现尚未线上复测 | 自动化验收采用隔离假端点校验确定性协议与状态机，活体解码收敛效果取决于真实上游模型行为 |
 
 ---
 
@@ -573,7 +591,7 @@
 |---|---|---|---|
 | 1 | **原生视频直传目前仅面向 Gemini 原生协议** | `GeminiNativeAdapter.videoParts = true` 已于 `v1.22.0` 落地（15 MiB 内走 `inlineData`，15~50 MiB 走 Gemini Files API 46h 单飞复用 + `POST /api/video/files/prune` + 403/404 自愈重传）；OpenAI / Anthropic / Ollama 走关键帧降级或 VLM 描述，遇到视频 part 时降级为占位文本 | 非视频协议避免透传未知字段触发上游 400；外部上传端点按 `4A` 拍板暂不开放 |
 | 2 | **浏览器离线抽帧依赖原生解码器** | 前端 `apps/web/src/lib/videoExtract.ts` 零 `ffmpeg` 离线抽帧依赖宿主机浏览器内置视频解码能力；遇到浏览器无法解码的编解码器（如部分 HEVC）时，自动降级为无预览帧并放行原视频上传 | 保持零原生编译分发前提，不阻断原视频上传与落盘存储 |
-| 3 | **视频上传播放、设置卡片与真实上游 Gemini 原生调用未实机手测** | 全链路后端协议、Files API 单飞/404 自愈、`view_video`、前端源码接线与设置声明守卫均已由 `accept-video`（28 项）及全量 **168 套 / 5237 项**覆盖，但浏览器内上传 MP4/MOV/WebM、Range 206 拖拽播放、`VideoCard`/`AgentsTab` 表单交互以及真实上游 Gemini 原生视频直传/Files API 调用尚未人工实机点验 | 自动化验收采用本地隔离假端点验证状态机与契约，实机解码兼容性与真实上游延迟表现留待线上点验 |
+| 3 | **视频上传播放、设置卡片与真实上游 Gemini 原生调用未实机手测** | 全链路后端协议、Files API 单飞/404 自愈、`view_video`、前端源码接线与设置声明守卫均已由 `accept-video`（28 项）及全量 **169 套 / 5261 项**覆盖，但浏览器内上传 MP4/MOV/WebM、Range 206 拖拽播放、`VideoCard`/`AgentsTab` 表单交互以及真实上游 Gemini 原生视频直传/Files API 调用尚未人工实机点验 | 自动化验收采用本地隔离假端点验证状态机与契约，实机解码兼容性与真实上游延迟表现留待线上点验 |
 | 4 | **Gemini Files API 流式上传与单次自愈边界** | 大视频流式上传使用 `Readable.toWeb(fs.createReadStream)` + `duplex: 'half'`；主聊天 403/404 远端句柄自愈重试仅在零输出（无正文/思考/工具调用）前触发至多一次 | 避免上游已输出半截文本后再重试造成重复内容；部分非标准第三方反代对流式上传的支持取决于反代本身 |
 
 ---
@@ -581,8 +599,8 @@
 ## 五、怎么验
 
 ```powershell
-node scripts/accept-all.mjs       # 168 套 / 5237 项（项数由它自己算，写进 tmp/accept-count.json）
-node scripts/accept-count.mjs     # 对账：文档里那些「168 套 / 5237 项」有没有漂；--write 自动改
+node scripts/accept-all.mjs       # 169 套 / 5261 项（项数由它自己算，写进 tmp/accept-count.json）
+node scripts/accept-count.mjs     # 对账：文档里那些「169 套 / 5261 项」有没有漂；--write 自动改
 ```
 
 其中四套是「耐久 / 安全验收」：
