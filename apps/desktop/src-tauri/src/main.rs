@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // PodChat Windows desktop shell (Tauri v2 thin shell).
 //
 // `--diagnose` is handled before Tauri starts: it never initializes Tauri,

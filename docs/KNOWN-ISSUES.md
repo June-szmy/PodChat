@@ -23,6 +23,7 @@
 - **`launcher.mjs --print-config` 只读严格**：坏 `portable.json` 报 `PORTABLE_CONFIG_INVALID` 退出 2、不回落默认；普通 launcher 入口（`--stop`/`--check`/双击 `start.cmd`）的旧行为（读坏静默回落）这版**未改**，两入口对坏文件表现不同。
 - **实机环境与体积**：本机 Win10 22H2、WebView2 Runtime 159.0.4402.78、Rust 1.94.0、VS 2022 已装；`PodChat.exe` 约 10.07MB，桌面绿色 zip 约 83.3MB（v1.22.2 便携包 + 壳）。Rust 依赖锁定：tauri 2.13.1 / single-instance 2.5.5 / opener 2.7.3 / ureq 2.12.1 / windows-sys 0.61.2；`cargo-platform` 固定 0.3.3 兼容 rustc 1.94.0；不含 tauri-plugin-shell/updater；首次构建需 crates.io 网络。
 - **Defender 误报（本机环境）**：cargo 注册表的 `cfb-0.14.0/tests/infinite_loops_fuzzed/loop_in_alloc`（Tauri 传递依赖的测试夹具）于 2026-12-30 被 Defender 误报并隔离；未加排除项、未恢复，不影响构建与运行（tests 不参与构建）。
+- **实机已修（2026-12-30）**：release `PodChat.exe` 起初漏了 `windows_subsystem = "windows"`，双击会先弹一个控制台黑窗（标题为 exe 路径）；已加属性重编（PE Subsystem=2），D22 增断言守门，桌面 zip 与根目录 exe 已同步。原生窗框仍是 Windows 默认标题栏（未做自绘边框）。
 
 ---
 

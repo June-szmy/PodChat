@@ -1636,6 +1636,16 @@ async function runAll() {
     ];
     const missing = required.filter((t) => !code.includes(t));
     expect(bad, missing.length === 0, `壳源码缺：${missing.join(', ')}`);
+    // PE 子系统必须是 Windows GUI（2）；3 = 控制台子系统，双击会弹黑框（2026-12-30 实机抓到并修）
+    try {
+      const pe = fs.readFileSync(EXE);
+      const peOff = pe.readUInt32LE(0x3c);
+      const peSig = pe.toString('latin1', peOff, peOff + 4);
+      const subsystem = pe.readUInt16LE(peOff + 24 + 68);
+      expect(bad, peSig === 'PE\0\0' && subsystem === 2, `PodChat.exe PE 子系统=${subsystem}（应为 2 Windows GUI；3=CUI 会弹黑框）`);
+    } catch (e) {
+      expect(bad, false, `读取 PodChat.exe PE 头失败：${e?.message ?? String(e)}`);
+    }
     return result(bad);
   });
 
