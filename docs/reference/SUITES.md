@@ -163,7 +163,7 @@
 | v1.16.0 外部在线心跳（35s 短租约 / /heartbeat 与读限流 / 240s 半开 36s 下线 / 主动断连<=1s / 前端接线） | 13 | `scripts/accept-ext-presence.mjs` |
 | v1.16.1 外部 Agent 发图（开关与配额 / 5MiB 流式截断 / 防偷图与并发防超卖 / 回滚与崩溃恢复 / 入场视觉 / UI与文档） | 18 | `scripts/accept-ext-image.mjs` |
 | v1.17.0 web_fetch 本地直连（全形 IP 护栏 / DNS 重绑定 / 代理与 forceDirect / 2MiB 流式限字节 / GBK 嗅探 / HTML 状态机 / 0 元账本 / 工具就绪 / 设置页） | 26 | `scripts/accept-web-fetch-local.mjs` |
-| v1.17.2 消息完成时刻与历史时间戳（v14→v15 迁移 / 终态注入时钟 COALESCE / gate·brake·error / retry·continue / DTO·ext·预览 / formatPromptMessage / 原文窗预算） | 18 | `scripts/accept-message-time.mjs` |
+| v1.17.2 消息完成时刻与历史时间戳（v14→v15 迁移 / 终态注入时钟 COALESCE / gate·brake·error / retry·continue / DTO·ext·预览 / formatPromptMessage / 原文窗预算） | 23 | `scripts/accept-message-time.mjs` |
 | v1.17.3 批 1 消息 UX（fmtClock/fmtFullTime/displayedAt / 三渲染路径常驻时间与 hover 浮层 / CSS 可见性 / 按天分组回归 / 标题置顶·只一次·图例·hash·tail） | 12 | `scripts/accept-message-ux.mjs` |
 | v1.17.3 批 2 抽签首槽避让（lastSpeaker 取最近真正交付的 hosted / 首槽非上一位 / merge·want=1·回退·@优先 / 真实 DB helper / preview→实发窗口 / 自动接力集成） | 14 | `scripts/accept-last-speaker.mjs` |
 | v1.17.4 文件卡整套（5a：path 落库 / 附件只读预览与 fail-closed / 右栏四态与点击进右栏 / A7 失效直提示；5b：共用 FileActionMenu / 聊天文件卡右键无删除 / !isLocal 禁用 / blob-only 只有预览+下载 / FilesPanel 删除回归） | 18 | `scripts/accept-file-preview.mjs` |
@@ -176,4 +176,4 @@
 | v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 24 | `scripts/accept-tool-loop-guard.mjs` |
 | v1.22.0 视频理解全量（28 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune / 404 自愈 / 12MiB 共享墙与四列缓存·日预算·异步 VLM / view_video 与 21 工具基线 / 164 路由·56 设置声明·AST 守卫） | 28 | `scripts/accept-video.mjs` |
 
-**合计：168 套 / 5232 项**
+**合计：168 套 / 5237 项**

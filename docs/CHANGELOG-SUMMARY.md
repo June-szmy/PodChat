@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.1**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.2**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-30（沿用知理整理版）
+
+## v1.22.2 · 2026-12-30
+
+快车道根治多模型正文开头仿冒历史时间戳与双时间戳传染（by 知鱼；排查 Kimi / GLM / Claude 三家模型均在回复开头模仿 `[YYYY-MM-DD HH:MM:SS → YYYY-MM-DD HH:MM:SS]` 等多种时间变体后，六月原话「不止小咪有这个问题，你看看怎么优化处理一下。小改动直接动手就行了」，实施三层防线 5 文件优化；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖，路由 164 / 全局设置键 53 / 设置声明 56 / 基础工具基线 21 / `core/turn.ts` 1,295 行均不变）：`apps/server/src/core/residue.ts`（+203 行）保留 `createStreamResidueGuard` 与 `stripToolResidue` 不变，新增并导出 `stripLeadingPromptTimestamp`（精准剥离正文开头仿冒时间戳，覆盖单时间、带秒范围、右半省略日期、省略秒、ASCII `->`、单/双换行与多层套娃，不误伤正文中间时间与 `[表情]`/`[pass]`/`[1]`/`[2026年]`）与 O(1) 流式前置过滤器 `createLeadingTimestampFilter`（单段 64 字上限、普通正文首字 0 延迟直通、任意切片粒度与终态逐字符等价）；`apps/server/src/core/context.ts`（+7/-2 行）在 `PROMPT_TIME_LEGEND` 保留原测试子串并在末尾追加「这些时间戳由系统自动标注，回复正文不要自行输出。」，`formatPromptMessage` 对 `agent` 历史消息正文先剥前置假时间戳（不动 `user` 消息与 DB 存量），斩断旧污染消息形成 `[真时间] [假时间]` 双时间戳套娃继续传染全群；`apps/server/src/core/turn/stream-hop.ts`（+18 行）与 `apps/server/src/core/turn.ts`（+6/-5 行，维持 1,295 行）接入 `createLeadingTimestampFilter` 流式零闪现过滤与流结束 flush，并在 `text-protocol` 解析前每跳对 `acc.text` 清洗（确保流式 delta、`spoken`、`spoken_breaks` 偏移与落库正文四处逐字一致），`turn.ts` 终态落库前再做幂等兜底；`scripts/accept-message-time.mjs`（+235 行，18 → **23 项**，+5 项 `#19~#23`）覆盖全变体与放行边界、流式跨切片逐字等价与 0 延迟直通、图例与历史防双时间戳套娃、以及单/多跳 `runTurn` 端到端流式零闪现与 `spoken_breaks` 偏移对齐。预期全量基线 **168/168 套 / 5,237/5,237 项**，`typecheck` 0 错、`build` 通过，本机线上 `http://127.0.0.1:2333` 已重启并跨命令复验常驻 `v1.22.2 / schema v16 / pid=77316 / locked=false`。
 
 ## v1.22.1 · 2026-12-30
 
