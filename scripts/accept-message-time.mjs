@@ -36,6 +36,8 @@ const types = await import('../apps/server/src/providers/types.ts');
 const orche = await import('../apps/server/src/core/orchestrator.ts');
 const turnmod = await import('../apps/server/src/core/turn.ts');
 const brake = await import('../apps/server/src/core/brake-control.ts');
+const residue = await import('../apps/server/src/core/residue.ts');
+const bus = await import('../apps/server/src/core/bus.ts');
 const { buildFastify } = await import('../apps/server/src/api/app.ts');
 const { registerRoutes } = await import('../apps/server/src/api/routes.ts');
 const vault = await import('../apps/server/src/crypto/vault.ts');
@@ -205,7 +207,7 @@ await vault.setPassphrase('time-' + crypto.randomBytes(12).toString('hex'));
 repo.setSetting('summarize.every_n_turns', { plain: '9999' });
 repo.setSetting('reflect.enabled', { plain: '0' });
 
-const fakeState = { holdNext: false, held: [], requests: [] };
+const fakeState = { holdNext: false, held: [], requests: [], override: null };
 function sse(res, obj) {
   res.write('data: ' + JSON.stringify(obj) + '\n\n');
 }
@@ -248,6 +250,10 @@ const fake = http.createServer((req, res) => {
     fakeState.requests.push(body);
     const m0 = body.messages?.[0];
     const isGate = body.messages?.length === 1 && typeof m0?.content === 'string' && m0.content.includes('你要不要说话？');
+    if (fakeState.override) {
+      fakeState.override(res, body);
+      return;
+    }
     if (fakeState.holdNext) {
       fakeState.holdNext = false;
       fakeState.held.push({ res, body });
@@ -854,6 +860,231 @@ await step(18, '历史原文窗 usedVerbatim / stats.verbatim 计到格式化后
   };
 });
 
+// ================================================================ #19~#23：v1.22.2 时间戳防模仿与剥离
+await step(19, 'stripLeadingPromptTimestamp 覆盖全部实测变体与套娃，严守正文中间与非时间戳方括号边界', () => {
+  const strip = residue.stripLeadingPromptTimestamp;
+  const cases = [
+    ['[2026-12-30 09:54:50 → 2026-12-30 09:54:57]\n\n正文', '正文'],
+    ['[2026-12-29 11:27:25 → 2026-12-29 11:28:10] 正文', '正文'],
+    ['[2026-12-29 11:27:40] 正文', '正文'],
+    ['[2026-12-29 02:57:20]\n\n正文', '正文'],
+    ['[2026-12-29 08:15:14 → 08:15:58] 正文', '正文'],
+    ['[2026-12-27 22:56 → 2026-12-27 22:57:40] 正文', '正文'],
+    ['[2026-12-27 22:56 -> 22:57] 正文', '正文'],
+    ['  \t[2026-12-30 09:54:50] [2026-12-30 09:54:50 → 2026-12-30 09:54:57]\r\n\r\n双套娃正文', '双套娃正文'],
+    ['[2026-12-30 09:54:50]', ''],
+    ['[2026-12-30 09:54:50 → 2026-12-30 09:54:57]\n', ''],
+    // 阴性对照：正文中间时间戳与非时间戳方括号必须原样放行
+    ['正文中间 [2026-12-30 09:54:50] 不剥离', '正文中间 [2026-12-30 09:54:50] 不剥离'],
+    ['[猫娘-微笑] 你好', '[猫娘-微笑] 你好'],
+    ['[pass]', '[pass]'],
+    ['[1] 第一项', '[1] 第一项'],
+    ['[TODO] 明天处理', '[TODO] 明天处理'],
+    ['[2026年] 年度总结', '[2026年] 年度总结'],
+  ];
+  const bad = [];
+  for (const [input, expect] of cases) {
+    const got = strip(input);
+    if (got !== expect) bad.push({ input, expect, got });
+  }
+  return { pass: bad.length === 0, detail: bad.length ? JSON.stringify(bad) : `all ${cases.length} cases matched` };
+});
+
+await step(20, 'createLeadingTimestampFilter 跨 1/3/7 字切片与 stripLeadingPromptTimestamp 100% 逐字符一致，普通文本 0 缓冲直通', () => {
+  const samples = [
+    '普通正文立刻直通',
+    '[2026-12-30 09:54:50 → 2026-12-30 09:54:57]\n\n正式回复正文',
+    '[2026-12-29 11:27:40] 正文',
+    '[2026-12-29 08:15:14 → 08:15:58] 右半省略日期',
+    '[2026-12-27 22:56 -> 2026-12-27 22:57:40] ASCII箭头',
+    '[2026-12-30 09:54:50] [2026-12-30 09:54:50 → 2026-12-30 09:54:57]\n\n双时间戳套娃',
+    '[2026-12-30 09:54:50]\n  带缩进正文',
+    '[2026-12-30 09:54:50] [猫娘-微笑] 后接表情',
+    '[2026-12-30 09:54:50]',
+    '[2026-12-30 09:54:50]\r\n',
+    '[猫娘-微笑] 开头表情',
+    '[pass]',
+    '[2026年] 开头年份',
+    '[' + 'a'.repeat(80) + '] 超长非时间戳方括号',
+    '[2026-12-30 09:54' + ' '.repeat(60) + '未闭合超长',
+  ];
+  const bad = [];
+  for (const s of samples) {
+    const expect = residue.stripLeadingPromptTimestamp(s);
+    for (const stepSize of [1, 3, 7, s.length || 1]) {
+      const f = residue.createLeadingTimestampFilter();
+      let acc = '';
+      for (let i = 0; i < s.length; i += stepSize) {
+        acc += f.feed(s.slice(i, i + stepSize));
+      }
+      acc += f.flush();
+      if (acc !== expect) bad.push({ s: s.slice(0, 30), stepSize, expect, acc });
+    }
+  }
+  // 普通文本首字 0 缓冲直通验证
+  const fPlain = residue.createLeadingTimestampFilter();
+  const firstOut = fPlain.feed('你');
+  const plainZeroDelay = firstOut === '你' && fPlain.feed('好') === '好' && fPlain.flush() === '';
+  // 长非时间戳 [2026-12-30 09:54 + 60 空格 不会卡死，超过上限即退回直通
+  const fLong = residue.createLeadingTimestampFilter();
+  const longFeed1 = fLong.feed('[2026-12-30 09:54' + ' '.repeat(60));
+  const longNotStalled = longFeed1.length > 0 && fLong.feed('尾巴') === '尾巴';
+  return {
+    pass: bad.length === 0 && plainZeroDelay && longNotStalled,
+    detail: `mismatches=${bad.length} plainZeroDelay=${plainZeroDelay} longNotStalled=${longNotStalled} ${bad.length ? JSON.stringify(bad[0]) : ''}`,
+  };
+});
+
+await step(21, 'PROMPT_TIME_LEGEND 保留旧子串且含防模仿声明；formatPromptMessage 剥离旧 agent 历史假时间戳且不改动 user 正文', () => {
+  const st = String(ctxAsm.staticText ?? '');
+  const legendOK = st.includes(LEGEND) && st.includes('这些时间戳由系统自动标注，回复正文不要自行输出。');
+  const pollutedAgent = {
+    ...repo.getMessage(mB1.id),
+    sender_kind: 'agent',
+    status: 'done',
+    created_at: B1_C,
+    completed_at: B1_D,
+  };
+  const agentOut = ctxmod.formatPromptMessage(
+    pollutedAgent,
+    '【乙】',
+    '[2026-12-30 09:54:50 → 2026-12-30 09:54:57]\n\n旧被污染回复',
+  );
+  const expectAgent = `【乙】[${fmtStamp(B1_C)} → ${fmtStamp(B1_D)}] 旧被污染回复`;
+  const userMsg = {
+    ...repo.getMessage(mU1.id),
+    sender_kind: 'user',
+    status: 'done',
+    created_at: U_TS,
+    completed_at: null,
+  };
+  const userBody = '[2026-12-30 09:54:50] 用户自己贴的时间戳';
+  const userOut = ctxmod.formatPromptMessage(userMsg, '', userBody);
+  const expectUser = `[${fmtStamp(U_TS)}] ${userBody}`;
+  return {
+    pass: legendOK && agentOut === expectAgent && userOut === expectUser,
+    detail: `legendOK=${legendOK} agentOut=${JSON.stringify(agentOut)} userOut=${JSON.stringify(userOut)}`,
+  };
+});
+
+await step(22, '端到端 runTurn：流式切片输出假时间戳前缀时 WS stream 全程零泄露，落库 body.text 干净无前缀', async () => {
+  const chat = newChat('t22-strip-e2e', 'dm', [agentA.id]);
+  const sess = repo.activeSession(chat.id);
+  const rt = turnmod.newRoundToken();
+  addMsg(chat.id, { senderKind: 'user', senderId: 'user:june', status: 'done', kind: 'text', roundToken: rt, body: { text: '你好' } });
+  const m = queuedAgent(chat.id, agentA.id, { roundToken: rt });
+
+  const streamed = [];
+  const off = bus.onEvent((ev) => {
+    if (ev.t === 'stream' && ev.msgId === m.id && ev.channel === 'text') streamed.push(ev.delta);
+  });
+  fakeState.override = (res) => {
+    const payload = '[2026-12-30 09:54:50 → 2026-12-30 09:54:57]\n\n正式回复正文';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    for (const p of payload.match(/[\s\S]{1,3}/g) ?? []) {
+      sse(res, { model: 'fake-time', choices: [{ index: 0, delta: { content: p } }] });
+    }
+    sse(res, { model: 'fake-time', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+    sse(res, { model: 'fake-time', choices: [], usage: { prompt_tokens: 50, completion_tokens: 15 } });
+    res.write('data: [DONE]\n\n');
+    res.end();
+  };
+  try {
+    const res = await turnmod.runTurn({
+      chat,
+      agent: repo.getAgent(agentA.id),
+      msgId: m.id,
+      sessionId: sess.id,
+      roundToken: rt,
+      triggerText: '你好',
+    });
+    const saved = repo.getMessage(m.id);
+    const joined = streamed.join('');
+    const noLeak = streamed.every((d) => !d.includes('2026-12-30') && !d.includes('→')) && joined === '正式回复正文';
+    const savedOK = res.ok && saved?.body?.text === '正式回复正文';
+    return {
+      pass: noLeak && savedOK,
+      detail: `ok=${res.ok} joined=${JSON.stringify(joined)} saved=${JSON.stringify(saved?.body?.text)} chunks=${streamed.length}`,
+    };
+  } finally {
+    fakeState.override = null;
+    off();
+  }
+});
+
+await step(23, '端到端 runTurn 多跳工具：每跳假时间戳均零泄露，落库正文与 spoken_breaks 偏移完全对齐', async () => {
+  const chat = newChat('t23-multihop-breaks', 'dm', [agentA.id]);
+  const sess = repo.activeSession(chat.id);
+  const rt = turnmod.newRoundToken();
+  addMsg(chat.id, { senderKind: 'user', senderId: 'user:june', status: 'done', kind: 'text', roundToken: rt, body: { text: '查一下记忆' } });
+  const m = queuedAgent(chat.id, agentA.id, { roundToken: rt });
+
+  const streamed = [];
+  const off = bus.onEvent((ev) => {
+    if (ev.t === 'stream' && ev.msgId === m.id && ev.channel === 'text') streamed.push(ev.delta);
+  });
+  let hopIdx = 0;
+  fakeState.override = (res) => {
+    hopIdx += 1;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+    const emitText = (txt) => {
+      for (const p of txt.match(/[\s\S]{1,4}/g) ?? []) {
+        sse(res, { model: 'fake-time', choices: [{ index: 0, delta: { content: p } }] });
+      }
+    };
+    if (hopIdx === 1) {
+      emitText('[2026-12-30 09:54:50] 第一段');
+      sse(res, {
+        model: 'fake-time',
+        choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_h1', type: 'function', function: { name: 'memory_search', arguments: '{"query":"alpha"}' } }] } }],
+      });
+      sse(res, { model: 'fake-time', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    } else if (hopIdx === 2) {
+      emitText('[2026-12-30 09:54:51 → 2026-12-30 09:54:53]\n第二段');
+      sse(res, {
+        model: 'fake-time',
+        choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_h2', type: 'function', function: { name: 'memory_search', arguments: '{"query":"beta"}' } }] } }],
+      });
+      sse(res, { model: 'fake-time', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+    } else {
+      emitText('[2026-12-30 09:54:54 → 2026-12-30 09:54:57]\n\n第三段');
+      sse(res, { model: 'fake-time', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+    }
+    sse(res, { model: 'fake-time', choices: [], usage: { prompt_tokens: 60, completion_tokens: 12 } });
+    res.write('data: [DONE]\n\n');
+    res.end();
+  };
+  try {
+    const res = await turnmod.runTurn({
+      chat,
+      agent: repo.getAgent(agentA.id),
+      msgId: m.id,
+      sessionId: sess.id,
+      roundToken: rt,
+      triggerText: '查一下记忆',
+    });
+    const saved = repo.getMessage(m.id);
+    const savedText = saved?.body?.text ?? '';
+    const breaks = saved?.body?.spoken_breaks ?? [];
+    const noLeak = streamed.every((d) => !d.includes('2026-12-30') && !d.includes('→')) && streamed.join('') === '第一段第二段第三段';
+    const expectText = '第一段\n\n第二段\n\n第三段';
+    const breaksOK =
+      Array.isArray(breaks) &&
+      breaks.length === 2 &&
+      savedText === expectText &&
+      savedText.slice(0, breaks[0]) === '第一段' &&
+      savedText.slice(breaks[0] + 2, breaks[1]) === '第二段' &&
+      savedText.slice(breaks[1] + 2) === '第三段';
+    return {
+      pass: res.ok && noLeak && breaksOK,
+      detail: `ok=${res.ok} hops=${hopIdx} text=${JSON.stringify(savedText)} breaks=${JSON.stringify(breaks)} stream=${JSON.stringify(streamed.join(''))}`,
+    };
+  } finally {
+    fakeState.override = null;
+    off();
+  }
+});
+
 // ================================================================ 清理与汇总
 try {
   await app.close();
@@ -881,4 +1112,4 @@ if (!process.argv.includes('--keep')) {
 
 const passed = results.filter((r) => r.pass).length;
 console.log(`\n摘要：${passed}/${results.length} 通过`);
-process.exit(passed === results.length && results.length === 18 ? 0 : 1);
+process.exit(passed === results.length && results.length === 23 ? 0 : 1);
