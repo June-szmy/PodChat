@@ -90,6 +90,8 @@ interface State {
   sessionFilter: SessionFilter;
   /** 点完「新会话」/「分叉」后要滚过去的那一段 */
   focusSessionId: string | null;
+  /** 用户主动发送消息后递增，通知消息流回到底部并恢复贴底 */
+  scrollToBottomSeq: number;
   /** 已经提醒过「这段已摘要」的段 id（进程内，每段只提醒一次） */
   anchorWarned: Set<string>;
   /** 当前挂着的「这段已摘要」提示文案（发完一条就清） */
@@ -369,6 +371,7 @@ export const useStore = create<State>((set, get) => {
   sessionFilter: 'auto',
   chatLayout: 'grouped',
   focusSessionId: null,
+  scrollToBottomSeq: 0,
   anchorWarned: new Set<string>(),
   anchorHint: '',
   streaming: {},
@@ -762,6 +765,7 @@ export const useStore = create<State>((set, get) => {
             anchorHint: '',
             sessionFilter: { sessionId: landed },
             focusSessionId: landed,
+            scrollToBottomSeq: s.scrollToBottomSeq + 1,
           };
         }
         const exists = s.messages.some((m) => m.id === r.userMessage.id);
@@ -770,6 +774,7 @@ export const useStore = create<State>((set, get) => {
           replyTo: null,
           anchorHint: '',
           ...(landedHere && landed ? { sessionFilter: { sessionId: landed }, focusSessionId: landed } : {}),
+          scrollToBottomSeq: s.scrollToBottomSeq + 1,
         };
       });
       if (needFetchLanded && landed) {

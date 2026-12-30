@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { resolveBlob } from '../../media/blobs.js';
 import { isGeminiFileNotFoundError } from '../../providers/gemini-files.js';
 import { capabilitiesFor } from '../../providers/index.js';
-import type { ContentPart, ProviderOpaqueBlock } from '../../providers/types.js';
+import { ProviderError, type ContentPart, type ProviderOpaqueBlock } from '../../providers/types.js';
 import { roundsWithBonus } from '../budgets.js';
 import { emit } from '../bus.js';
 import { notifyExtMessageFinalized } from '../ext-events.js';
@@ -28,6 +28,7 @@ import {
   TURN_REASONING_REPLAY_BUDGET_CHARS,
 } from '../loop-guard.js';
 import { appendMessage, getMessage } from '../repo.js';
+import type { ProxyPoolRetireFn } from '../outbound.js';
 import { buildCodeMask, findFirstMarker } from '../residue.js';
 import { MAX_RECOVER_ROUNDS, parseToolResidue } from '../residue-recover.js';
 import { runMemoryTool } from '../tools.js';
@@ -52,6 +53,35 @@ import {
   type TurnLoopDeps,
   type TurnLoopState,
 } from './types.js';
+
+const TRANSIENT_RETRY_CODES = new Set(['NETWORK', 'PROXY_CONNECT_FAILED', 'STREAM']);
+export const TRANSIENT_RETRY_DELAYS_MS = [5_000, 10_000, 30_000] as const;
+export const MAX_TRANSIENT_RETRIES_PER_HOP = 3;
+export const MAX_TRANSIENT_RETRIES_PER_TURN = 3;
+
+export function isHopZeroOutput(
+  text: string,
+  reasoning: string,
+  rawToolAccSize: number,
+  providerBlocksLen: number,
+): boolean {
+  return !text && !reasoning && rawToolAccSize === 0 && providerBlocksLen === 0;
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export function startsWithPass(text: string): boolean {
   return /^\s*\[pass\]/i.test(text);
@@ -147,6 +177,8 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
   let recoverRounds = 0;
   let lastHopWasRecovered = false;
   let hopIndex = 0;
+  let turnTransientRetries = 0;
+  let hopTransientRetries = 0;
   let nextHopNoTools = false;
   let reasoningReplayDisabled = false;
   let toolChoiceNoneDisabled = false;
@@ -270,6 +302,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         streamDebug = hopAcc.streamDebug;
         toolCalls = hop.toolCalls;
         providerBlocks = hop.providerBlocks;
+        hopTransientRetries = 0;
         if (hopAcc.roundUsage) {
           const actualCost = costForCall(
             providerRow.id,
@@ -296,7 +329,16 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
         reasoning = hopAcc.reasoning;
         streamDebug = hopAcc.streamDebug;
 
-        const err = e as { code?: string; name?: string; status?: number; maxTokensLimit?: number; message?: string; detail?: string };
+        const err = e as {
+          code?: string;
+          name?: string;
+          status?: number;
+          maxTokensLimit?: number;
+          message?: string;
+          detail?: string;
+          retryable?: boolean;
+          retireProxyPool?: ProxyPoolRetireFn;
+        };
         // ★ 顺位 0：中止 / 超时优先透传，不重试、不降级
         if (controller.signal.aborted || err.code === 'ABORTED' || err.name === 'AbortError') {
           throw e;
@@ -522,6 +564,42 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               continue;
             }
           }
+        }
+        // ★ v1.22.4：0 输出瞬断退避重试 + 请求级 CAS 定向淘汰旧 ProxyAgent 池
+        if (
+          !controller.signal.aborted &&
+          code !== undefined &&
+          TRANSIENT_RETRY_CODES.has(code) &&
+          err.retryable === true &&
+          isHopZeroOutput(text, reasoning, rawToolAcc.size, hopAcc.providerBlocks.length) &&
+          hopTransientRetries < MAX_TRANSIENT_RETRIES_PER_HOP &&
+          turnTransientRetries < MAX_TRANSIENT_RETRIES_PER_TURN
+        ) {
+          const retryDelays = deps.transientRetryDelaysMs ?? TRANSIENT_RETRY_DELAYS_MS;
+          const delayMs = retryDelays[hopTransientRetries] ?? retryDelays[retryDelays.length - 1] ?? 30_000;
+          hopTransientRetries += 1;
+          turnTransientRetries += 1;
+          const retireRes = err.retireProxyPool
+            ? err.retireProxyPool()
+            : ({ retired: false, reason: 'direct' } as const);
+          markTurn(msgId, 'transient 0-output retry', {
+            code,
+            hop: hopIndex,
+            hopAttempt: hopTransientRetries,
+            turnAttempts: turnTransientRetries,
+            delayMs,
+            proxyRetire: retireRes.reason,
+          });
+          const waited = await sleepAbortable(delayMs, controller.signal);
+          if (!waited || controller.signal.aborted) {
+            throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          }
+          if (isForcedNoToolsHop) nextHopNoTools = true;
+          hopIndex -= 1;
+          rawToolAcc.clear();
+          hopAcc.providerBlocks = [];
+          hopAcc.hopReasoningRaw = '';
+          continue;
         }
         throw e;
       }

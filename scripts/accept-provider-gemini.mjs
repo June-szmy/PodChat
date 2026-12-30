@@ -34,6 +34,8 @@ const {
   stripGeminiModelPrefix,
   supportsMultimodalFunctionResponse,
 } = await import('../apps/server/src/providers/gemini.ts');
+const { classifyStreamReadError } = await import('../apps/server/src/providers/types.ts');
+const { setOutboundTestHooks } = await import('../apps/server/src/core/outbound.ts');
 const { OpenAiCompatAdapter } = await import('../apps/server/src/providers/openai.ts');
 const { runStreamHop } = await import('../apps/server/src/core/turn/stream-hop.ts');
 const { runToolLoop } = await import('../apps/server/src/core/turn/tool-loop.ts');
@@ -1359,6 +1361,214 @@ try {
           Array.isArray(nextUser.content) &&
           nextUser.content.some((p) => p.type === 'image_url' && /^data:image\/(png|webp);base64,/.test(String(p.image_url?.url ?? ''))),
         JSON.stringify({ text: stOai.text, toolIdx, nextUser }),
+      );
+    }
+  }
+
+  // ================================================================ 14. 流尾 EOF 宽容与读流四分类（G-EOF1..G-EOF5）
+  console.log('\n--- 14. 流尾 EOF 宽容与读流四分类（G-EOF1..G-EOF5） ---');
+  {
+    const sendGeminiSseAndDestroy = (res, frames, trailingRaw = '') => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const payload = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + trailingRaw;
+      res.write(payload, () => {
+        setTimeout(() => res.socket?.destroy(), 30);
+      });
+    };
+
+    // G-EOF1: 发完正文 + finishReason: "STOP" 后强制 socket.destroy() → 正常 done 收尾
+    {
+      handler = (_req, res) => {
+        sendGeminiSseAndDestroy(res, [
+          {
+            modelVersion: 'gemini-4-neon',
+            candidates: [{ content: { role: 'model', parts: [{ text: '流尾完整正文' }] }, finishReason: 'STOP' }],
+            usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 12 },
+          },
+        ]);
+      };
+      const r = await drainStream(adapter, { model: 'gemini-4-neon', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+      ok(
+        'G-EOF1 正文 + STOP 后 socket.destroy() 按正常 done 收尾且 debug.tail 含 [eof-tolerated]',
+        r.text === '流尾完整正文' &&
+          r.finishReason === 'stop' &&
+          r.usage?.tokens_out === 12 &&
+          String(r.debug?.tail ?? '').includes('[eof-tolerated]'),
+        JSON.stringify({ text: r.text, finishReason: r.finishReason, usage: r.usage, tail: r.debug?.tail }),
+      );
+    }
+
+    // G-EOF2: 未收 finishReason 或 MAX_TOKENS / SAFETY / MALFORMED_FUNCTION_CALL 时断连 → 严格抛 STREAM(retryable: true, retireProxyPool)
+    {
+      const negReasons = [undefined, 'MAX_TOKENS', 'SAFETY', 'MALFORMED_FUNCTION_CALL'];
+      const errs = [];
+      for (const fr of negReasons) {
+        handler = (_req, res) => {
+          sendGeminiSseAndDestroy(res, [
+            {
+              modelVersion: 'gemini-4-neon',
+              candidates: [{ content: { role: 'model', parts: [{ text: '半截正文' }] }, ...(fr ? { finishReason: fr } : {}) }],
+            },
+          ]);
+        };
+        let caught = null;
+        try {
+          await drainStream(adapter, { model: 'gemini-4-neon', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+        } catch (e) {
+          caught = e;
+        }
+        errs.push({ fr: fr ?? 'NONE', code: caught?.code, retryable: caught?.retryable, hasRetire: typeof caught?.retireProxyPool === 'function' });
+      }
+      ok(
+        'G-EOF2 无 finishReason 或 MAX_TOKENS/SAFETY/MALFORMED_FUNCTION_CALL 断连仍严格抛 STREAM(retryable:true + retireProxyPool)',
+        errs.every((e) => e.code === 'STREAM' && e.retryable === true && e.hasRetire === true),
+        JSON.stringify(errs),
+      );
+    }
+
+    // G-EOF3: STOP 但 buf 有残帧 / 仅 functionCall 无正文思考 / 有正文但 toolIdx > 0 断连 → 严格抛 STREAM
+    {
+      const cases = [
+        {
+          label: 'residual_buf',
+          frames: [{ candidates: [{ content: { role: 'model', parts: [{ text: '正文' }] }, finishReason: 'STOP' }] }],
+          trailing: 'data: {"partial":1',
+        },
+        {
+          label: 'only_fc',
+          frames: [
+            {
+              candidates: [
+                {
+                  content: { role: 'model', parts: [{ functionCall: { id: 'fc_eof_1', name: 'view_image', args: { id: '1' } } }] },
+                  finishReason: 'STOP',
+                },
+              ],
+            },
+          ],
+          trailing: '',
+        },
+        {
+          label: 'text_and_fc',
+          frames: [
+            {
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [{ text: '调用工具' }, { functionCall: { id: 'fc_eof_2', name: 'view_image', args: { id: '2' } } }],
+                  },
+                  finishReason: 'STOP',
+                },
+              ],
+            },
+          ],
+          trailing: '',
+        },
+      ];
+      const errs = [];
+      for (const c of cases) {
+        handler = (_req, res) => sendGeminiSseAndDestroy(res, c.frames, c.trailing);
+        let caught = null;
+        try {
+          await drainStream(adapter, { model: 'gemini-4-neon', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+        } catch (e) {
+          caught = e;
+        }
+        errs.push({ label: c.label, code: caught?.code });
+      }
+      ok(
+        'G-EOF3 STOP + 残帧 / 仅 functionCall / toolIdx > 0 断连均严格抛 STREAM',
+        errs.every((e) => e.code === 'STREAM'),
+        JSON.stringify(errs),
+      );
+    }
+
+    // G-EOF4: 收到 STOP 后 req.signal 中止 → 仍严格抛 ABORTED
+    {
+      let hangRes = null;
+      handler = (_req, res) => {
+        hangRes = res;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(
+          `data: ${JSON.stringify({
+            candidates: [{ content: { role: 'model', parts: [{ text: '准备中止' }] }, finishReason: 'STOP' }],
+          })}\n\n`,
+        );
+      };
+      const ac = new AbortController();
+      let caught = null;
+      try {
+        for await (const chunk of adapter.stream(
+          { model: 'gemini-4-neon', messages: [{ role: 'user', content: 'hi' }], signal: ac.signal },
+          baseCfg(),
+        )) {
+          if (chunk.delta) setTimeout(() => ac.abort(), 30);
+        }
+      } catch (e) {
+        caught = e;
+      } finally {
+        hangRes?.destroy();
+      }
+      ok(
+        'G-EOF4 收到 STOP 后 req.signal 中止仍严格抛 ABORTED(retryable:false)',
+        caught?.code === 'ABORTED' && caught?.retryable === false,
+        JSON.stringify({ code: caught?.code, retryable: caught?.retryable }),
+      );
+    }
+
+    // G-EOF5: ① 真实 UND_ERR_BODY_TIMEOUT → TIMEOUT(retryable:false)；② classifyStreamReadError other + 200 text/html 断连
+    {
+      let timeoutErr = null;
+      let hangRes = null;
+      setOutboundTestHooks({ fallbackTimeoutMs: 150 });
+      try {
+        handler = (_req, res) => {
+          hangRes = res;
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(
+            `data: ${JSON.stringify({
+              candidates: [{ content: { role: 'model', parts: [{ text: '超时不宽容' }] }, finishReason: 'STOP' }],
+            })}\n\n`,
+          );
+        };
+        try {
+          await drainStream(adapter, { model: 'gemini-4-neon', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+        } catch (e) {
+          timeoutErr = e;
+        }
+      } finally {
+        hangRes?.destroy();
+        setOutboundTestHooks(null);
+      }
+
+      const otherKind = classifyStreamReadError(new Error('decode boom'));
+
+      handler = (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.flushHeaders();
+        setTimeout(() => res.socket?.destroy(), 30);
+      };
+      let htmlErr = null;
+      try {
+        await drainStream(adapter, { model: 'gemini-4-neon', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+      } catch (e) {
+        htmlErr = e;
+      }
+
+      ok(
+        'G-EOF5 真实 UND_ERR_BODY_TIMEOUT 抛 TIMEOUT(retryable:false)；other 分类正确；200 text/html 断连标 retryable:false 且无 retireProxyPool',
+        timeoutErr?.code === 'TIMEOUT' &&
+          timeoutErr?.retryable === false &&
+          otherKind === 'other' &&
+          htmlErr?.code === 'STREAM' &&
+          htmlErr?.retryable === false &&
+          htmlErr?.retireProxyPool === undefined,
+        JSON.stringify({
+          timeoutErr: { code: timeoutErr?.code, retryable: timeoutErr?.retryable },
+          otherKind,
+          htmlErr: { code: htmlErr?.code, retryable: htmlErr?.retryable, retire: typeof htmlErr?.retireProxyPool },
+        }),
       );
     }
   }

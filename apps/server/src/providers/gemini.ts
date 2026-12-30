@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { ProviderError, renderSystemText } from './types.js';
+import { ProviderError, classifyStreamReadError, renderSystemText } from './types.js';
 import type {
   Adapter,
   Capabilities,
@@ -14,7 +14,14 @@ import type {
   StreamRequest,
   ToolSchema,
 } from './types.js';
-import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, type UndiciResponse } from '../core/outbound.js';
+import {
+  OutboundError,
+  outboundFetch,
+  outboundJson,
+  retireOutboundProxyForResponse,
+  sanitizeErrorText,
+  type UndiciResponse,
+} from '../core/outbound.js';
 import { keyring } from '../crypto/envelope.js';
 import { VaultLockedError } from './config.js';
 import {
@@ -805,7 +812,10 @@ export class GeminiNativeAdapter implements Adapter {
         if (e instanceof OutboundError) {
           if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
           const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
-          throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+          throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, {
+            retryable: e.retryable,
+            ...(e.retireProxyPool ? { retireProxyPool: e.retireProxyPool } : {}),
+          });
         }
         const err = e as Error & { name?: string };
         if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
@@ -833,12 +843,15 @@ export class GeminiNativeAdapter implements Adapter {
     if (!res.body) {
       throw new ProviderError('STREAM', 'provider 返回空响应流');
     }
+    const isHtmlResponse = /\btext\/html\b/i.test(res.headers.get('content-type') ?? '');
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
     let finishReason = 'stop';
+    let rawFinishReason: string | null = null;
     let usageOut: StreamChunk['usage'];
     let hasOutput = false;
+    let hasTextOrReasoning = false;
     let toolIdx = 0;
     let bufferedPart: { text: string; thought?: true } | null = null;
 
@@ -879,9 +892,28 @@ export class GeminiNativeAdapter implements Adapter {
         try {
           chunk = await reader.read();
         } catch (e) {
-          const err = e as Error & { name?: string };
-          if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
-          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(err.message, secrets)}`);
+          const errKind = classifyStreamReadError(e, req.signal);
+          if (errKind === 'abort') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          const rawMsg = (e as Error)?.message ?? String(e);
+          if (errKind === 'timeout') {
+            throw new ProviderError('TIMEOUT', `读流超时：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+              retryable: false,
+            });
+          }
+          if (errKind === 'other') {
+            throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+              retryable: false,
+            });
+          }
+          if (rawFinishReason === 'STOP' && hasTextOrReasoning && toolIdx === 0 && buf.trim().length === 0) {
+            pushTail(`[eof-tolerated] finish=${rawFinishReason} err=${sanitizeErrorText(rawMsg, secrets).slice(0, 160)}`);
+            completed = true;
+            break;
+          }
+          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+            retryable: !isHtmlResponse,
+            ...(isHtmlResponse ? {} : { retireProxyPool: () => retireOutboundProxyForResponse(res) }),
+          });
         }
         if (chunk.done) break;
         buf += decoder.decode(chunk.value, { stream: true });
@@ -972,9 +1004,11 @@ export class GeminiNativeAdapter implements Adapter {
 
             if (part.thought === true && typeof part.text === 'string' && part.text) {
               hasOutput = true;
+              hasTextOrReasoning = true;
               yield { reasoning: part.text };
             } else if (!part.thought && typeof part.text === 'string' && part.text) {
               hasOutput = true;
+              hasTextOrReasoning = true;
               yield { delta: part.text };
             }
 
@@ -998,6 +1032,7 @@ export class GeminiNativeAdapter implements Adapter {
           }
 
           if (typeof candidate.finishReason === 'string' && candidate.finishReason) {
+            rawFinishReason = candidate.finishReason;
             finishReason = mapFinishReason(candidate.finishReason);
             if (candidate.finishReason !== 'STOP' && candidate.finishReason !== 'MAX_TOKENS') {
               pushTail(`[finishReason] ${candidate.finishReason}`);

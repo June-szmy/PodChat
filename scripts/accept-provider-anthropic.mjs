@@ -1026,6 +1026,151 @@ try {
       JSON.stringify({ vt }),
     );
   }
+
+  // ================================================================ 16. 流尾 EOF 宽容与读流四分类（A-EOF1..A-EOF3）
+  console.log('\n--- 16. 流尾 EOF 宽容与读流四分类（A-EOF1..A-EOF3） ---');
+  {
+    const sendAnthropicSseAndDestroy = (res, events, trailingRaw = '') => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const payload =
+        events.map((ev) => `${ev.event ? `event: ${ev.event}\n` : ''}data: ${JSON.stringify(ev.data)}\n\n`).join('') + trailingRaw;
+      res.write(payload, () => {
+        setTimeout(() => res.socket?.destroy(), 30);
+      });
+    };
+
+    // A-EOF1: content_block_stop 闭合 + hasTextOrReasoning + end_turn / stop_sequence 后断连 → 正常 done 收尾并保留 usage
+    {
+      const passReasons = ['end_turn', 'stop_sequence'];
+      const outs = [];
+      for (const sr of passReasons) {
+        handler = (_req, res) => {
+          sendAnthropicSseAndDestroy(res, [
+            { event: 'message_start', data: { type: 'message_start', message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 30, output_tokens: 1 } } } },
+            { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+            { event: 'content_block_delta', data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `正常完成-${sr}` } } },
+            { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+            { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: sr }, usage: { output_tokens: 9 } } },
+          ]);
+        };
+        const r = await drainStream(adapter, { model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+        outs.push({
+          sr,
+          text: r.text,
+          finishReason: r.finishReason,
+          tokensIn: r.usage?.tokens_in,
+          tokensOut: r.usage?.tokens_out,
+          hasTolerated: String(r.debug?.tail ?? '').includes('[eof-tolerated]'),
+        });
+      }
+      ok(
+        'A-EOF1 content_block_stop 闭合 + end_turn/stop_sequence 后断连正常 done 收尾、保留 usage 且含 [eof-tolerated]',
+        outs.every((o) => o.text === `正常完成-${o.sr}` && o.finishReason === o.sr && o.tokensIn === 30 && o.tokensOut === 9 && o.hasTolerated),
+        JSON.stringify(outs),
+      );
+    }
+
+    // A-EOF2: 组合反例 max_tokens + message_stop，以及 refusal / tool_use / blocks.size > 0 / hasTextOrReasoning === false → 均严格抛 STREAM
+    {
+      const negCases = [
+        {
+          label: 'max_tokens_plus_message_stop',
+          events: [
+            { event: 'message_start', data: { type: 'message_start', message: { model: 'claude-sonnet-4-6', usage: { input_tokens: 10, output_tokens: 1 } } } },
+            { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+            { event: 'content_block_delta', data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '被截断' } } },
+            { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+            { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 5 } } },
+            { event: 'message_stop', data: { type: 'message_stop' } },
+          ],
+        },
+        {
+          label: 'refusal',
+          events: [
+            { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '拒绝' } } },
+            { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+            { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'refusal' } } },
+            { event: 'message_stop', data: { type: 'message_stop' } },
+          ],
+        },
+        {
+          label: 'tool_use',
+          events: [
+            { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_1', name: 'memory_search', input: {} } } },
+            { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+            { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'tool_use' } } },
+            { event: 'message_stop', data: { type: 'message_stop' } },
+          ],
+        },
+        {
+          label: 'unclosed_block',
+          events: [
+            { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '未闭合' } } },
+            { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'end_turn' } } },
+          ],
+        },
+        {
+          label: 'no_text_or_reasoning',
+          events: [
+            { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'redacted_thinking', data: 'opaque' } } },
+            { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+            { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'end_turn' } } },
+          ],
+        },
+      ];
+      const errs = [];
+      for (const c of negCases) {
+        handler = (_req, res) => sendAnthropicSseAndDestroy(res, c.events);
+        let caught = null;
+        try {
+          await drainStream(adapter, { model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'hi' }] }, baseCfg());
+        } catch (e) {
+          caught = e;
+        }
+        errs.push({ label: c.label, code: caught?.code, retryable: caught?.retryable, hasRetire: typeof caught?.retireProxyPool === 'function' });
+      }
+      ok(
+        'A-EOF2 max_tokens+message_stop / refusal / tool_use / 未闭合块 / 无正文思考 断连均严格抛 STREAM',
+        errs.every((e) => e.code === 'STREAM' && e.retryable === true && e.hasRetire === true),
+        JSON.stringify(errs),
+      );
+    }
+
+    // A-EOF3: req.signal 中止仍严格抛 ABORTED
+    {
+      let hangRes = null;
+      handler = (_req, res) => {
+        hangRes = res;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        const events = [
+          { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+          { event: 'content_block_delta', data: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '准备中止' } } },
+          { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
+          { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'end_turn' } } },
+        ];
+        res.write(events.map((ev) => `event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`).join(''));
+      };
+      const ac = new AbortController();
+      let caught = null;
+      try {
+        for await (const chunk of adapter.stream(
+          { model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'hi' }], signal: ac.signal },
+          baseCfg(),
+        )) {
+          if (chunk.delta) setTimeout(() => ac.abort(), 30);
+        }
+      } catch (e) {
+        caught = e;
+      } finally {
+        hangRes?.destroy();
+      }
+      ok(
+        'A-EOF3 收到 end_turn 后 req.signal 中止仍严格抛 ABORTED(retryable:false)',
+        caught?.code === 'ABORTED' && caught?.retryable === false,
+        JSON.stringify({ code: caught?.code, retryable: caught?.retryable }),
+      );
+    }
+  }
 } finally {
   fake.closeAllConnections?.();
   await new Promise((r) => fake.close(r));

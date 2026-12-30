@@ -842,14 +842,15 @@ async function main() {
       resetOutboundProxyAgents();
     }
 
-    // #28 既有套件计数未动（全量另跑）
+    // #28 既有套件计数基线未降（全量另跑）
     {
       const doc = fs.readFileSync(path.join(ROOT, 'docs/reference/SUITES.md'), 'utf8');
       const mOut = /出站收口[^\n]*\|\s*(\d+)\s*\|/.exec(doc);
       const mBrake = /刹车断流[^\n]*\|\s*(\d+)\s*\|/.exec(doc);
+      const outCount = Number(mOut?.[1] ?? 0);
       ok(
-        '#28 accept-outbound 27 项 / accept-brake-abort 21 项基线未动（全量另跑）',
-        mOut?.[1] === '27' && mBrake?.[1] === '21' && fs.existsSync(path.join(ROOT, 'scripts/accept-outbound.mjs')) && fs.existsSync(path.join(ROOT, 'scripts/accept-brake-abort.mjs')),
+        '#28 accept-outbound >= 27 项 / accept-brake-abort 21 项基线未降（全量另跑）',
+        outCount >= 27 && mBrake?.[1] === '21' && fs.existsSync(path.join(ROOT, 'scripts/accept-outbound.mjs')) && fs.existsSync(path.join(ROOT, 'scripts/accept-brake-abort.mjs')),
         JSON.stringify({ outbound: mOut?.[1], brake: mBrake?.[1] }),
       );
     }

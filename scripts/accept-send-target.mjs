@@ -413,6 +413,13 @@ ok('★ 最新 active 段保留「默认」标徽', bar.includes('isNewest') && 
  */
 ok('★★ StickerPicker 不再直接发消息（v0.22.2：点格子只插进输入框）', !picker.includes('api.send') && !picker.includes('resolveSendSessionId'));
 ok('★ 而且它确实是「插进输入框」（回调名 onInsert）', picker.includes('onInsert'));
+const msgList = read('apps/web/src/components/MessageList.tsx');
+ok(
+  '★ 用户发送消息后递增 scrollToBottomSeq 且 MessageList 消费并恢复 stickToBottom',
+  store.includes('scrollToBottomSeq: s.scrollToBottomSeq + 1') &&
+    msgList.includes('scrollToBottomSeq') &&
+    msgList.includes('stickToBottom.current = true'),
+);
 
 // ================================================================ 收尾
 const passed = results.filter(Boolean).length;

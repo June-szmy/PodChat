@@ -2,9 +2,16 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { ProviderError, renderSystemText } from './types.js';
+import { ProviderError, classifyStreamReadError, renderSystemText } from './types.js';
 import type { Adapter, Capabilities, ChatMessage, ProviderConfig, StreamChunk, StreamDebug, StreamRequest, ToolCall, ToolSchema } from './types.js';
-import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, type UndiciResponse } from '../core/outbound.js';
+import {
+  OutboundError,
+  outboundFetch,
+  outboundJson,
+  retireOutboundProxyForResponse,
+  sanitizeErrorText,
+  type UndiciResponse,
+} from '../core/outbound.js';
 
 export interface OpenAiCompatOptions {
   /** 默认模型上下文窗口（可被 models 表覆盖） */
@@ -222,7 +229,10 @@ export class OpenAiCompatAdapter implements Adapter {
       if (e instanceof OutboundError) {
         if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
         const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
-        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, {
+          retryable: e.retryable,
+          ...(e.retireProxyPool ? { retireProxyPool: e.retireProxyPool } : {}),
+        });
       }
       const err = e as Error & { name?: string };
       if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
@@ -239,12 +249,15 @@ export class OpenAiCompatAdapter implements Adapter {
       });
     }
 
+    const isHtmlResponse = /\btext\/html\b/i.test(res.headers.get('content-type') ?? '');
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
     const toolAcc = new Map<number, { id?: string; name?: string; argsText: string; extraContent?: Record<string, unknown> }>();
     let usageOut: StreamChunk['usage'];
     let finishReason = 'stop';
+    let sawFinishReason: string | null = null;
+    let hasTextOrReasoning = false;
 
     /**
      * ★★ v1.3.0：流的排障快照（评审 3/3 定的方案 C）。
@@ -287,9 +300,28 @@ export class OpenAiCompatAdapter implements Adapter {
         try {
           chunk = await reader.read();
         } catch (e) {
-          const err = e as Error & { name?: string };
-          if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
-          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(err.message, secrets)}`);
+          const errKind = classifyStreamReadError(e, req.signal);
+          if (errKind === 'abort') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          const rawMsg = (e as Error)?.message ?? String(e);
+          if (errKind === 'timeout') {
+            throw new ProviderError('TIMEOUT', `读流超时：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+              retryable: false,
+            });
+          }
+          if (errKind === 'other') {
+            throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+              retryable: false,
+            });
+          }
+          if (sawFinishReason === 'stop' && hasTextOrReasoning && toolAcc.size === 0 && buf.trim().length === 0) {
+            pushTail(`[eof-tolerated] finish=${sawFinishReason} err=${sanitizeErrorText(rawMsg, secrets).slice(0, 160)}`);
+            completed = true;
+            break;
+          }
+          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+            retryable: !isHtmlResponse,
+            ...(isHtmlResponse ? {} : { retireProxyPool: () => retireOutboundProxyForResponse(res) }),
+          });
         }
         if (chunk.done) break;
         buf += decoder.decode(chunk.value, { stream: true });
@@ -358,8 +390,14 @@ export class OpenAiCompatAdapter implements Adapter {
            *     真出现重复再加去重，现在没有现场证据）。
            */
           const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
-          if (reasoningDelta) yield { reasoning: String(reasoningDelta) };
-          if (delta.content) yield { delta: String(delta.content) };
+          if (reasoningDelta) {
+            hasTextOrReasoning = true;
+            yield { reasoning: String(reasoningDelta) };
+          }
+          if (delta.content) {
+            hasTextOrReasoning = true;
+            yield { delta: String(delta.content) };
+          }
           if (delta.tool_calls) {
             for (const tc of delta.tool_calls) {
               let i: number;
@@ -408,6 +446,7 @@ export class OpenAiCompatAdapter implements Adapter {
             //   usage 是在 finish_reason 之后的那一帧（choices 为空）才到的。
             //   早退等于把所有真 provider 的 usage 全丢了（这是实现时踩出来的）。
             finishReason = choice.finish_reason;
+            sawFinishReason = String(choice.finish_reason);
           }
         }
       }

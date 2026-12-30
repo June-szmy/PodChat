@@ -6,6 +6,7 @@
 //   C (2) : 终态重复正文去重与前端 splitByBreaks 切段契约
 //   D (7) : toolChoice: 'none' 四家协议映射、瞬态标志与防偷调硬闸
 //   E (7) : openai-compat 同轮 reasoning_content 双上限回传、隔离与精准 400 降级
+//   R (7) : v1.22.4 0 输出瞬断退避重试 + 请求级 CAS 换池护栏（R-01~R-07）
 //
 // 用法：node node_modules/tsx/dist/cli.mjs scripts/accept-tool-loop-guard.mjs
 
@@ -36,13 +37,20 @@ const {
   getMessage,
 } = await import('../apps/server/src/core/repo.ts');
 const { runTurn } = await import('../apps/server/src/core/turn.ts');
-const { runToolLoop } = await import('../apps/server/src/core/turn/tool-loop.ts');
+const {
+  runToolLoop,
+  isHopZeroOutput,
+  TRANSIENT_RETRY_DELAYS_MS,
+  MAX_TRANSIENT_RETRIES_PER_HOP,
+  MAX_TRANSIENT_RETRIES_PER_TURN,
+} = await import('../apps/server/src/core/turn/tool-loop.ts');
 const { REASONING_KEEP_CHARS } = await import('../apps/server/src/core/turn/types.ts');
 const { currentBrakeEpoch } = await import('../apps/server/src/core/brake-control.ts');
 const { TurnBudget, writeFileOp } = await import('../apps/server/src/core/files.ts');
 const { MEMORY_TOOLS } = await import('../apps/server/src/core/tools.ts');
 const { FILE_TOOLS } = await import('../apps/server/src/core/filetools.ts');
-const { resetOutboundAgents } = await import('../apps/server/src/core/outbound.ts');
+const { resetOutboundAgents, setOutboundTestHooks } = await import('../apps/server/src/core/outbound.ts');
+const { getDailyBudgetSnapshot } = await import('../apps/server/src/core/daily-budget.ts');
 const {
   normalizeSpokenForLoop,
   isAdjacentRepeatSpoken,
@@ -293,10 +301,24 @@ try {
     return { res, msg, roundToken: rt, requests: [...openaiRequests] };
   }
 
-  async function execDirectLoop(tag, initialMessages, handlers, { baseToolRounds = 4, initialToolRound = 0 } = {}) {
+  async function execDirectLoop(
+    tag,
+    initialMessages,
+    handlers,
+    {
+      baseToolRounds = 4,
+      initialToolRound = 0,
+      adapter: customAdapter,
+      controller: customController,
+      transientRetryDelaysMs,
+      markTurn: customMarkTurn,
+      residueRecover,
+    } = {},
+  ) {
     openaiRequests = [];
     openaiHandlers = [...handlers];
-    const adapter = new OpenAiCompatAdapter();
+    const adapter = customAdapter ?? new OpenAiCompatAdapter();
+    const controller = customController ?? new AbortController();
     const rt = nextRoundToken(tag);
     const msgId = `direct_${rt}`;
     const state = {
@@ -361,6 +383,7 @@ try {
       toolMode: 'native',
       toolsForNative: ALL_TOOLS,
       useNativeToolRole: true,
+      ...(residueRecover !== undefined ? { residueRecover } : {}),
       baseToolRounds,
       fileBudget: new TurnBudget(),
       handoff: { add() {}, flush() {} },
@@ -371,9 +394,10 @@ try {
       visionPlan: null,
       viewState: { seen: new Set(), count: 0, injectedBytes: 0 },
       inContextImages: new Set(),
-      controller: new AbortController(),
+      controller,
       buildCtx: () => state.ctx,
-      markTurn: () => {},
+      markTurn: customMarkTurn ?? (() => {}),
+      ...(transientRetryDelaysMs !== undefined ? { transientRetryDelaysMs } : {}),
     };
     let caught = null;
     try {
@@ -1382,6 +1406,483 @@ try {
       JSON.stringify({ finalLen: finalReqs7.length, status: r7.caught?.status, detail: r7.caught?.detail }),
     );
   }
+
+  console.log('\n=== R 组：0 输出瞬断退避重试 + 请求级 CAS 换池护栏（7 项）===');
+
+  const mockCapabilities = {
+    streaming: true,
+    tools: 'native',
+    reasoning: true,
+    vision: false,
+    maxOutput: 4096,
+  };
+
+  function makeFakeAdapter(steps) {
+    let attempts = 0;
+    const seenRequests = [];
+    const adapter = {
+      kind: 'openai-compat',
+      capabilities: mockCapabilities,
+      async *stream(req) {
+        const idx = attempts;
+        attempts += 1;
+        seenRequests.push(req);
+        const step = steps[idx] ?? steps[steps.length - 1];
+        yield* step(req, idx);
+      },
+    };
+    return { adapter, getAttempts: () => attempts, seenRequests };
+  }
+
+  // R-01: 单跳 0 输出依次遇到 NETWORK / PROXY_CONNECT_FAILED / STREAM (retryable: true) 自动退避重试 3 次后第 4 次成功
+  {
+    const constsOk =
+      deepEqual([...TRANSIENT_RETRY_DELAYS_MS], [5_000, 10_000, 30_000]) &&
+      MAX_TRANSIENT_RETRIES_PER_HOP === 3 &&
+      MAX_TRANSIENT_RETRIES_PER_TURN === 3;
+    let retireCalls = 0;
+    const retireProxyPool = () => {
+      retireCalls += 1;
+      return { retired: true, reason: 'retired' };
+    };
+    const retryMarks = [];
+    const fake = makeFakeAdapter([
+      async function* () {
+        throw new ProviderError('NETWORK', 'net drop', { retryable: true, retireProxyPool });
+      },
+      async function* () {
+        throw new ProviderError('PROXY_CONNECT_FAILED', 'proxy drop', { retryable: true, retireProxyPool });
+      },
+      async function* () {
+        throw new ProviderError('STREAM', 'stream drop', { retryable: true, retireProxyPool });
+      },
+      async function* () {
+        yield { delta: 'R-01第4次成功' };
+        yield { finishReason: 'stop' };
+      },
+    ]);
+    const r = await execDirectLoop('r01', [{ role: 'user', content: 'r01' }], [], {
+      adapter: fake.adapter,
+      transientRetryDelaysMs: [5, 10, 15],
+      markTurn: (_msgId, label, extra) => {
+        if (label === 'transient 0-output retry') retryMarks.push(extra);
+      },
+    });
+    const delays = retryMarks.map((m) => m?.delayMs);
+    check(
+      'R-01',
+      '单跳 0 输出依次遇 NETWORK/PROXY_CONNECT_FAILED/STREAM 自动退避 3 次后成功，每次换池且默认常量为 [5000,10000,30000]/3/3',
+      constsOk &&
+        r.caught === null &&
+        r.state.text === 'R-01第4次成功' &&
+        fake.getAttempts() === 4 &&
+        retireCalls === 3 &&
+        retryMarks.length === 3 &&
+        deepEqual(delays, [5, 10, 15]),
+      JSON.stringify({ constsOk, caught: r.caught?.code, text: r.state.text, attempts: fake.getAttempts(), retireCalls, delays }),
+    );
+  }
+
+  // R-02 (阴性): 已吐出任意 1 字正文、1 字思考、1 个 toolCallDelta 或 1 个 providerBlock 后断流 -> 0 次自动重试
+  {
+    const pureOk =
+      isHopZeroOutput('', '', 0, 0) === true &&
+      isHopZeroOutput('字', '', 0, 0) === false &&
+      isHopZeroOutput('', '想', 0, 0) === false &&
+      isHopZeroOutput('', '', 1, 0) === false &&
+      isHopZeroOutput('', '', 0, 1) === false;
+    const partialChunks = [
+      { label: 'text', chunk: { delta: '字' } },
+      { label: 'reasoning', chunk: { reasoning: '想' } },
+      { label: 'tool_call_delta', chunk: { toolCallDelta: { index: 0, id: 'r2_c1', name: 'memory_search', argsText: '{}' } } },
+      { label: 'provider_block', chunk: { providerBlock: { provider: 'anthropic', kind: 'redacted_thinking', data: 'opaque' } } },
+    ];
+    const details = [];
+    let allZeroRetry = true;
+    for (const tc of partialChunks) {
+      let retireCalls = 0;
+      const fake = makeFakeAdapter([
+        async function* () {
+          yield tc.chunk;
+          throw new ProviderError('STREAM', `mid-stream-${tc.label}`, {
+            retryable: true,
+            retireProxyPool: () => {
+              retireCalls += 1;
+              return { retired: true, reason: 'retired' };
+            },
+          });
+        },
+      ]);
+      const r = await execDirectLoop(`r02_${tc.label}`, [{ role: 'user', content: tc.label }], [], {
+        adapter: fake.adapter,
+        transientRetryDelaysMs: [5, 10, 15],
+      });
+      const passCase =
+        fake.getAttempts() === 1 &&
+        retireCalls === 0 &&
+        r.caught instanceof ProviderError &&
+        r.caught.code === 'STREAM';
+      if (!passCase) allZeroRetry = false;
+      details.push({ label: tc.label, attempts: fake.getAttempts(), retireCalls, code: r.caught?.code });
+    }
+    check(
+      'R-02',
+      '阴性守卫：单跳已产出正文/思考/toolCallDelta/providerBlock 后断流，isHopZeroOutput=false 且 0 次自动重试',
+      pureOk && allZeroRetry,
+      JSON.stringify({ pureOk, details }),
+    );
+  }
+
+  // R-03 (显式白名单 + 真实 loopback bodyTimeout 与 200+text/html 断流反例)
+  {
+    const nonRetryableCases = [
+      new ProviderError('PROXY_CONNECT_FAILED', '407 auth', { retryable: false }),
+      new ProviderError('STREAM', 'stream non-retryable', { retryable: false }),
+      new ProviderError('STREAM', 'stream undef retryable', {}),
+      new ProviderError('TIMEOUT', 'timeout', { retryable: true }),
+      new ProviderError('RATE_LIMIT', '429', { retryable: true }),
+      new ProviderError('BAD_KEY', '401', { retryable: false }),
+      new ProviderError('PROXY_AUTH_LOCKED', 'locked', { retryable: false }),
+    ];
+    let unitOk = true;
+    const unitDetails = [];
+    for (const errObj of nonRetryableCases) {
+      let retireCalls = 0;
+      const errWithPool = new ProviderError(errObj.code, errObj.message, {
+        retryable: errObj.retryable,
+        retireProxyPool: () => {
+          retireCalls += 1;
+          return { retired: true, reason: 'retired' };
+        },
+      });
+      const fake = makeFakeAdapter([
+        async function* () {
+          throw errWithPool;
+        },
+      ]);
+      const r = await execDirectLoop(`r03_${errObj.code}`, [{ role: 'user', content: errObj.code }], [], {
+        adapter: fake.adapter,
+        transientRetryDelaysMs: [5, 10, 15],
+      });
+      const okOne = fake.getAttempts() === 1 && retireCalls === 0 && r.caught === errWithPool;
+      if (!okOne) unitOk = false;
+      unitDetails.push({ code: errObj.code, retryable: errObj.retryable, attempts: fake.getAttempts(), retireCalls });
+    }
+
+    // 真实 loopback server 端到端反例：① UND_ERR_BODY_TIMEOUT ② 200 + text/html 首块前 socket.destroy()
+    const prevPodchatTest = process.env.PODCHAT_TEST;
+    process.env.PODCHAT_TEST = '1';
+    let hangRes = null;
+    let timeoutE2eOk = false;
+    let htmlE2eOk = false;
+    let e2eDiag = {};
+    try {
+      // ① 真实 bodyTimeout
+      setOutboundTestHooks({ fallbackTimeoutMs: 120 });
+      const retryMarksTimeout = [];
+      const rTimeout = await execDirectLoop(
+        'r03_real_body_timeout',
+        [{ role: 'user', content: 'real-body-timeout' }],
+        [
+          (_body, _req, res) => {
+            hangRes = res;
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream',
+              'Cache-Control': 'no-cache',
+              'Transfer-Encoding': 'chunked',
+            });
+            res.flushHeaders?.();
+          },
+        ],
+        {
+          transientRetryDelaysMs: [5, 10, 15],
+          markTurn: (_msgId, label, extra) => {
+            if (label === 'transient 0-output retry') retryMarksTimeout.push(extra);
+          },
+        },
+      );
+      try {
+        hangRes?.socket?.destroy();
+      } catch {
+        /* ignore */
+      }
+      setOutboundTestHooks(null);
+      timeoutE2eOk =
+        rTimeout.requests.length === 1 &&
+        retryMarksTimeout.length === 0 &&
+        rTimeout.caught instanceof ProviderError &&
+        rTimeout.caught.code === 'TIMEOUT' &&
+        rTimeout.caught.retryable === false;
+
+      // ② 真实 200 + text/html 首块前 socket.destroy()
+      const retryMarksHtml = [];
+      const rHtml = await execDirectLoop(
+        'r03_real_html_drop',
+        [{ role: 'user', content: 'real-html-drop' }],
+        [
+          (_body, req, res) => {
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Transfer-Encoding': 'chunked',
+            });
+            res.flushHeaders?.();
+            setTimeout(() => {
+              try {
+                req.socket.destroy();
+              } catch {
+                /* ignore */
+              }
+            }, 15);
+          },
+        ],
+        {
+          transientRetryDelaysMs: [5, 10, 15],
+          markTurn: (_msgId, label, extra) => {
+            if (label === 'transient 0-output retry') retryMarksHtml.push(extra);
+          },
+        },
+      );
+      htmlE2eOk =
+        rHtml.requests.length === 1 &&
+        retryMarksHtml.length === 0 &&
+        rHtml.caught instanceof ProviderError &&
+        rHtml.caught.code === 'STREAM' &&
+        rHtml.caught.retryable === false;
+
+      e2eDiag = {
+        timeoutReqs: rTimeout.requests.length,
+        timeoutCode: rTimeout.caught?.code,
+        timeoutRetryable: rTimeout.caught?.retryable,
+        htmlReqs: rHtml.requests.length,
+        htmlCode: rHtml.caught?.code,
+        htmlRetryable: rHtml.caught?.retryable,
+      };
+    } finally {
+      setOutboundTestHooks(null);
+      if (prevPodchatTest === undefined) delete process.env.PODCHAT_TEST;
+      else process.env.PODCHAT_TEST = prevPodchatTest;
+    }
+
+    check(
+      'R-03',
+      '显式白名单 + 真实 loopback 反例：非白名单错误/真实 UND_ERR_BODY_TIMEOUT/200+text/html 断流均 0 重试 0 换池',
+      unitOk && timeoutE2eOk && htmlE2eOk,
+      JSON.stringify({ unitOk, timeoutE2eOk, htmlE2eOk, unitDetails, e2eDiag }),
+    );
+  }
+
+  // R-04 (中止守卫): 长退避期间 30ms 后 controller.abort() 立即中断（< 500ms）、抛 ABORTED 且绝不再发第 2 次请求
+  {
+    const controller = new AbortController();
+    const fake = makeFakeAdapter([
+      async function* () {
+        throw new ProviderError('NETWORK', 'net-for-abort', { retryable: true });
+      },
+      async function* () {
+        yield { delta: '绝不应到达' };
+        yield { finishReason: 'stop' };
+      },
+    ]);
+    const t0 = Date.now();
+    const abortTimer = setTimeout(() => controller.abort(), 30);
+    const r = await execDirectLoop('r04_abort', [{ role: 'user', content: 'r04' }], [], {
+      adapter: fake.adapter,
+      controller,
+      transientRetryDelaysMs: [5_000],
+    });
+    clearTimeout(abortTimer);
+    const elapsed = Date.now() - t0;
+    check(
+      'R-04',
+      '中止守卫：5000ms 退避期间 30ms 触发 abort 立即退出（<500ms）、抛 ABORTED 且绝不再发请求',
+      elapsed < 500 &&
+        fake.getAttempts() === 1 &&
+        r.caught instanceof ProviderError &&
+        r.caught.code === 'ABORTED',
+      JSON.stringify({ elapsed, attempts: fake.getAttempts(), code: r.caught?.code }),
+    );
+  }
+
+  // R-05 (多跳保态与状态复位): 第 1 跳工具执行 1 次 -> 第 2 跳 0 输出瞬断自动重试成功；校验工具不重跑、hopIndex 不虚增、日预算无泄漏、400 降级开关与 lastHopWasRecovered 不被误清
+  {
+    // 子场景 A：先触发 400 reasoningReplayDisabled 降级 -> 第 1 跳执行 memory_search -> 第 2 跳 0 输出瞬断 2 次后成功
+    const reservedBefore = getDailyBudgetSnapshot().reservedCostCny;
+    const retryMarksA = [];
+    const rA = await execDirectLoop(
+      'r05_multi_hop',
+      [
+        { role: 'user', content: 'r05a' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: 'R5历史思考',
+          toolCalls: [{ id: 'r5_prev', name: 'memory_search', args: { query: 'prev' } }],
+        },
+        { role: 'tool', toolCallId: 'r5_prev', content: '[]' },
+      ],
+      [
+        // 第 1 跳首次：400 Unknown field 'reasoning_content' -> 翻转 reasoningReplayDisabled
+        httpError(400, "Unknown field 'reasoning_content'"),
+        // 第 1 跳降级重试：调用 memory_search
+        sseReply({ toolCalls: [{ id: 'r5_c1', name: 'memory_search', args: { query: 'r5_once' } }] }),
+        // 第 2 跳首次：0 输出 socket 断流
+        (_body, req, res) => {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Transfer-Encoding': 'chunked' });
+          res.flushHeaders?.();
+          setTimeout(() => req.socket.destroy(), 10);
+        },
+        // 第 2 跳第 1 次重试：再次 0 输出 socket 断流（顺便验证 hopIndex 不虚增，仍为 2）
+        (_body, req, res) => {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Transfer-Encoding': 'chunked' });
+          res.flushHeaders?.();
+          setTimeout(() => req.socket.destroy(), 10);
+        },
+        // 第 2 跳第 2 次重试：成功
+        sseReply({ text: 'R-05多跳重试成功' }),
+      ],
+      {
+        transientRetryDelaysMs: [5, 10, 15],
+        markTurn: (_msgId, label, extra) => {
+          if (label === 'transient 0-output retry') retryMarksA.push(extra);
+        },
+      },
+    );
+    const toolExecCountA = countToolResultCalls(chat.id, rA.roundToken, 'memory_search');
+    const keptLeaseCountA = rA.state.chatLeases.length;
+    for (const l of rA.state.chatLeases) await l.release();
+    const reservedAfter = getDailyBudgetSnapshot().reservedCostCny;
+    const hop2FinalReq = rA.requests[4]?.body;
+    const reasoningStillStripped =
+      Array.isArray(hop2FinalReq?.messages) && !hop2FinalReq.messages.some((m) => 'reasoning_content' in m);
+    const hopIndexStable =
+      retryMarksA.length === 2 && retryMarksA[0]?.hop === 3 && retryMarksA[1]?.hop === 3;
+    // 注：第 1 跳 400 降级未减 hopIndex（1->2），第 2 跳进入时 hopIndex=3，两次瞬断重试均回退保持 hop=3 不虚增为 4
+    const subAOk =
+      rA.caught === null &&
+      rA.state.text === 'R-05多跳重试成功' &&
+      rA.requests.length === 5 &&
+      toolExecCountA === 1 &&
+      keptLeaseCountA === 2 &&
+      Math.abs(reservedAfter - reservedBefore) < 1e-9 &&
+      reasoningStillStripped &&
+      hopIndexStable;
+
+    // 子场景 B：验证 lastHopWasRecovered 在瞬断重试后不被误清（第 1 跳残渣恢复 -> 第 2 跳先瞬断重试 -> 再遇 400 仍命中顺位 2 降级）
+    const fakeB = makeFakeAdapter([
+      async function* () {
+        yield {
+          delta: '先查一下<tool_call>memory_search<arg_key>query</arg_key><arg_value>r5_recover</arg_value></tool_call>',
+        };
+        yield { finishReason: 'stop' };
+      },
+      async function* () {
+        throw new ProviderError('STREAM', 'r5-recover-transient', { retryable: true });
+      },
+      async function* () {
+        throw new ProviderError('HTTP', 'bad request after recover', { status: 400 });
+      },
+    ]);
+    const rB = await execDirectLoop('r05_recover_keep', [{ role: 'user', content: 'r05b' }], [], {
+      adapter: fakeB.adapter,
+      residueRecover: true,
+      transientRetryDelaysMs: [5, 10, 15],
+    });
+    for (const l of rB.state.chatLeases) await l.release();
+    const subBOk =
+      rB.caught === null &&
+      fakeB.getAttempts() === 3 &&
+      rB.state.residueRecoverTrace?.outcome === 'downgraded' &&
+      rB.state.residueRecoverTrace?.reason === 'http_400_after_recover';
+
+    check(
+      'R-05',
+      '多跳保态与状态复位：工具仅执行 1 次、hopIndex 不虚增、日预算 lease 无泄漏、400 降级开关与 lastHopWasRecovered 均保留',
+      subAOk && subBOk,
+      JSON.stringify({
+        subAOk,
+        subBOk,
+        toolExecCountA,
+        keptLeaseCountA,
+        reservedBefore,
+        reservedAfter,
+        reasoningStillStripped,
+        retryMarksA,
+        traceB: rB.state.residueRecoverTrace,
+      }),
+    );
+  }
+
+  // R-06 (isForcedNoToolsHop 还原): 禁工具终跳 (toolChoice: 'none') 0 输出瞬断重试后仍带 toolChoice: 'none'
+  {
+    const fake = makeFakeAdapter([
+      async function* () {
+        yield { toolCallDelta: { index: 0, id: 'r6_c1', name: 'memory_search', argsText: '{"query":"r6"}' } };
+        yield { finishReason: 'tool_calls' };
+      },
+      async function* () {
+        throw new ProviderError('STREAM', 'forced-no-tools-drop', { retryable: true });
+      },
+      async function* () {
+        yield { delta: 'R-06禁工具终跳成功' };
+        yield { finishReason: 'stop' };
+      },
+    ]);
+    const r = await execDirectLoop('r06_forced_no_tools', [{ role: 'user', content: 'r06' }], [], {
+      adapter: fake.adapter,
+      baseToolRounds: 2,
+      initialToolRound: 2,
+      transientRetryDelaysMs: [5, 10, 15],
+    });
+    for (const l of r.state.chatLeases) await l.release();
+    check(
+      'R-06',
+      'isForcedNoToolsHop 还原：禁工具终跳 0 输出瞬断重试后重发请求仍保留 toolChoice="none"',
+      r.caught === null &&
+        r.state.text === 'R-06禁工具终跳成功' &&
+        fake.getAttempts() === 3 &&
+        fake.seenRequests[1]?.toolChoice === 'none' &&
+        fake.seenRequests[2]?.toolChoice === 'none',
+      JSON.stringify({
+        caught: r.caught?.code,
+        attempts: fake.getAttempts(),
+        tc1: fake.seenRequests[1]?.toolChoice,
+        tc2: fake.seenRequests[2]?.toolChoice,
+      }),
+    );
+  }
+
+  // R-07 (上限封顶): 连续 0 输出瞬断超过上限 3 次后在第 4 次尝试失败时准确停止并透传最后一次错误
+  {
+    let retireCalls = 0;
+    let attemptNum = 0;
+    const fake = makeFakeAdapter([
+      async function* () {
+        attemptNum += 1;
+        throw new ProviderError('NETWORK', `fail-${attemptNum}`, {
+          detail: `attempt-${attemptNum}`,
+          retryable: true,
+          retireProxyPool: () => {
+            retireCalls += 1;
+            return { retired: true, reason: 'retired' };
+          },
+        });
+      },
+    ]);
+    const r = await execDirectLoop('r07_cap', [{ role: 'user', content: 'r07' }], [], {
+      adapter: fake.adapter,
+      transientRetryDelaysMs: [5, 10, 15],
+    });
+    check(
+      'R-07',
+      '上限封顶：连续 0 输出瞬断在第 4 次尝试失败时停止重试并透传最后错误（总尝试=4，换池=3）',
+      fake.getAttempts() === 4 &&
+        retireCalls === 3 &&
+        r.caught instanceof ProviderError &&
+        r.caught.code === 'NETWORK' &&
+        r.caught.detail === 'attempt-4',
+      JSON.stringify({ attempts: fake.getAttempts(), retireCalls, code: r.caught?.code, detail: r.caught?.detail }),
+    );
+  }
 } finally {
   try {
     await resetOutboundAgents();
@@ -1414,7 +1915,7 @@ try {
 
 const pass = results.filter((r) => r.pass).length;
 console.log(`\n多跳工具循环守卫：${pass}/${results.length} 通过`);
-if (pass !== results.length || results.length !== 24) {
+if (pass !== results.length || results.length !== 31) {
   const failed = results.filter((r) => !r.pass).map((r) => r.id).join(', ');
   if (failed) console.log(`失败项：${failed}`);
   process.exit(1);

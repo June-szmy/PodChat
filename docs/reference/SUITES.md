@@ -9,7 +9,7 @@
 |---|---|---|
 | P0 冒烟（20 轮 mock + 留存 + usage） | 11 | `scripts/smoke-p0.mjs` |
 | P0 interrupt（流式中途 kill → reconcile） | 8 | `scripts/accept-reconcile.mjs` |
-| P0 real provider（openai-compat 假端点：SSE/usage/tool_calls/错误码） | 22 | `scripts/accept-openai.mjs` |
+| P0 real provider（openai-compat 假端点：SSE/usage/tool_calls/错误码） | 25 | `scripts/accept-openai.mjs` |
 | P1（pooled / LRU / mention 整词） | 9 | `scripts/accept-p1.mjs` |
 | P1（串行队列四边界：超时/追加/停止/崩溃） | 24 | `scripts/accept-queue.mjs`（串行） |
 | P1（信封加密 + pass 管线 + 多 agent 各自回复） | 24 | `scripts/accept-p1b.mjs` |
@@ -72,7 +72,7 @@
 | v0.14.9 空闲自动锁（5/10/30/60/从不上锁 / 白名单外 400 / 重启持久化 / 接线） | 32 | `scripts/accept-autolock.mjs` |
 | v0.14.10 工具预算（单次读/每轮读/轮数可配 / 截断补偿 / limit:0 / 16MiB / 接线） | 56 | `scripts/accept-tool-budget.mjs` |
 | v0.14.11 私聊去重 + 会话归档（复用 DM / 解归档 / 取消归档 / 标题编辑 / 接线） | 41 | `scripts/accept-sessions.mjs` |
-| v0.21.16 往指定会话段发消息（落段 / 409-400 / 不许回落建段 / preview 同口径 / after_anchor / 两个发送入口） | 69 | `scripts/accept-send-target.mjs` |
+| v0.21.16 往指定会话段发消息（落段 / 409-400 / 不许回落建段 / preview 同口径 / after_anchor / 两个发送入口） | 70 | `scripts/accept-send-target.mjs` |
 | v0.21.17 中途说的话不被抹掉（累加 / 占位与 pass 不进正文 / pass 判据 / 断流出口 / 三态 / 源码闸） | 22 | `scripts/accept-turn-utterance.mjs` |
 | v0.15.0 agent 发布区（发布名分配 / 写权限闸 / 配额 / 真删 / 索引 owner / 提示词原样喂 write_file） | 78 | `scripts/accept-publish.mjs` |
 | v0.15.1 截断可见（finish=length 落 body.truncated / 空正文说「截断」不是「模型不说」/ 半截 JSON 参数不执行 / 报错文案） | 30 | `scripts/accept-truncation.mjs` |
@@ -149,12 +149,12 @@
 | v1.9.3 配置项真源表（重生成逐字节一致 / 28 规则键 / clamp 实测 / 19 环境变量三边相等 / 格式） | 10 | `scripts/accept-config-doc.mjs` |
 | v1.9.4 turn.ts 拆分与流式残渣守卫（目录结构 / re-export / 相对路径 / createStreamResidueGuard 边界与 O(N)） | 21 | `scripts/accept-turn-split.mjs` |
 | v1.10.0 残渣解析恢复执行（线性扫描器 / 仅 L0 零费只读 / 强制文本回灌 / 400·422 降级 / 通用审计写入器） | 24 | `scripts/accept-residue-recover.mjs` |
-| v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫） | 27 | `scripts/accept-outbound.mjs` |
+| v1.10.0 出站收口（五层代理状态机 / 三环防 SSRF / 脱敏 / 双模代理 / TypeChecker AST 守卫） | 31 | `scripts/accept-outbound.mjs` |
 | v1.10.0 刹车断流（BrakeEpoch 六准入点 / 独立取消链 / Gate·工具·Ollama·视觉单飞引用计数） | 21 | `scripts/accept-brake-abort.mjs` |
 | v1.12.0 出站代理配置（全局+按 provider / 凭据信封生命周期 / 热生效与 LRU16 / API+UI 守卫） | 30 | `scripts/accept-proxy.mjs` |
 | 工具签名透传（extra_content 两跳回灌 / 阴性零副作用 / 并行与缺 index 聚合 / 跨帧合并 / 源码接线） | 16 | `scripts/accept-tool-thought-signature.mjs` |
-| v1.13.0 Anthropic 原生 Adapter（请求头与缓存控制 / tool_result 前置 / 思考防 400 / 覆盖式 usage / redacted_thinking 签名两跳与重试保块 / tokens_cache_write 精确记账） | 29 | `scripts/accept-provider-anthropic.mjs` |
-| v1.13.0 Gemini 原生 Adapter（URL 规范化与 /openai fail-closed / 思考世代分派与 off 防 400 / 分片合并与 thoughtSignature 两跳全量独占 / listModels 翻页过滤） | 31 | `scripts/accept-provider-gemini.mjs` |
+| v1.13.0 Anthropic 原生 Adapter（请求头与缓存控制 / tool_result 前置 / 思考防 400 / 覆盖式 usage / redacted_thinking 签名两跳与重试保块 / tokens_cache_write 精确记账） | 32 | `scripts/accept-provider-anthropic.mjs` |
+| v1.13.0 Gemini 原生 Adapter（URL 规范化与 /openai fail-closed / 思考世代分派与 off 防 400 / 分片合并与 thoughtSignature 两跳全量独占 / listModels 翻页过滤） | 36 | `scripts/accept-provider-gemini.mjs` |
 | v1.13.0 UI 与顺路小项（原生预设联动与 /openai 警告 / 搜索 timeoutMs 钳位与 UI / 路径前缀报错回显与提示 / EXTERNAL-API 六处对账） | 18 | `scripts/accept-v113-ui-and-small.mjs` |
 | v1.13.1 排障修补与气泡时间（上下文去重与前缀稳定 / 原生合并换行 / 表情头像与 me 同步 / 旧段按需拉取与计数统一 / 气泡时间） | 16 | `scripts/accept-v1131-fixes.mjs` |
 | v1.14.0 归档文件夹删整会话（级联与留存 / 409·404 / 慢流中止与 epoch / reflect·summarize TOCTOU / wait 早退 / 并发拒写 / WS 广播 / 前端退避与接线） | 15 | `scripts/accept-archive-delete-chat.mjs` |
@@ -173,8 +173,8 @@
 | v1.20.0 多模型候选生图与按日预算硬闸（21工具守卫 / 多候选动态白名单与跨provider隔离 / OpenAI与Gemini双协议 / 四路SSRF与魔数验真 / 四阶段事务与stickyDebt落盘 / 跨午夜时钟与多跳重查 / /test限流与零价门禁） | 32 | `scripts/accept-image-gen.mjs` |
 | v1.20.1 会话段交互精简与安全删除（三态resolveSendSessionId防串段 / preview与retry归档拦截 / DELETE事务清理与账本记忆留存 / seq_floor防回退与纯净maxSeq / 段级并发零误刹 / 纯函数行为实测与双入口接线） | 18 | `scripts/accept-session-ux-delete.mjs` |
 | v1.20.2 L3 记忆分类重组、去重治理与可调字数上限（20 项：persona 剥离收口 / core-limits 8000 硬顶与原子并发 / 0 禁用与降限存量护栏 / 防重组合拳与 trigram 软去重 / 动态 21 工具与回滚 FTS·L3 层级修复 / 前端纯函数与 UI 接线） | 20 | `scripts/accept-l3-memory-reorg.mjs` |
-| v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 24 | `scripts/accept-tool-loop-guard.mjs` |
+| v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 31 | `scripts/accept-tool-loop-guard.mjs` |
 | v1.22.0 视频理解全量（28 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune / 404 自愈 / 12MiB 共享墙与四列缓存·日预算·异步 VLM / view_video 与 21 工具基线 / 164 路由·56 设置声明·AST 守卫） | 34 | `scripts/accept-video.mjs` |
 | Windows 桌面壳 | 24 | `scripts/accept-desktop-shell.mjs`（串行） |
 
-**合计：169 套 / 5281 项**
+**合计：169 套 / 5304 项**

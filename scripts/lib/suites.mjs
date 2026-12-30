@@ -34,7 +34,7 @@ export const SERIAL_FILES = new Set(['scripts/accept-queue.mjs', 'scripts/accept
 export const SUITES = [
   { name: 'P0 冒烟（20 轮 mock + 留存 + usage）', file: 'scripts/smoke-p0.mjs', tsx: false },
   { name: 'P0 interrupt（流式中途 kill → reconcile）', file: 'scripts/accept-reconcile.mjs', tsx: false },
-  { name: 'P0 real provider（openai-compat 假端点：SSE/usage/tool_calls/错误码）', file: 'scripts/accept-openai.mjs', tsx: false },
+  { name: 'P0 real provider（openai-compat 假端点：SSE/usage/tool_calls/错误码）', file: 'scripts/accept-openai.mjs', tsx: true },
   { name: 'P1（pooled / LRU / mention 整词）', file: 'scripts/accept-p1.mjs', tsx: false },
   { name: 'P1（串行队列四边界：超时/追加/停止/崩溃）', file: 'scripts/accept-queue.mjs', tsx: false },
   { name: 'P1（信封加密 + pass 管线 + 多 agent 各自回复）', file: 'scripts/accept-p1b.mjs', tsx: true },

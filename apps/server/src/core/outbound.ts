@@ -136,19 +136,19 @@ export class OutboundError extends Error {
   readonly code: OutboundErrorCode;
   readonly retryable: boolean;
   readonly abortCause?: 'external' | 'timeout';
-
+  readonly retireProxyPool?: ProxyPoolRetireFn;
   constructor(
     code: OutboundErrorCode,
     message: string,
-    opts: { retryable: boolean; abortCause?: 'external' | 'timeout' },
+    opts: { retryable: boolean; abortCause?: 'external' | 'timeout'; retireProxyPool?: ProxyPoolRetireFn },
   ) {
     super(message); // 绝不传 { cause: rawErr }，防未脱敏原始错误/URL.input 泄漏
     this.name = code === 'ABORTED' ? 'AbortError' : code === 'TIMEOUT' ? 'TimeoutError' : 'OutboundError';
     this.code = code;
     this.retryable = opts.retryable;
-    if (opts.abortCause !== undefined) {
-      this.abortCause = opts.abortCause;
-    }
+    if (opts.abortCause !== undefined) this.abortCause = opts.abortCause;
+    if (opts.retireProxyPool !== undefined)
+      Object.defineProperty(this, 'retireProxyPool', { value: opts.retireProxyPool, enumerable: false, writable: false, configurable: false });
   }
 }
 
@@ -1103,12 +1103,48 @@ interface CachedProxyAgent {
   hooksRef: OutboundTestHooks | null;
 }
 
+export type ProxyPoolRetireResult = {
+  retired: boolean;
+  reason: 'retired' | 'already_retired' | 'direct';
+};
+export type ProxyPoolRetireFn = () => ProxyPoolRetireResult;
+
+export const TCP_KEEP_ALIVE_OPTS = {
+  keepAlive: true,
+  keepAliveInitialDelay: 15_000,
+} as const;
+
 let cachedDirectAgent: CachedDirectAgent | null = null;
 /** R3b：按最终 proxyUrl（含认证）键控；Map 插入顺序即 LRU 顺序。 */
 const proxyAgents = new Map<string, CachedProxyAgent>();
 const proxyAgentStats = { created: 0, evicted: 0 };
 const MAX_PROXY_AGENTS = 16;
 const drainingDispatchers = new Set<Dispatcher>();
+const responseProxyRetireMap = new WeakMap<UndiciResponse, ProxyPoolRetireFn>();
+
+function makeProxyPoolRetireFn(proxyUrl: string, capturedAgent: ProxyAgent): ProxyPoolRetireFn {
+  return () => {
+    const cur = proxyAgents.get(proxyUrl);
+    if (!cur || cur.agent !== capturedAgent) {
+      return { retired: false, reason: 'already_retired' };
+    }
+    proxyAgents.delete(proxyUrl);
+    retireDispatcher(cur.agent);
+    return { retired: true, reason: 'retired' };
+  };
+}
+
+export function retireOutboundProxyForResponse(res: UndiciResponse): ProxyPoolRetireResult {
+  const fn = responseProxyRetireMap.get(res);
+  return fn ? fn() : { retired: false, reason: 'direct' };
+}
+
+export function retireOutboundProxyForError(err: unknown): ProxyPoolRetireResult {
+  if (err instanceof OutboundError && typeof err.retireProxyPool === 'function') {
+    return err.retireProxyPool();
+  }
+  return { retired: false, reason: 'direct' };
+}
 
 function retireDispatcher(d: Dispatcher): void {
   drainingDispatchers.add(d);
@@ -1148,7 +1184,7 @@ function getDirectAgent(): Agent {
     cachedDirectAgent = null;
     retireDispatcher(old);
   }
-  const connectOpts: Record<string, unknown> = {};
+  const connectOpts: Record<string, unknown> = { ...TCP_KEEP_ALIVE_OPTS };
   if (testHooks?.directLookup) {
     connectOpts.lookup = testHooks.directLookup;
   }
@@ -1158,7 +1194,7 @@ function getDirectAgent(): Agent {
   const agent = new Agent({
     headersTimeout: desiredFallbackMs,
     bodyTimeout: desiredFallbackMs,
-    ...(Object.keys(connectOpts).length > 0 ? { connect: connectOpts as Agent.Options['connect'] } : {}),
+    connect: connectOpts as Agent.Options['connect'],
   });
   cachedDirectAgent = { agent, fallbackMs: desiredFallbackMs, hooksRef: testHooks };
   return agent;
@@ -1190,9 +1226,13 @@ function getProxyAgent(proxyUrl: string): ProxyAgent {
         headersTimeout: desiredFallbackMs,
         bodyTimeout: desiredFallbackMs,
       }),
-    ...(testHooks?.proxyRequestTls
-      ? { requestTls: testHooks.proxyRequestTls as ProxyAgent.Options['requestTls'] }
-      : {}),
+    // 绝不传顶层 connect（undici@8.14.1 ProxyAgent 构造器会覆写顶层 connect）；
+    // 经 proxyTls / requestTls 注入 15s TCP Keep-Alive，并合并 testHooks.proxyRequestTls。
+    proxyTls: { ...TCP_KEEP_ALIVE_OPTS } as ProxyAgent.Options['proxyTls'],
+    requestTls: {
+      ...TCP_KEEP_ALIVE_OPTS,
+      ...(testHooks?.proxyRequestTls ?? {}),
+    } as ProxyAgent.Options['requestTls'],
   });
   proxyAgentStats.created++;
   const rawLimit = testHooks?.proxyAgentLruMax;
@@ -1543,6 +1583,7 @@ function mapAbortOrFailure(
   combined: CombinedAbortSignal,
   secrets: string[],
   isProxy: boolean,
+  retireProxyPool?: ProxyPoolRetireFn,
 ): OutboundError {
   if (err instanceof OutboundError) return err;
   const cause = combined.getCause();
@@ -1550,18 +1591,21 @@ function mapAbortOrFailure(
     return new OutboundError('ABORTED', '出站请求已中止', {
       retryable: false,
       abortCause: 'external',
+      ...(retireProxyPool ? { retireProxyPool } : {}),
     });
   }
   if (cause === 'timeout') {
     return new OutboundError('TIMEOUT', '出站请求超时', {
       retryable: true,
       abortCause: 'timeout',
+      ...(retireProxyPool ? { retireProxyPool } : {}),
     });
   }
   const summary = extractSafeFailureSummary(err, secrets, isProxy);
   return new OutboundError(summary.code, summary.message, {
     retryable: summary.retryable,
     abortCause: summary.abortCause,
+    ...(retireProxyPool ? { retireProxyPool } : {}),
   });
 }
 
@@ -1571,6 +1615,7 @@ interface InternalFetchResult {
   combined: CombinedAbortSignal;
   secrets: string[];
   isProxy: boolean;
+  retireProxyPool?: ProxyPoolRetireFn;
 }
 
 async function outboundFetchInternal(
@@ -1609,6 +1654,7 @@ async function outboundFetchInternal(
 
   let lastSecrets = baseSecrets;
   let lastIsProxy = currentRoute.mode === 'proxy';
+  let lastRetireProxyPool: ProxyPoolRetireFn | undefined = undefined;
 
   try {
     while (true) {
@@ -1630,8 +1676,11 @@ async function outboundFetchInternal(
       lastIsProxy = hopIsProxy;
 
       let dispatcher: Dispatcher;
+      let hopRetireProxyPool: ProxyPoolRetireFn | undefined = undefined;
       if (currentRoute.mode === 'proxy') {
-        dispatcher = getProxyAgent(currentRoute.proxyUrl);
+        const proxyAgent = getProxyAgent(currentRoute.proxyUrl);
+        hopRetireProxyPool = makeProxyPoolRetireFn(currentRoute.proxyUrl, proxyAgent);
+        dispatcher = proxyAgent;
       } else if (redirects === 0 && ctx.minRing === undefined) {
         // 第 0 跳直连显式传 getDirectAgent()，绝不传 undefined
         // （缺省 minRing 时保持既有行为：Ollama / 本地模型直连零变化）
@@ -1642,6 +1691,7 @@ async function outboundFetchInternal(
           const minRingFloor = ctx.minRing;
           const fallbackMs = getDesiredFallbackTimeoutMs();
           const connectOpts: Record<string, unknown> = {
+            ...TCP_KEEP_ALIVE_OPTS,
             lookup: makeRingGuardedLookup(
               () => floorRing,
               (r) => {
@@ -1661,6 +1711,7 @@ async function outboundFetchInternal(
         }
         dispatcher = chainAgent;
       }
+      lastRetireProxyPool = hopRetireProxyPool;
 
       const fetchInit: UndiciRequestInit = {
         ...init,
@@ -1676,7 +1727,7 @@ async function outboundFetchInternal(
       try {
         res = await undiciFetch(currentUrl.href, fetchInit);
       } catch (err) {
-        throw mapAbortOrFailure(err, combined, hopSecrets, hopIsProxy);
+        throw mapAbortOrFailure(err, combined, hopSecrets, hopIsProxy, hopRetireProxyPool);
       }
 
       // 代理模式下 HTTP absolute-form 收到 407（Proxy Authentication Required）明确归代理建连失败
@@ -1684,11 +1735,15 @@ async function outboundFetchInternal(
         await res.body?.cancel().catch(() => undefined);
         throw new OutboundError('PROXY_CONNECT_FAILED', '代理连接失败（HTTP 407）', {
           retryable: false,
+          ...(hopRetireProxyPool ? { retireProxyPool: hopRetireProxyPool } : {}),
         });
       }
 
       // 非 3xx 直接返回
       if (!REDIRECT_STATUSES.has(res.status)) {
+        if (hopRetireProxyPool) {
+          responseProxyRetireMap.set(res, hopRetireProxyPool);
+        }
         if (opts.clearTimerOnResolve) {
           combined.cleanup();
         }
@@ -1698,12 +1753,16 @@ async function outboundFetchInternal(
           combined,
           secrets: hopSecrets,
           isProxy: hopIsProxy,
+          retireProxyPool: hopRetireProxyPool,
         };
       }
 
       // 3xx 无 Location 头：原样返回，不报错、不重定向
       const location = res.headers.get('location');
       if (!location) {
+        if (hopRetireProxyPool) {
+          responseProxyRetireMap.set(res, hopRetireProxyPool);
+        }
         if (opts.clearTimerOnResolve) {
           combined.cleanup();
         }
@@ -1713,6 +1772,7 @@ async function outboundFetchInternal(
           combined,
           secrets: hopSecrets,
           isProxy: hopIsProxy,
+          retireProxyPool: hopRetireProxyPool,
         };
       }
 
@@ -1846,7 +1906,7 @@ async function outboundFetchInternal(
   } catch (err) {
     combined.cleanup();
     if (err instanceof OutboundError) throw err;
-    throw mapAbortOrFailure(err, combined, lastSecrets, lastIsProxy);
+    throw mapAbortOrFailure(err, combined, lastSecrets, lastIsProxy, lastRetireProxyPool);
   } finally {
     // 优雅关闭 per-chain Agent：不打断终跳活跃响应体，待其读完或取消后自动回收连接
     if (chainAgent) {
@@ -1899,7 +1959,7 @@ export async function outboundText(
       text,
     };
   } catch (err) {
-    throw mapAbortOrFailure(err, result.combined, result.secrets, result.isProxy);
+    throw mapAbortOrFailure(err, result.combined, result.secrets, result.isProxy, result.retireProxyPool);
   } finally {
     result.cleanup();
   }
@@ -1938,7 +1998,7 @@ export async function outboundJson<T = unknown>(
     };
   } catch (err) {
     if (err instanceof SyntaxError) throw err;
-    throw mapAbortOrFailure(err, result.combined, result.secrets, result.isProxy);
+    throw mapAbortOrFailure(err, result.combined, result.secrets, result.isProxy, result.retireProxyPool);
   } finally {
     result.cleanup();
   }

@@ -67,6 +67,7 @@ export function MessageList() {
   const sessions = useStore((s) => s.sessions);
   const sessionFilter = useStore((s) => s.sessionFilter);
   const focusSessionId = useStore((s) => s.focusSessionId);
+  const scrollToBottomSeq = useStore((s) => s.scrollToBottomSeq);
   const streaming = useStore((s) => s.streaming);
   const typing = useStore((s) => s.typing);
   const agents = useStore((s) => s.agents);
@@ -110,6 +111,19 @@ export function MessageList() {
     stickToBottom.current = false;
     el.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [focusSessionId, view]);
+
+  // 用户发送消息后自动回到底部并恢复贴底（位于 focusSessionId effect 之后，避免被其覆写回 false）
+  useEffect(() => {
+    if (scrollToBottomSeq <= 0) return;
+    stickToBottom.current = true;
+    const scrollToEnd = () => {
+      const el = scrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    };
+    scrollToEnd();
+    const raf = requestAnimationFrame(scrollToEnd);
+    return () => cancelAnimationFrame(raf);
+  }, [scrollToBottomSeq]);
 
   function onScroll() {
     const el = scrollRef.current;

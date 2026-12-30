@@ -30,7 +30,9 @@ const now = () => Date.now();
  * ★★ v0.21.16：**L1 原文窗的 kind 排除表 —— 唯一真源**（`assemble()` 和 `after_anchor` 共用）。
  *
  *   为什么拆成两个常量：L1 的排除发生在**两个阶段**，混成一个必然写错。
- *     ① 查询层就排掉：`summary_marker` / `memory_op` / `tool_call`（它们不是对话内容）。
+ *     ① 查询层就排掉：`summary_marker` / `memory_op` / `tool_call` / `tool_result`（它们不是对话内容）。
+ *        ★ `tool_result`（v1.22.4 补入）：落库留痕摘要仅供时间线查阅，本轮多跳工具结果由内存 `role: 'tool'`
+ *          原生回灌，无需也不应以 `assistant`/`user` 文本灌进跨轮 L1 导致模型模仿工具摘要行或挤占上下文窗口。
  *        ★ `system_note` **不在这层** —— v0.18.2 特意让 handoff note 能进来（`context.ts:865-870`）。
  *     ② 后置过滤：`capHandoffNotes()` 把**非 handoff** 的 `system_note` 全丢掉，handoff 只留最近 4 条。
  *
@@ -40,7 +42,7 @@ const now = () => Date.now();
  *
  *   ★ 别再各写一份：`context.ts` 里那份字面量数组已经改成 import 这一个常量。
  */
-export const L1_QUERY_EXCLUDED_KINDS = ['summary_marker', 'memory_op', 'tool_call'] as const;
+export const L1_QUERY_EXCLUDED_KINDS = ['summary_marker', 'memory_op', 'tool_call', 'tool_result'] as const;
 
 /** L1 最终**看不到**的 kind（查询层 + 后置过滤的净效果） */
 export const L1_EFFECTIVE_EXCLUDED_KINDS = [...L1_QUERY_EXCLUDED_KINDS, 'pass', 'system_note'] as const;

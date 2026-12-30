@@ -1,4 +1,4 @@
-// R3a 出站收口验收（27 项：A1~A7 纯函数与策略 / B1~B14 本地双模代理与防 SSRF / C1~C6 TypeChecker AST 守卫）
+// R3a 出站收口验收（31 项：A1~A7 纯函数与策略 / B1~B14 本地双模代理与防 SSRF / O-KA1 & O-RT1~O-RT3 连接池 Keep-Alive 与 CAS 淘汰 / C1~C6 TypeChecker AST 守卫）
 //
 // 依据：docs/design/20261213/DESIGN-20261213-r3a-outbound-abort-draft.md §5.1（v5.1）
 // 用法：node node_modules/tsx/dist/cli.mjs scripts/accept-outbound.mjs
@@ -53,6 +53,10 @@ const {
   resolveProxyRoute,
   setOutboundProxyResolver,
   logOutboundStartupStatus,
+  TCP_KEEP_ALIVE_OPTS,
+  retireOutboundProxyForResponse,
+  retireOutboundProxyForError,
+  getOutboundProxyAgentStats,
   setOutboundTestHooks,
   resetOutboundAgents,
   outboundFetch,
@@ -272,6 +276,15 @@ function createMockProxy({ routeHost }) {
       res.on('close', () => clearTimeout(t));
       return;
     }
+    if (stats.mode === 'mid-drop') {
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': '1024' });
+      res.write('partial-chunk');
+      const t = setTimeout(() => {
+        if (!req.socket.destroyed) req.socket.destroy();
+      }, 25);
+      res.on('close', () => clearTimeout(t));
+      return;
+    }
 
     let u;
     try {
@@ -364,7 +377,7 @@ function readBody(req) {
 // ---------------------------------------------------------------- 主测试流程
 
 async function main() {
-  console.log('\n=== R3a 出站收口验收（27 项）===\n');
+  console.log('\n=== R3a 出站收口验收（31 项）===\n');
 
   const LAN_IP = await findReachableNonLoopbackIpv4();
   console.log(`[env] 本机非回环 IPv4 = ${LAN_IP}`);
@@ -827,6 +840,18 @@ async function main() {
       await sleep(300);
       if (!res.destroyed) {
         res.write('b14-end');
+        res.end();
+      }
+      return;
+    }
+    if (req.url === '/rt3-slow-chunks') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk-1:');
+      await sleep(200);
+      if (!res.destroyed) res.write('chunk-2:');
+      await sleep(200);
+      if (!res.destroyed) {
+        res.write('chunk-3');
         res.end();
       }
       return;
@@ -1577,6 +1602,489 @@ async function main() {
       }
       ok('B14 Dispatcher 生命周期（活跃慢流热切 resolver 旧流排空、新请求切新代理、reset 清空）', errs.length === 0, errs.join('; '));
     }
+
+    // ================================================================ O 组（O-KA1, O-RT1~O-RT3）
+    console.log('\n--- O 组 · 连接池 Keep-Alive 与 CAS 淘汰（O-KA1, O-RT1~O-RT3）---');
+
+    // O-KA1: TCP_KEEP_ALIVE_OPTS 常量值 + outbound.ts 三处连接池接线 AST 守卫 + proxyRequestTls 合并兼容
+    {
+      const errs = [];
+      if (
+        !TCP_KEEP_ALIVE_OPTS ||
+        TCP_KEEP_ALIVE_OPTS.keepAlive !== true ||
+        TCP_KEEP_ALIVE_OPTS.keepAliveInitialDelay !== 15_000 ||
+        Object.keys(TCP_KEEP_ALIVE_OPTS).length !== 2
+      ) {
+        errs.push(`const=${JSON.stringify(TCP_KEEP_ALIVE_OPTS)}`);
+      }
+
+      const outboundPath = path.join(ROOT, 'apps', 'server', 'src', 'core', 'outbound.ts');
+      const outboundSrc = fs.readFileSync(outboundPath, 'utf8');
+      const sf = ts.createSourceFile(outboundPath, outboundSrc, ts.ScriptTarget.Latest, true);
+
+      const unwrapExpr = (expr) => {
+        let cur = expr;
+        while (
+          cur &&
+          (ts.isAsExpression(cur) || ts.isParenthesizedExpression(cur) || ts.isSatisfiesExpression(cur))
+        ) {
+          cur = cur.expression;
+        }
+        return cur;
+      };
+      const getPropName = (nameNode) => {
+        if (!nameNode) return '';
+        if (ts.isIdentifier(nameNode) || ts.isStringLiteral(nameNode)) return nameNode.text;
+        return '';
+      };
+      const getPropInit = (obj, propName) => {
+        if (!obj || !ts.isObjectLiteralExpression(obj)) return null;
+        for (const p of obj.properties) {
+          if (ts.isPropertyAssignment(p) && getPropName(p.name) === propName) return p.initializer;
+          if (ts.isShorthandPropertyAssignment(p) && p.name.text === propName) return p.name;
+        }
+        return null;
+      };
+      const objHasSpread = (obj, predicate) => {
+        if (!obj || !ts.isObjectLiteralExpression(obj)) return false;
+        return obj.properties.some((p) => ts.isSpreadAssignment(p) && predicate(p.expression));
+      };
+      const isKeepAliveIdent = (expr) => ts.isIdentifier(expr) && expr.text === 'TCP_KEEP_ALIVE_OPTS';
+
+      const findFn = (fnName) => {
+        let found = null;
+        const walk = (n) => {
+          if (found) return;
+          if (ts.isFunctionDeclaration(n) && n.name && n.name.text === fnName) {
+            found = n;
+            return;
+          }
+          ts.forEachChild(n, walk);
+        };
+        walk(sf);
+        return found;
+      };
+
+      // 1) getDirectAgent: connectOpts 展开 TCP_KEEP_ALIVE_OPTS 且 new Agent({ connect: connectOpts })
+      const fnDirect = findFn('getDirectAgent');
+      if (!fnDirect) {
+        errs.push('missing-getDirectAgent');
+      } else {
+        let hasDirectSpread = false;
+        let hasDirectAgentConnect = false;
+        const walkDirect = (n) => {
+          if (
+            ts.isVariableDeclaration(n) &&
+            ts.isIdentifier(n.name) &&
+            n.name.text === 'connectOpts' &&
+            n.initializer &&
+            objHasSpread(unwrapExpr(n.initializer), isKeepAliveIdent)
+          ) {
+            hasDirectSpread = true;
+          }
+          if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Agent') {
+            const optObj = unwrapExpr(n.arguments?.[0]);
+            const connInit = unwrapExpr(getPropInit(optObj, 'connect'));
+            if (connInit && ts.isIdentifier(connInit) && connInit.text === 'connectOpts') {
+              hasDirectAgentConnect = true;
+            }
+          }
+          ts.forEachChild(n, walkDirect);
+        };
+        walkDirect(fnDirect);
+        if (!hasDirectSpread || !hasDirectAgentConnect) {
+          errs.push(`direct:spread=${hasDirectSpread},connect=${hasDirectAgentConnect}`);
+        }
+      }
+
+      // 2) getProxyAgent: new ProxyAgent({ ... }) 禁传顶层 connect，且 proxyTls / requestTls 均接入 TCP_KEEP_ALIVE_OPTS，requestTls 合并 testHooks?.proxyRequestTls
+      const fnProxy = findFn('getProxyAgent');
+      if (!fnProxy) {
+        errs.push('missing-getProxyAgent');
+      } else {
+        let proxyAgentCalls = 0;
+        const walkProxy = (n) => {
+          if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'ProxyAgent') {
+            proxyAgentCalls++;
+            const optObj = unwrapExpr(n.arguments?.[0]);
+            if (!optObj || !ts.isObjectLiteralExpression(optObj)) {
+              errs.push('proxy:no-opts-obj');
+              return;
+            }
+            if (getPropInit(optObj, 'connect')) {
+              errs.push('proxy:forbidden-top-level-connect');
+            }
+            const proxyTlsObj = unwrapExpr(getPropInit(optObj, 'proxyTls'));
+            if (!objHasSpread(proxyTlsObj, isKeepAliveIdent)) {
+              errs.push('proxy:proxyTls-missing-keepalive');
+            }
+            const reqTlsObj = unwrapExpr(getPropInit(optObj, 'requestTls'));
+            const reqHasKa = objHasSpread(reqTlsObj, isKeepAliveIdent);
+            const reqHasHook = objHasSpread(reqTlsObj, (expr) => expr.getText(sf).includes('proxyRequestTls'));
+            if (!reqHasKa || !reqHasHook) {
+              errs.push(`proxy:requestTls-ka=${reqHasKa},hook=${reqHasHook}`);
+            }
+          }
+          ts.forEachChild(n, walkProxy);
+        };
+        walkProxy(fnProxy);
+        if (proxyAgentCalls !== 1) errs.push(`proxy:calls=${proxyAgentCalls}`);
+      }
+
+      // 3) chainAgent: outboundFetchInternal 中构造 chainAgent = new Agent({ connect: connectOpts }) 且 connectOpts 展开 TCP_KEEP_ALIVE_OPTS
+      const fnInternal = findFn('outboundFetchInternal');
+      if (!fnInternal) {
+        errs.push('missing-outboundFetchInternal');
+      } else {
+        let hasChainSpread = false;
+        let hasChainConnect = false;
+        const walkInternal = (n) => {
+          if (
+            ts.isBinaryExpression(n) &&
+            n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isIdentifier(n.left) &&
+            n.left.text === 'chainAgent' &&
+            ts.isNewExpression(n.right) &&
+            ts.isIdentifier(n.right.expression) &&
+            n.right.expression.text === 'Agent'
+          ) {
+            const optObj = unwrapExpr(n.right.arguments?.[0]);
+            const connInit = unwrapExpr(getPropInit(optObj, 'connect'));
+            if (connInit && ts.isIdentifier(connInit) && connInit.text === 'connectOpts') {
+              hasChainConnect = true;
+            }
+            // 同块内向上查找 connectOpts 声明
+            let block = n.parent;
+            while (block && !ts.isBlock(block)) block = block.parent;
+            if (block) {
+              const walkBlock = (bn) => {
+                if (
+                  ts.isVariableDeclaration(bn) &&
+                  ts.isIdentifier(bn.name) &&
+                  bn.name.text === 'connectOpts' &&
+                  bn.initializer &&
+                  objHasSpread(unwrapExpr(bn.initializer), isKeepAliveIdent)
+                ) {
+                  hasChainSpread = true;
+                }
+                ts.forEachChild(bn, walkBlock);
+              };
+              walkBlock(block);
+            }
+          }
+          ts.forEachChild(n, walkInternal);
+        };
+        walkInternal(fnInternal);
+        if (!hasChainSpread || !hasChainConnect) {
+          errs.push(`chain:spread=${hasChainSpread},connect=${hasChainConnect}`);
+        }
+      }
+
+      // 4) 实测 proxyRequestTls（自签证书 CA）与 TCP_KEEP_ALIVE_OPTS 合并后 HTTPS 代理联通
+      try {
+        delete process.env.PODCHAT_NO_PROXY;
+        delete process.env.PODCHAT_PROXY_DISABLE;
+        process.env.PODCHAT_PROXY = `http://127.0.0.1:${proxyPort1}`;
+        setOutboundProxyResolver(null);
+        setOutboundTestHooks({ proxyRequestTls: { ca: certBundle.cert } });
+        const kaHttps = await outboundText('https://api.mock.invalid/v1/models', { method: 'GET' }, { purpose: 'llm_models', timeoutMs: 5000 });
+        if (kaHttps.status !== 200 || !kaHttps.text.includes('mock-gpt-1')) {
+          errs.push(`ka-https=${kaHttps.status}`);
+        }
+      } finally {
+        delete process.env.PODCHAT_PROXY;
+        setOutboundTestHooks(null);
+        await resetOutboundAgents({ forceAfterMs: 500 });
+      }
+
+      ok('O-KA1 TCP_KEEP_ALIVE_OPTS(15s) 注入 getDirectAgent / getProxyAgent(proxyTls+requestTls, 禁顶层 connect) / chainAgent 且兼容 proxyRequestTls', errs.length === 0, errs.join('; '));
+    }
+
+    // O-RT1: 双路径 CAS 淘汰（建连失败 retireOutboundProxyForError + 读流失败 retireOutboundProxyForResponse）、防风暴、不误删他池、不清零 stats、错误对象零泄漏
+    {
+      const errs = [];
+      const proxyCUrl = `http://u1:p1@127.0.0.1:${proxyPort2}`;
+      const proxyBUrl = `http://u2:p2@127.0.0.1:${proxyPort2}`;
+      const proxyAUrl = `http://rtuser:rtSecret%4099@127.0.0.1:${proxyPort1}`;
+      const deadProxyUrl = `http://rtuser:rtSecret%4099@127.0.0.1:${deadProxyPort}`;
+      let activeProxyUrl = proxyCUrl;
+
+      try {
+        delete process.env.PODCHAT_PROXY;
+        delete process.env.PODCHAT_NO_PROXY;
+        delete process.env.PODCHAT_PROXY_DISABLE;
+        proxy1.stats.mode = 'normal';
+        setOutboundTestHooks({ proxyAgentLruMax: 2 });
+        setOutboundProxyResolver(() => ({ action: 'proxy', proxyUrl: activeProxyUrl }));
+
+        // 预热 C -> B -> A，触发 1 次 LRU 淘汰，使 created=3, evicted=1（非零，验证淘汰不清零）
+        activeProxyUrl = proxyCUrl;
+        await outboundText('http://api.mock.invalid/rt1-c', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        activeProxyUrl = proxyBUrl;
+        await outboundText('http://api.mock.invalid/rt1-b', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        activeProxyUrl = proxyAUrl;
+        await outboundText('http://api.mock.invalid/rt1-a', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+
+        const stInit = getOutboundProxyAgentStats();
+        if (stInit.size !== 2 || stInit.created !== 3 || stInit.evicted !== 1) {
+          errs.push(`initStats=${JSON.stringify(stInit)}`);
+        }
+
+        // 路径 1：响应返回后读流中断 -> retireOutboundProxyForResponse(res) 双次 CAS 淘汰
+        proxy1.stats.mode = 'mid-drop';
+        activeProxyUrl = proxyAUrl;
+        const resDrop = await outboundFetch('http://api.mock.invalid/rt1-stream-drop', { method: 'GET' }, { purpose: 'llm_stream', timeoutMs: 5000 });
+        let streamThrew = false;
+        try {
+          await resDrop.text();
+        } catch {
+          streamThrew = true;
+        }
+        if (!streamThrew) errs.push('stream-did-not-fail');
+
+        const stBeforeResRetire = getOutboundProxyAgentStats();
+        const rRes1 = retireOutboundProxyForResponse(resDrop);
+        const stAfterResRetire = getOutboundProxyAgentStats();
+        const rRes2 = retireOutboundProxyForResponse(resDrop);
+        if (rRes1.retired !== true || rRes1.reason !== 'retired') errs.push(`rRes1=${JSON.stringify(rRes1)}`);
+        if (rRes2.retired !== false || rRes2.reason !== 'already_retired') errs.push(`rRes2=${JSON.stringify(rRes2)}`);
+        if (
+          stAfterResRetire.size !== stBeforeResRetire.size - 1 ||
+          stAfterResRetire.created !== stBeforeResRetire.created ||
+          stAfterResRetire.evicted !== stBeforeResRetire.evicted
+        ) {
+          errs.push(`resStats=${JSON.stringify({ before: stBeforeResRetire, after: stAfterResRetire })}`);
+        }
+
+        // 不误删同表其他 proxyBUrl：再次访问 proxyBUrl 命中缓存（created 不增）
+        activeProxyUrl = proxyBUrl;
+        const rKeepB1 = await outboundText('http://api.mock.invalid/rt1-b-keep1', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        const stKeepB1 = getOutboundProxyAgentStats();
+        if (rKeepB1.status !== 200 || stKeepB1.size !== 1 || stKeepB1.created !== stAfterResRetire.created) {
+          errs.push(`keepB1=${JSON.stringify(stKeepB1)}`);
+        }
+
+        // 重连 proxyAUrl 生成新代理池（created + 1），随后淘汰以便腾位测试 deadProxyUrl
+        proxy1.stats.mode = 'normal';
+        activeProxyUrl = proxyAUrl;
+        const resReconnectA = await outboundFetch('http://api.mock.invalid/rt1-a-reconnect', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resReconnectA.text();
+        const stReconnA = getOutboundProxyAgentStats();
+        if (stReconnA.size !== 2 || stReconnA.created !== stKeepB1.created + 1) {
+          errs.push(`reconnA=${JSON.stringify(stReconnA)}`);
+        }
+        // 清理 proxyAUrl 保留 proxyBUrl（size=1, created=4, evicted=1）
+        const rCleanA = retireOutboundProxyForResponse(resReconnectA);
+        if (!rCleanA.retired) errs.push(`cleanA=${JSON.stringify(rCleanA)}`);
+
+        // 路径 2：建连失败 -> retireOutboundProxyForError(err) 双次 CAS 淘汰 + 零泄漏检查
+        activeProxyUrl = deadProxyUrl;
+        let connErr = null;
+        try {
+          await outboundFetch('http://api.mock.invalid/rt1-dead', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 3000 });
+        } catch (e) {
+          connErr = e;
+        }
+        if (!(connErr instanceof OutboundError) || connErr.code !== 'PROXY_CONNECT_FAILED') {
+          errs.push(`connErr=${connErr?.code}`);
+        } else {
+          const errKeys = Object.keys(connErr);
+          const errJson = JSON.stringify(connErr);
+          const errMsg = String(connErr.message ?? '');
+          if (
+            errKeys.includes('retireProxyPool') ||
+            errJson.includes('retireProxyPool') ||
+            errJson.includes('rtSecret') ||
+            errJson.includes('rtuser') ||
+            errMsg.includes('rtSecret') ||
+            errMsg.includes('rtuser')
+          ) {
+            errs.push(`errLeak:keys=${JSON.stringify(errKeys)},json=${errJson},msg=${errMsg}`);
+          }
+
+          const stBeforeErrRetire = getOutboundProxyAgentStats();
+          const rErr1 = retireOutboundProxyForError(connErr);
+          const stAfterErrRetire = getOutboundProxyAgentStats();
+          const rErr2 = retireOutboundProxyForError(connErr);
+          if (rErr1.retired !== true || rErr1.reason !== 'retired') errs.push(`rErr1=${JSON.stringify(rErr1)}`);
+          if (rErr2.retired !== false || rErr2.reason !== 'already_retired') errs.push(`rErr2=${JSON.stringify(rErr2)}`);
+          if (
+            stBeforeErrRetire.size !== 2 ||
+            stAfterErrRetire.size !== 1 ||
+            stAfterErrRetire.created !== stBeforeErrRetire.created ||
+            stAfterErrRetire.evicted !== stBeforeErrRetire.evicted ||
+            stAfterErrRetire.evicted < 1
+          ) {
+            errs.push(`errStats=${JSON.stringify({ before: stBeforeErrRetire, after: stAfterErrRetire })}`);
+          }
+
+          // proxyBUrl 仍未被误删
+          activeProxyUrl = proxyBUrl;
+          await outboundText('http://api.mock.invalid/rt1-b-keep2', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+          const stKeepB2 = getOutboundProxyAgentStats();
+          if (stKeepB2.size !== 1 || stKeepB2.created !== stAfterErrRetire.created) {
+            errs.push(`keepB2=${JSON.stringify(stKeepB2)}`);
+          }
+
+          // deadProxyUrl 重连生成新池（created + 1）
+          activeProxyUrl = deadProxyUrl;
+          try {
+            await outboundFetch('http://api.mock.invalid/rt1-dead-2', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 3000 });
+          } catch {
+            /* expected */
+          }
+          const stDeadReconn = getOutboundProxyAgentStats();
+          if (stDeadReconn.created !== stKeepB2.created + 1) {
+            errs.push(`deadReconn=${JSON.stringify(stDeadReconn)}`);
+          }
+        }
+      } finally {
+        proxy1.stats.mode = 'normal';
+        setOutboundProxyResolver(null);
+        setOutboundTestHooks(null);
+        await resetOutboundAgents({ forceAfterMs: 500 });
+      }
+
+      ok('O-RT1 双路径 CAS 淘汰（建连失败 + 读流失败防风暴、不误删他池、不清零 stats、错误对象零泄漏）', errs.length === 0, errs.join('; '));
+    }
+
+    // O-RT2: 旧池 A 淘汰并新建池 B 后，旧池 A 迟到句柄绝不误杀池 B；池 B 句柄立即生效；直连返回 direct
+    {
+      const errs = [];
+      const proxyAUrl = `http://127.0.0.1:${proxyPort1}`;
+      try {
+        delete process.env.PODCHAT_PROXY;
+        delete process.env.PODCHAT_NO_PROXY;
+        delete process.env.PODCHAT_PROXY_DISABLE;
+        setOutboundTestHooks(null);
+        await resetOutboundAgents({ forceAfterMs: 500 });
+        setOutboundProxyResolver(() => ({ action: 'proxy', proxyUrl: proxyAUrl }));
+
+        // 旧池 A 发出 2 条请求（共享同一 ProxyAgent 实例 A）
+        const resA1 = await outboundFetch('http://api.mock.invalid/rt2-a1', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resA1.text();
+        const resA2 = await outboundFetch('http://api.mock.invalid/rt2-a2', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resA2.text();
+        const stA = getOutboundProxyAgentStats();
+        if (stA.size !== 1 || stA.created !== 1) errs.push(`stA=${JSON.stringify(stA)}`);
+
+        // 淘汰旧池 A
+        const rRetireA = retireOutboundProxyForResponse(resA1);
+        const stAfterA = getOutboundProxyAgentStats();
+        if (rRetireA.retired !== true || rRetireA.reason !== 'retired' || stAfterA.size !== 0) {
+          errs.push(`retireA=${JSON.stringify({ rRetireA, stAfterA })}`);
+        }
+
+        // 同 proxyUrl 新建池 B
+        const resB1 = await outboundFetch('http://api.mock.invalid/rt2-b1', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resB1.text();
+        const stB = getOutboundProxyAgentStats();
+        if (stB.size !== 1 || stB.created !== 2) errs.push(`stB=${JSON.stringify(stB)}`);
+
+        // 旧池 A 迟到句柄调用：返回 already_retired 且绝不误杀池 B
+        const rLateA = retireOutboundProxyForResponse(resA2);
+        const stAfterLateA = getOutboundProxyAgentStats();
+        if (rLateA.retired !== false || rLateA.reason !== 'already_retired' || stAfterLateA.size !== 1) {
+          errs.push(`lateA=${JSON.stringify({ rLateA, stAfterLateA })}`);
+        }
+
+        // 验证池 B 仍活着（新请求复用池 B，created 仍为 2）
+        const resB2 = await outboundFetch('http://api.mock.invalid/rt2-b2', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resB2.text();
+        const stBReuse = getOutboundProxyAgentStats();
+        if (stBReuse.created !== 2 || stBReuse.size !== 1) errs.push(`bReuse=${JSON.stringify(stBReuse)}`);
+
+        // 池 B 自身句柄立即淘汰生效
+        const rRetireB = retireOutboundProxyForResponse(resB1);
+        const stAfterB = getOutboundProxyAgentStats();
+        if (rRetireB.retired !== true || rRetireB.reason !== 'retired' || stAfterB.size !== 0) {
+          errs.push(`retireB=${JSON.stringify({ rRetireB, stAfterB })}`);
+        }
+
+        // 直连请求返回 { retired: false, reason: 'direct' }
+        setOutboundProxyResolver(null);
+        const resDirect = await outboundFetch(`http://127.0.0.1:${httpTargetPort}/rt2-direct`, { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resDirect.text();
+        const rDirRes = retireOutboundProxyForResponse(resDirect);
+        const rDirErr = retireOutboundProxyForError(new OutboundError('NETWORK_ERROR', 'direct-fail', { retryable: true }));
+        if (
+          rDirRes.retired !== false ||
+          rDirRes.reason !== 'direct' ||
+          rDirErr.retired !== false ||
+          rDirErr.reason !== 'direct'
+        ) {
+          errs.push(`direct=${JSON.stringify({ rDirRes, rDirErr })}`);
+        }
+      } finally {
+        setOutboundProxyResolver(null);
+        await resetOutboundAgents({ forceAfterMs: 500 });
+      }
+
+      ok('O-RT2 旧池迟到句柄不误杀新池 B、新池 B 可立即淘汰、直连返回 direct', errs.length === 0, errs.join('; '));
+    }
+
+    // O-RT3: 旧池 A 上存在活跃分块慢流时触发淘汰，优雅排空不被 destroy() 强杀，慢流完整读完
+    {
+      const errs = [];
+      const proxyAUrl = `http://127.0.0.1:${proxyPort1}`;
+      try {
+        delete process.env.PODCHAT_PROXY;
+        delete process.env.PODCHAT_NO_PROXY;
+        delete process.env.PODCHAT_PROXY_DISABLE;
+        setOutboundTestHooks(null);
+        await resetOutboundAgents({ forceAfterMs: 500 });
+        setOutboundProxyResolver(() => ({ action: 'proxy', proxyUrl: proxyAUrl }));
+
+        const abortsBefore = proxy1.stats.upstreamAborts;
+
+        // 预热同池句柄 resSibling（池 A）
+        const resSibling = await outboundFetch('http://api.mock.invalid/rt3-sibling', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        await resSibling.text();
+
+        // 同池 A 发起活跃分块慢流（chunk-1 -> 200ms -> chunk-2 -> 200ms -> chunk-3）
+        const slowRes = await outboundFetch('http://api.mock.invalid/rt3-slow-chunks', { method: 'GET' }, { purpose: 'llm_stream', timeoutMs: 5000 });
+        const reader = slowRes.body.getReader();
+        const decoder = new TextDecoder();
+        const first = await reader.read();
+        let fullText = first.value ? decoder.decode(first.value, { stream: true }) : '';
+        if (first.done || !fullText.includes('chunk-1:') || fullText.includes('chunk-3')) {
+          errs.push(`firstChunk=${JSON.stringify({ done: first.done, fullText })}`);
+        }
+
+        // 慢流仍在途时淘汰旧池 A（优雅 close()，绝不 destroy()）
+        const rRetire = retireOutboundProxyForResponse(resSibling);
+        const stAfterRetire = getOutboundProxyAgentStats();
+        if (rRetire.retired !== true || rRetire.reason !== 'retired' || stAfterRetire.size !== 0) {
+          errs.push(`retire=${JSON.stringify({ rRetire, stAfterRetire })}`);
+        }
+
+        // 淘汰后立即发起新请求应走新建池 B（created=2），不阻塞旧池慢流
+        const newPoolRes = await outboundText('http://api.mock.invalid/rt3-new-pool', { method: 'GET' }, { purpose: 'web_fetch', timeoutMs: 5000 });
+        const stNewPool = getOutboundProxyAgentStats();
+
+        // 继续读完旧池 A 上的活跃慢流
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) fullText += decoder.decode(value, { stream: true });
+        }
+        fullText += decoder.decode();
+
+        if (
+          fullText !== 'chunk-1:chunk-2:chunk-3' ||
+          newPoolRes.status !== 200 ||
+          stNewPool.created !== 2 ||
+          proxy1.stats.upstreamAborts !== abortsBefore
+        ) {
+          errs.push(`drain=${JSON.stringify({ fullText, newStatus: newPoolRes.status, created: stNewPool.created, abortsDelta: proxy1.stats.upstreamAborts - abortsBefore })}`);
+        }
+      } finally {
+        setOutboundProxyResolver(null);
+        await resetOutboundAgents({ forceAfterMs: 1000 });
+      }
+
+      ok('O-RT3 活跃分块慢流在途淘汰旧池 A：优雅排空不被强杀，完整读完收尾', errs.length === 0, errs.join('; '));
+    }
   } finally {
     setOutboundProxyResolver(null);
     setOutboundTestHooks(null);
@@ -2037,7 +2545,7 @@ async function main() {
   const total = results.length;
   console.log(`\n摘要：${pass}/${total} 通过`);
   fs.rmSync(DATA, { recursive: true, force: true });
-  process.exit(pass === total && total === 27 ? 0 : 1);
+  process.exit(pass === total && total === 31 ? 0 : 1);
 }
 
 main().catch((err) => {

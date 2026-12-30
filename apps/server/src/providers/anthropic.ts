@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { ProviderError } from './types.js';
+import { ProviderError, classifyStreamReadError } from './types.js';
 import type {
   Adapter,
   Capabilities,
@@ -15,7 +15,14 @@ import type {
   StreamRequest,
   ToolSchema,
 } from './types.js';
-import { OutboundError, outboundFetch, outboundJson, sanitizeErrorText, type UndiciResponse } from '../core/outbound.js';
+import {
+  OutboundError,
+  outboundFetch,
+  outboundJson,
+  retireOutboundProxyForResponse,
+  sanitizeErrorText,
+  type UndiciResponse,
+} from '../core/outbound.js';
 
 const DEFAULT_BASE_URL = 'https://api.anthropic.com';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -376,7 +383,10 @@ export class AnthropicNativeAdapter implements Adapter {
       if (e instanceof OutboundError) {
         if (e.code === 'ABORTED') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
         const mappedCode = e.code === 'NETWORK_ERROR' ? 'NETWORK' : e.code;
-        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, { retryable: e.retryable });
+        throw new ProviderError(mappedCode, `连不上 provider：${e.message}`, {
+          retryable: e.retryable,
+          ...(e.retireProxyPool ? { retireProxyPool: e.retireProxyPool } : {}),
+        });
       }
       const err = e as Error & { name?: string };
       if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
@@ -393,11 +403,13 @@ export class AnthropicNativeAdapter implements Adapter {
       });
     }
 
+    const isHtmlResponse = /\btext\/html\b/i.test(res.headers.get('content-type') ?? '');
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = '';
     let currentEvent: string | null = null;
     let finishReason = 'stop';
+    let sawStopReason: string | null = null;
     let usageModel = req.model;
     let hasUsage = false;
     let rawInputTokens = 0;
@@ -405,6 +417,7 @@ export class AnthropicNativeAdapter implements Adapter {
     let cacheWrite = 0;
     let outputTokens = 0;
     let hasOutput = false;
+    let hasTextOrReasoning = false;
     let nextToolSlot = 0;
     const blocks = new Map<number, BlockState>();
 
@@ -442,9 +455,34 @@ export class AnthropicNativeAdapter implements Adapter {
         try {
           chunk = await reader.read();
         } catch (e) {
-          const err = e as Error & { name?: string };
-          if (err.name === 'AbortError' || req.signal?.aborted) throw new ProviderError('ABORTED', '用户中断', { retryable: false });
-          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(err.message, secrets)}`);
+          const errKind = classifyStreamReadError(e, req.signal);
+          if (errKind === 'abort') throw new ProviderError('ABORTED', '用户中断', { retryable: false });
+          const rawMsg = (e as Error)?.message ?? String(e);
+          if (errKind === 'timeout') {
+            throw new ProviderError('TIMEOUT', `读流超时：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+              retryable: false,
+            });
+          }
+          if (errKind === 'other') {
+            throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+              retryable: false,
+            });
+          }
+          if (
+            (sawStopReason === 'end_turn' || sawStopReason === 'stop_sequence') &&
+            hasTextOrReasoning &&
+            blocks.size === 0 &&
+            nextToolSlot === 0 &&
+            buf.trim().length === 0
+          ) {
+            pushTail(`[eof-tolerated] finish=${sawStopReason} err=${sanitizeErrorText(rawMsg, secrets).slice(0, 160)}`);
+            completed = true;
+            break;
+          }
+          throw new ProviderError('STREAM', `读流失败：${sanitizeErrorText(rawMsg, secrets).slice(0, 200)}`, {
+            retryable: !isHtmlResponse,
+            ...(isHtmlResponse ? {} : { retireProxyPool: () => retireOutboundProxyForResponse(res) }),
+          });
         }
         if (chunk.done) break;
         buf += decoder.decode(chunk.value, { stream: true });
@@ -510,6 +548,7 @@ export class AnthropicNativeAdapter implements Adapter {
               blocks.set(blockIdx, { type: 'text', text: initText });
               if (initText) {
                 hasOutput = true;
+                hasTextOrReasoning = true;
                 yield { delta: initText };
               }
             } else if (btype === 'thinking') {
@@ -518,6 +557,7 @@ export class AnthropicNativeAdapter implements Adapter {
               blocks.set(blockIdx, { type: 'thinking', thinking: initThinking, signature: initSig });
               if (initThinking) {
                 hasOutput = true;
+                hasTextOrReasoning = true;
                 yield { reasoning: initThinking };
               }
             } else if (btype === 'redacted_thinking') {
@@ -555,12 +595,14 @@ export class AnthropicNativeAdapter implements Adapter {
               if (state && state.type === 'text') state.text += d.text;
               if (d.text) {
                 hasOutput = true;
+                hasTextOrReasoning = true;
                 yield { delta: d.text };
               }
             } else if (dtype === 'thinking_delta' && typeof d.thinking === 'string') {
               if (state && state.type === 'thinking') state.thinking += d.thinking;
               if (d.thinking) {
                 hasOutput = true;
+                hasTextOrReasoning = true;
                 yield { reasoning: d.thinking };
               }
             } else if (dtype === 'signature_delta' && typeof d.signature === 'string') {
@@ -627,6 +669,7 @@ export class AnthropicNativeAdapter implements Adapter {
             const d = json.delta ?? {};
             if (typeof d.stop_reason === 'string' && d.stop_reason) {
               finishReason = d.stop_reason;
+              sawStopReason = d.stop_reason;
             }
             const u = json.usage ?? d.usage;
             if (u && typeof u === 'object') {

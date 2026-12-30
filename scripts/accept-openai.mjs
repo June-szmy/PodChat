@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { uniqueHandle } from './lib/unique.mjs';
+import { OpenAiCompatAdapter } from '../apps/server/src/providers/openai.ts';
 
 import { freePort } from './lib/port.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -29,6 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** 记录收到的请求体，供断言 */
 const seen = [];
 let mode = 'normal'; // normal | badkey | ratelimit | toolcall
+let customChatHandler = null;
 
 function sse(res, obj) {
   res.write(`data: ${JSON.stringify(obj)}\n\n`);
@@ -56,6 +58,11 @@ const fake = http.createServer((req, res) => {
       parsed = {};
     }
     seen.push({ url: req.url, auth: req.headers.authorization, body: parsed });
+
+    if (customChatHandler) {
+      customChatHandler(req, res, parsed);
+      return;
+    }
 
     if (mode === 'badkey') {
       res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -246,6 +253,140 @@ async function main() {
   mode = 'normal';
   const recover = await streamOnce();
   ok('错误恢复后还能正常回复', !!recover && recover.some((m) => m.status === 'done' && m.body.text.includes('假端点')));
+
+  // ---------- OA-EOF1..OA-EOF3：流尾 EOF 宽容与读流四分类 ----------
+  const oaiAdapter = new OpenAiCompatAdapter();
+  const oaiCfg = { id: 'fake-oai-eof', kind: 'openai-compat', baseUrl: `http://127.0.0.1:${FAKE_PORT}/v1`, apiKey: 'sk-eof-test', extra: {} };
+  const drainOai = async (req) => {
+    let text = '';
+    let reasoning = '';
+    let debug = null;
+    let finishReason = null;
+    for await (const c of oaiAdapter.stream(req, oaiCfg)) {
+      if (c.delta) text += c.delta;
+      if (c.reasoning) reasoning += c.reasoning;
+      if (c.debug) debug = c.debug;
+      if (c.finishReason) finishReason = c.finishReason;
+    }
+    return { text, reasoning, debug, finishReason };
+  };
+  const sendOaiSseAndDestroy = (res, frames, trailingRaw = '') => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const payload = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + trailingRaw;
+    res.write(payload, () => {
+      setTimeout(() => res.socket?.destroy(), 30);
+    });
+  };
+
+  // OA-EOF1: include_usage: true 下收到正文 + finish_reason: "stop" 后等 usage/[DONE]/EOF 时断连 → 正常 done 收尾
+  {
+    customChatHandler = (_req, res) => {
+      sendOaiSseAndDestroy(res, [
+        { model: 'fake-gpt-4o', choices: [{ delta: { content: '流尾完整正文' } }] },
+        { model: 'fake-gpt-4o', choices: [{ delta: {}, finish_reason: 'stop' }] },
+      ]);
+    };
+    const r = await drainOai({ model: 'fake-gpt-4o', messages: [{ role: 'user', content: 'hi' }] });
+    ok(
+      'OA-EOF1 include_usage 下正文 + finish_reason=stop 后等尾帧断连按正常 done 收尾且含 [eof-tolerated]',
+      r.text === '流尾完整正文' && r.finishReason === 'stop' && String(r.debug?.tail ?? '').includes('[eof-tolerated]'),
+      JSON.stringify({ text: r.text, finishReason: r.finishReason, tail: r.debug?.tail }),
+    );
+  }
+
+  // OA-EOF2: toolAcc.size > 0 / hasTextOrReasoning === false / length / tool_calls / 无 finish_reason / 残帧 断连 → 严格抛 STREAM
+  {
+    const negCases = [
+      {
+        label: 'tool_acc_nonempty',
+        frames: [
+          { model: 'fake-gpt-4o', choices: [{ delta: { content: '查一下', tool_calls: [{ index: 0, id: 'call_1', function: { name: 'memory_search', arguments: '{}' } }] } }] },
+          { model: 'fake-gpt-4o', choices: [{ delta: {}, finish_reason: 'stop' }] },
+        ],
+        trailing: '',
+      },
+      {
+        label: 'no_text_or_reasoning',
+        frames: [{ model: 'fake-gpt-4o', choices: [{ delta: {}, finish_reason: 'stop' }] }],
+        trailing: '',
+      },
+      {
+        label: 'finish_length',
+        frames: [
+          { model: 'fake-gpt-4o', choices: [{ delta: { content: '被截断' } }] },
+          { model: 'fake-gpt-4o', choices: [{ delta: {}, finish_reason: 'length' }] },
+        ],
+        trailing: '',
+      },
+      {
+        label: 'finish_tool_calls',
+        frames: [
+          { model: 'fake-gpt-4o', choices: [{ delta: { content: '调工具' } }] },
+          { model: 'fake-gpt-4o', choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+        ],
+        trailing: '',
+      },
+      {
+        label: 'no_finish_reason',
+        frames: [{ model: 'fake-gpt-4o', choices: [{ delta: { content: '半截正文' } }] }],
+        trailing: '',
+      },
+      {
+        label: 'residual_buf',
+        frames: [
+          { model: 'fake-gpt-4o', choices: [{ delta: { content: '有残帧' } }] },
+          { model: 'fake-gpt-4o', choices: [{ delta: {}, finish_reason: 'stop' }] },
+        ],
+        trailing: 'data: {"partial":1',
+      },
+    ];
+    const errs = [];
+    for (const c of negCases) {
+      customChatHandler = (_req, res) => sendOaiSseAndDestroy(res, c.frames, c.trailing);
+      let caught = null;
+      try {
+        await drainOai({ model: 'fake-gpt-4o', messages: [{ role: 'user', content: 'hi' }] });
+      } catch (e) {
+        caught = e;
+      }
+      errs.push({ label: c.label, code: caught?.code, retryable: caught?.retryable, hasRetire: typeof caught?.retireProxyPool === 'function' });
+    }
+    ok(
+      'OA-EOF2 toolAcc>0 / 无正文思考 / length / tool_calls / 无 finish_reason / 残帧 断连均严格抛 STREAM',
+      errs.every((e) => e.code === 'STREAM' && e.retryable === true && e.hasRetire === true),
+      JSON.stringify(errs),
+    );
+  }
+
+  // OA-EOF3: req.signal 中止仍严格抛 ABORTED
+  {
+    let hangRes = null;
+    customChatHandler = (_req, res) => {
+      hangRes = res;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      sse(res, { model: 'fake-gpt-4o', choices: [{ delta: { content: '准备中止' }, finish_reason: 'stop' }] });
+    };
+    const ac = new AbortController();
+    let caught = null;
+    try {
+      for await (const chunk of oaiAdapter.stream(
+        { model: 'fake-gpt-4o', messages: [{ role: 'user', content: 'hi' }], signal: ac.signal },
+        oaiCfg,
+      )) {
+        if (chunk.delta) setTimeout(() => ac.abort(), 30);
+      }
+    } catch (e) {
+      caught = e;
+    } finally {
+      hangRes?.destroy();
+    }
+    ok(
+      'OA-EOF3 收到 finish_reason=stop 后 req.signal 中止仍严格抛 ABORTED(retryable:false)',
+      caught?.code === 'ABORTED' && caught?.retryable === false,
+      JSON.stringify({ code: caught?.code, retryable: caught?.retryable }),
+    );
+  }
+  customChatHandler = null;
 
   // 清理
   await api(`/api/chats/${chatId}`, { method: 'DELETE' }).catch(() => undefined);

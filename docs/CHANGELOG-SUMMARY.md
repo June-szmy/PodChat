@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.3**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.4**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-30（沿用知理整理版）
+
+## v1.22.4 · 2026-12-30
+
+代理抖动缓解优化、`tool_result` 移出跨轮 L1 上下文与发送消息后自动回到底部（by 知鱼；经群 `01MB3NZVPYKXZBR9G1Z25EZFNE` 小咪 / 小白 / 小嘎 3 轮评审收敛至 `REVIEW-20261230-proxy-resilience.md`，六月 2026-12-30 23:02 拍板 D1 拉长为 `5s → 10s → 30s` 3 次 + 附带根治 `tool_result` 移出 L1、D2/D3/D4 按默认；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖）：① `core/outbound.ts` 导出 `TCP_KEEP_ALIVE_OPTS = { keepAlive: true, keepAliveInitialDelay: 15_000 }`，直连 `getDirectAgent`/`chainAgent` 经 `connect`、代理 `getProxyAgent` 经 `proxyTls` + 合并后的 `requestTls` 避开 `undici@8.14.1` 顶层 `connect` 覆写坑且不覆盖 `testHooks.proxyRequestTls`；② `core/outbound.ts` 与 `providers/types.ts` 落地请求级 CAS 代理池淘汰句柄（`WeakMap<UndiciResponse, ProxyPoolRetireFn>` 零侵入挂接响应 + `OutboundError`/`ProviderError` 只读不可枚举 `retireProxyPool` + `retireOutboundProxyForResponse`/`retireOutboundProxyForError` 双 helper），仅 `cur.agent === capturedAgent` 时优雅 `close()` 排空，绝不 `destroy()` 误杀并发流、绝不误杀新池、不清零 `proxyAgentStats`；③ `providers/types.ts`、`gemini.ts`、`openai.ts`、`anthropic.ts` 新增 `classifyStreamReadError(err, signal)` 沿 `cause` 链分 `'abort'`/`'timeout'`/`'transport'`/`'other'` 四类，独立 `hasTextOrReasoning`（不含工具块）+ 显式正常终态白名单（Gemini `STOP && toolIdx===0` / OpenAI `stop && toolAcc.size===0` / Anthropic 仅 `end_turn` 或 `stop_sequence` 且 `blocks.size===0`，严禁 `message_stop ||`）+ 无残帧守卫落地流尾 EOF 宽容，`UND_ERR_BODY_TIMEOUT` 映射 `TIMEOUT (retryable: false)`，`200 + text/html` 断连标 `retryable: false` 且不换池；④ `core/turn/tool-loop.ts` 与 `turn/types.ts` 落地 0 输出瞬断退避重试闭环，仅 `NETWORK`/`PROXY_CONNECT_FAILED`/`STREAM` 且显式 `err.retryable === true` 且严格 0 输出（`isHopZeroOutput` 含 `providerBlocks.length === 0`）按 `[5_000, 10_000, 30_000]`（`5s → 10s → 30s`）退避重试，单跳/整轮均封顶 `3` 次，支持 `AbortSignal` 零延迟打断，重试前一行 `err.retireProxyPool()` 换池并复位 `nextHopNoTools`/`hopIndex`/瞬态累加器（保留 `lastHopWasRecovered` 与 400/422 单调开关），多跳工具第 2 跳瞬断原地重跑绝不重跑第 1 跳工具；⑤ `core/repo.ts` `L1_QUERY_EXCLUDED_KINDS` 补入 `'tool_result'` 移出跨轮 L1 上下文根治工具留痕模仿并释放窗口（不影响本轮内存多跳原生 `role: 'tool'` 回灌）；⑥ 前端 `store.ts` 与 `MessageList.tsx` 新增 `scrollToBottomSeq`，仅在用户主动发送内容时恢复 `stickToBottom` 并滚到底部（上翻历史不乱拉）；方向 4（手动点击单跳重试 / 内存 `HopCheckpoint`）拆出观察后再评估。验收基线 **169 套 / 5,304 项**全绿（净增 **+23 项**：`accept-outbound` 27→31/+4、`accept-provider-gemini` 31→36/+5、`accept-provider-anthropic` 29→32/+3、`accept-openai` 22→25/+3 且 `suites.mjs` 改 `tsx: true`、`accept-tool-loop-guard` 24→31/+7 含真实 loopback `UND_ERR_BODY_TIMEOUT` 与 `200 + text/html` 断流反例、`accept-send-target` 69→70/+1；同步 `accept-message-time` 断言 `tool_result` 不进 L1 与 `accept-proxy` `#28` 校验 `>= 27`），本机 `127.0.0.1:2333` 已重打 `dist` 重启并复验通过。
 
 ## v1.22.3 · 2026-12-30
 

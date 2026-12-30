@@ -187,6 +187,8 @@ export interface TurnLoopDeps {
   controller: AbortController;
   buildCtx: (visionStatus?: Map<string, unknown>, outOfContext?: { msgId: string; imageIndex: number; name?: string }[]) => AssembledContext;
   markTurn: MarkTurnFn;
+  /** ★ v1.22.4：仅供单测覆盖 0 输出瞬断退避序列（默认使用 TRANSIENT_RETRY_DELAYS_MS） */
+  transientRetryDelaysMs?: readonly number[];
 }
 
 export interface TurnLoopState {

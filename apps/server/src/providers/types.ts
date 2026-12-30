@@ -2,6 +2,8 @@
 //
 // Created by Zhili
 // Executive Produced by June
+import type { ProxyPoolRetireFn } from '../core/outbound.js';
+
 export type ToolCapability = 'native' | 'text-protocol' | 'none';
 export type PromptCache = 'explicit' | 'auto' | 'none';
 
@@ -288,10 +290,18 @@ export class ProviderError extends Error {
   maxTokensLimit?: number;
   /** ★ v1.11.0（R3a）：来自 OutboundError 的不可重试配置/策略错误（false 时禁止用途档回退或重试） */
   retryable?: boolean;
+  /** ★ v1.22.4：请求级 CAS 代理池淘汰句柄（只读、不可枚举，不进序列化/日志） */
+  readonly retireProxyPool?: ProxyPoolRetireFn;
   constructor(
     code: string,
     message: string,
-    opts: { status?: number; detail?: string; maxTokensLimit?: number; retryable?: boolean } = {},
+    opts: {
+      status?: number;
+      detail?: string;
+      maxTokensLimit?: number;
+      retryable?: boolean;
+      retireProxyPool?: ProxyPoolRetireFn;
+    } = {},
   ) {
     super(message);
     this.code = code;
@@ -299,5 +309,84 @@ export class ProviderError extends Error {
     this.detail = opts.detail;
     this.maxTokensLimit = opts.maxTokensLimit;
     this.retryable = opts.retryable;
+    if (opts.retireProxyPool !== undefined) {
+      Object.defineProperty(this, 'retireProxyPool', {
+        value: opts.retireProxyPool,
+        enumerable: false,
+        writable: false,
+        configurable: false,
+      });
+    }
   }
+}
+
+export type StreamReadErrorKind = 'abort' | 'timeout' | 'transport' | 'other';
+
+const STREAM_TIMEOUT_CODES = new Set([
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ETIMEDOUT',
+]);
+const STREAM_TIMEOUT_NAMES = new Set([
+  'BodyTimeoutError',
+  'HeadersTimeoutError',
+  'ConnectTimeoutError',
+  'TimeoutError',
+]);
+const STREAM_TRANSPORT_CODES = new Set([
+  'UND_ERR_SOCKET',
+  'UND_ERR_CLOSED',
+  'UND_ERR_DESTROYED',
+  'ECONNRESET',
+  'EPIPE',
+  'ECONNABORTED',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_HTTP2_STREAM_CANCEL',
+  'ERR_HTTP2_GOAWAY_SESSION',
+]);
+const STREAM_TRANSPORT_NAMES = new Set([
+  'SocketError',
+  'ClientClosedError',
+  'ClientDestroyedError',
+]);
+
+/**
+ * 读流错误四分类纯函数（v1.22.4）：
+ * 沿 err 及最多 5 层 cause 链（Set 防循环引用）收集每层 name 与 code，
+ * 全局按严格优先级 abort > timeout > transport > other 裁决。
+ */
+export function classifyStreamReadError(err: unknown, signal?: AbortSignal): StreamReadErrorKind {
+  if (signal?.aborted) return 'abort';
+
+  let sawTimeout = false;
+  let sawTransport = false;
+  const visited = new Set<unknown>();
+  let cur: unknown = err;
+
+  for (let depth = 0; depth <= 5 && cur != null; depth++) {
+    if (typeof cur !== 'object') break;
+    if (visited.has(cur)) break;
+    visited.add(cur);
+
+    const rec = cur as { name?: unknown; code?: unknown; cause?: unknown };
+    const name = typeof rec.name === 'string' ? rec.name : '';
+    const code = typeof rec.code === 'string' ? rec.code : '';
+
+    if (name === 'AbortError' || code === 'ABORT_ERR' || code === 'UND_ERR_ABORTED') {
+      return 'abort';
+    }
+    if (STREAM_TIMEOUT_CODES.has(code) || STREAM_TIMEOUT_NAMES.has(name)) {
+      sawTimeout = true;
+    }
+    if (STREAM_TRANSPORT_CODES.has(code) || STREAM_TRANSPORT_NAMES.has(name)) {
+      sawTransport = true;
+    }
+
+    cur = rec.cause;
+  }
+
+  if (sawTimeout) return 'timeout';
+  if (sawTransport) return 'transport';
+  return 'other';
 }

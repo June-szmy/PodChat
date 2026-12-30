@@ -124,7 +124,6 @@ const EXPECT = {
   self: `[${fmtStamp(S_C)} → ${fmtStamp(S_D)}] 自己的答句`,
   oldB: `【乙】[${fmtStamp(OLD_B)}] 旧 agent 消息`,
   slow: `【乙】[${fmtStamp(SLOW_C)} → ${fmtStamp(SLOW_D)}] 乙的慢答句`,
-  tool: `【乙】[${fmtStamp(TOOL_C)}] 工具结果行`,
 };
 const LEGEND = '原文窗每行开头的 [YYYY-MM-DD HH:MM:SS] 是消息时间；agent 的 [开始 → 完成] 后者是回答完成时间。';
 
@@ -712,7 +711,8 @@ const mTL = addCtx('ctx-tool', 'agent', agentB.id, 'tool_result', { text: '工�
 setCols(mTL.id, { created_at: TOOL_C, completed_at: null, status: 'done' });
 const mFL = addCtx('ctx-file', 'user', 'user:june', 'file', { text: '文件行', attachments: [{ blob: 'deadbeef', name: 'a.txt', mime: 'text/plain', size: 3 }] });
 setCols(mFL.id, { created_at: FILE_C, completed_at: null, status: 'done' });
-const ctxOrder = [mU1, mB1, mX1, mS1, mN1, mE1, mOB, mSL, mTL, mFL].map((m) => m.id);
+// v1.22.4：tool_result 已纳入 L1_QUERY_EXCLUDED_KINDS，mTL 仍插库但不应进入 L1 上下文
+const ctxOrder = [mU1, mB1, mX1, mS1, mN1, mE1, mOB, mSL, mFL].map((m) => m.id);
 
 const ctxCaps = { ...types.DEFAULT_CAPS, contextWindow: 200000 };
 const ctxAsm = ctxmod.assemble({
@@ -727,7 +727,8 @@ const hist = ctxAsm.messages.slice(1, -1).map((m) => ({
   role: m.role,
   content: Array.isArray(m.content) ? m.content.map((p) => (p && p.text) || '').join('') : String(m.content ?? ''),
 }));
-const ctxOrderOK = ctxAsm.picked.map((m) => m.id).join(',') === ctxOrder.join(',');
+const toolResultExcluded = !ctxAsm.picked.some((m) => m.id === mTL.id);
+const ctxOrderOK = toolResultExcluded && ctxAsm.picked.map((m) => m.id).join(',') === ctxOrder.join(',');
 
 // ================================================================ #13~#17：历史时间戳
 await step(13, '上下文历史用户消息行首是 [YYYY-MM-DD HH:MM:SS]；零填充、本地时区', () => {
@@ -790,11 +791,12 @@ await step(17, 'renderMessageText 直接调用无时间戳；左侧 created_at �
   }
   const monotone = stamps.every((s) => s !== null) && stamps.every((s, i) => i === 0 || String(stamps[i - 1].left) <= s.left);
   const inversion =
+    toolResultExcluded &&
     hist[7]?.content.includes(`[${fmtStamp(SLOW_C)} → ${fmtStamp(SLOW_D)}]`) &&
-    hist[8]?.content.startsWith(`【乙】[${fmtStamp(TOOL_C)}] `) &&
+    hist[8]?.content.startsWith(`[${fmtStamp(FILE_C)}] `) &&
     stamps[7]?.left === fmtStamp(SLOW_C) &&
     stamps[7]?.right === fmtStamp(SLOW_D) &&
-    stamps[8]?.left === fmtStamp(TOOL_C) &&
+    stamps[8]?.left === fmtStamp(FILE_C) &&
     stamps[8].left < stamps[7].right;
   const st = String(ctxAsm.staticText ?? '');
   const legendOK = st.includes(LEGEND) && st.includes('开始 → 完成') && st.indexOf(LEGEND) >= 0 && st.indexOf(LEGEND) < st.indexOf('## 人设');
