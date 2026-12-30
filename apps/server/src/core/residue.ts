@@ -348,3 +348,206 @@ export function stripToolResidue(input: string): StripResult {
     },
   };
 }
+
+// ================================================================
+// v1.22.2：剥离模型在正文开头仿冒的上下文历史时间戳（及流式零闪现过滤器）
+// ================================================================
+
+const LEADING_PROMPT_TS_UNIT =
+  '[ \\t]*\\[\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?(?:\\s*(?:→|->)\\s*(?:\\d{4}-\\d{2}-\\d{2}[ T])?\\d{2}:\\d{2}(?::\\d{2})?)?\\][ \\t]*(?:\\r?\\n)*';
+const LEADING_PROMPT_TS_RE = new RegExp(`^(?:${LEADING_PROMPT_TS_UNIT})+`);
+const TS_BRACKET_RE =
+  /^\[\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\s*(?:→|->)\s*(?:\d{4}-\d{2}-\d{2}[ T])?\d{2}:\d{2}(?::\d{2})?)?\]$/;
+const MAX_LEAD_WS = 64;
+const MAX_TS_BODY_LEN = 64;
+
+/**
+ * 精准剥离文本开头（`^` 锚定）由模型仿冒的系统时间戳前缀。
+ * 支持多层连续套娃、前置水平空白与尾随空格/换行；绝不误伤正文中间时间戳或非时间戳方括号。
+ */
+export function stripLeadingPromptTimestamp(text: string): string {
+  if (!text) return text;
+  return text.replace(LEADING_PROMPT_TS_RE, '');
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+function canBeTimestampBodyPrefix(body: string): boolean {
+  if (body.length > MAX_TS_BODY_LEN) return false;
+  const headLen = Math.min(body.length, 16);
+  for (let i = 0; i < headLen; i++) {
+    const ch = body[i]!;
+    if (i === 4 || i === 7) {
+      if (ch !== '-') return false;
+    } else if (i === 10) {
+      if (ch !== ' ' && ch !== 'T') return false;
+    } else if (i === 13) {
+      if (ch !== ':') return false;
+    } else if (!isAsciiDigit(body.charCodeAt(i))) {
+      return false;
+    }
+  }
+  if (body.length > 16) {
+    for (let i = 16; i < body.length; i++) {
+      const ch = body[i]!;
+      const code = body.charCodeAt(i);
+      if (
+        !isAsciiDigit(code) &&
+        ch !== '-' &&
+        ch !== ':' &&
+        ch !== 'T' &&
+        ch !== '→' &&
+        ch !== '>' &&
+        ch !== ' ' &&
+        ch !== '\t' &&
+        ch !== '\r' &&
+        ch !== '\n'
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export interface LeadingTimestampFilter {
+  feed(delta: string): string;
+  flush(): string;
+}
+
+/**
+ * 流式零闪现前置时间戳过滤器（严格 O(1) 空间，普通正文 0 延迟直通）。
+ * 任意切片粒度下的 `feed + flush` 拼接结果与 `stripLeadingPromptTimestamp(fullText)` 逐字符一致。
+ */
+export function createLeadingTimestampFilter(): LeadingTimestampFilter {
+  type State = 'lead_ws' | 'in_bracket' | 'after_ts_ws' | 'after_ts_nl' | 'after_ts_cr' | 'done';
+  let state: State = 'lead_ws';
+  let buf = '';
+  let bracketStart = 0;
+
+  const feed = (delta: string): string => {
+    if (!delta) return '';
+    if (state === 'done') return delta;
+
+    for (let i = 0; i < delta.length; i++) {
+      const ch = delta[i]!;
+
+      if (state === 'lead_ws') {
+        if (ch === ' ' || ch === '\t') {
+          buf += ch;
+          if (buf.length >= MAX_LEAD_WS) {
+            const out = buf + delta.slice(i + 1);
+            buf = '';
+            state = 'done';
+            return out;
+          }
+          continue;
+        }
+        if (ch === '[') {
+          bracketStart = buf.length;
+          buf += '[';
+          state = 'in_bracket';
+          continue;
+        }
+        const out = buf + delta.slice(i);
+        buf = '';
+        state = 'done';
+        return out;
+      }
+
+      if (state === 'in_bracket') {
+        if (ch === ']') {
+          buf += ']';
+          if (TS_BRACKET_RE.test(buf.slice(bracketStart))) {
+            buf = '';
+            bracketStart = 0;
+            state = 'after_ts_ws';
+            continue;
+          }
+          const out = buf + delta.slice(i + 1);
+          buf = '';
+          state = 'done';
+          return out;
+        }
+        buf += ch;
+        const body = buf.slice(bracketStart + 1);
+        if (!canBeTimestampBodyPrefix(body)) {
+          const out = buf + delta.slice(i + 1);
+          buf = '';
+          state = 'done';
+          return out;
+        }
+        continue;
+      }
+
+      if (state === 'after_ts_ws') {
+        if (ch === ' ' || ch === '\t') continue;
+        if (ch === '\n') {
+          state = 'after_ts_nl';
+          continue;
+        }
+        if (ch === '\r') {
+          buf = '\r';
+          state = 'after_ts_cr';
+          continue;
+        }
+        if (ch === '[') {
+          buf = '[';
+          bracketStart = 0;
+          state = 'in_bracket';
+          continue;
+        }
+        state = 'done';
+        return delta.slice(i);
+      }
+
+      if (state === 'after_ts_nl') {
+        if (ch === '\n') continue;
+        if (ch === '\r') {
+          buf = '\r';
+          state = 'after_ts_cr';
+          continue;
+        }
+        if (ch === ' ' || ch === '\t') {
+          buf = ch;
+          state = 'lead_ws';
+          continue;
+        }
+        if (ch === '[') {
+          buf = '[';
+          bracketStart = 0;
+          state = 'in_bracket';
+          continue;
+        }
+        state = 'done';
+        return delta.slice(i);
+      }
+
+      if (state === 'after_ts_cr') {
+        if (ch === '\n') {
+          buf = '';
+          state = 'after_ts_nl';
+          continue;
+        }
+        const out = buf + delta.slice(i);
+        buf = '';
+        state = 'done';
+        return out;
+      }
+    }
+
+    return '';
+  };
+
+  const flush = (): string => {
+    if (state === 'done') return '';
+    const out = buf ? stripLeadingPromptTimestamp(buf) : '';
+    buf = '';
+    state = 'done';
+    return out;
+  };
+
+  return { feed, flush };
+}

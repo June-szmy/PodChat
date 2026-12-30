@@ -19,6 +19,7 @@ import { makeSystemMessage } from '../providers/types.js';
 import type { Capabilities, ChatMessage } from '../providers/types.js';
 import { ATTACHED_IMAGE_TEXT, readVisionConfig, visionPlaceholder } from './vision.js';
 import type { ImageSlotStatus } from './visioninline.js';
+import { stripLeadingPromptTimestamp } from './residue.js';
 
 export interface SegmentStat {
   name: 'static' | 'summary' | 'verbatim' | 'search' | 'current';
@@ -103,7 +104,8 @@ function fmtPromptStamp(ts: number): string {
 }
 
 /** 静态段顶部的一行图例（不含任何每轮会变的时刻，所以不破坏 prompt cache 前缀） */
-const PROMPT_TIME_LEGEND = '原文窗每行开头的 [YYYY-MM-DD HH:MM:SS] 是消息时间；agent 的 [开始 → 完成] 后者是回答完成时间。';
+const PROMPT_TIME_LEGEND =
+  '原文窗每行开头的 [YYYY-MM-DD HH:MM:SS] 是消息时间；agent 的 [开始 → 完成] 后者是回答完成时间。这些时间戳由系统自动标注，回复正文不要自行输出。';
 
 /**
  * ★ v1.17.2（PLAN §2.1 / §5.1 #13~#17）：历史消息行的时间戳包装。
@@ -120,7 +122,8 @@ export function formatPromptMessage(m: Message, speakerPrefix: string, body: str
     m.sender_kind === 'agent' && terminal && m.completed_at != null && m.completed_at !== m.created_at
       ? ` → ${fmtPromptStamp(m.completed_at)}`
       : '';
-  return `${speakerPrefix}[${left}${right}] ${body}`;
+  const cleanBody = m.sender_kind === 'agent' ? stripLeadingPromptTimestamp(body) : body;
+  return `${speakerPrefix}[${left}${right}] ${cleanBody}`;
 }
 
 /** 记忆注入时渲染成「N 天前 + 绝对日期」双格式（DESIGN §8.5 第 3 条） */

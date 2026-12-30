@@ -7,7 +7,7 @@ import type { Adapter, ChatMessage, ProviderConfig, ProviderOpaqueBlock, StreamD
 import type { Usage } from '../types.js';
 import { emit } from '../bus.js';
 import { HOP_REASONING_REPLAY_MAX_CHARS } from '../loop-guard.js';
-import { createStreamResidueGuard } from '../residue.js';
+import { createLeadingTimestampFilter, createStreamResidueGuard, stripLeadingPromptTimestamp } from '../residue.js';
 import { parseTextProtocol } from '../tools.js';
 import type { ParsedToolCall } from './types.js';
 
@@ -55,6 +55,8 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
   acc.providerBlocks = [];
   acc.hopReasoningRaw = '';
   const residueGuard = createStreamResidueGuard();
+  const tsFilter = createLeadingTimestampFilter();
+  let residueStopped = false;
 
   const req = {
     model,
@@ -78,7 +80,10 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
        *   ★ 不改 `text` 累积：定稿处统一切，流这一层只管「别再吐」。
        */
       if (residueGuard.feed(chunk.delta)) {
-        emit({ t: 'stream', chatId, msgId, delta: chunk.delta, channel: 'text' });
+        const out = tsFilter.feed(chunk.delta);
+        if (out) emit({ t: 'stream', chatId, msgId, delta: out, channel: 'text' });
+      } else {
+        residueStopped = true;
       }
     }
     if (chunk.reasoning) {
@@ -127,6 +132,11 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
     }
   }
 
+  if (!residueStopped && !signal.aborted) {
+    const tail = tsFilter.flush();
+    if (tail) emit({ t: 'stream', chatId, msgId, delta: tail, channel: 'text' });
+  }
+
   // 工具调用
   let toolCalls: ParsedToolCall[] = [...acc.rawToolAcc.values()]
     .filter((v) => v.name)
@@ -142,6 +152,10 @@ export async function runStreamHop(opts: StreamHopOptions): Promise<StreamHopRes
         ...(v.extraContent ? { extraContent: v.extraContent } : {}),
       };
     });
+
+  if (acc.text) {
+    acc.text = stripLeadingPromptTimestamp(acc.text);
+  }
 
   // text-protocol 降级：从正文里抠 <tool> 块
   if (toolMode === 'text-protocol' && acc.text) {

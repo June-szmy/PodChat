@@ -27,7 +27,7 @@ import type { Agent, Message, Usage, WhyInjected } from './types.js';
 import { ulid } from './ulid.js';
 import { readTurnTimeoutMs } from './limits.js';
 import { CONTINUE_TAIL_CHARS } from './continuepoint.js';
-import { RESIDUE_ALERT_STREAK, stripToolResidue } from './residue.js';
+import { RESIDUE_ALERT_STREAK, stripLeadingPromptTimestamp, stripToolResidue } from './residue.js';
 import { readToolBudget } from './budgets.js';
 import { readVisionConfig, visionReady } from './vision.js';
 import { abortBeforeStream, isChatBraked } from './brake-control.js';
@@ -830,7 +830,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *       `startsWithPass(text)`，就会因为正文以 `[pass]` 开头而**误判成 pass、把真话整段吞掉** ——
    *       这是这次改动**新引入**的误判，不是「和今天一致」，原稿写错了。
    */
-  const lastJump = text;
+  const lastJump = stripLeadingPromptTimestamp(text);
   const passLast = startsWithPass(lastJump);
   /**
    * ★★★ v0.21.18（评审 P2-R1）：`disablePass` 这条路**不许吞字面量**。
@@ -842,7 +842,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *   所以「丢最后一跳」和「判 pass」是两个判据，前者必须看 disablePass。
    */
   const dropLastJump = passLast && !opts.disablePass;
-  text = [...spoken, dropLastJump ? '' : lastJump.trim()].filter(Boolean).join('\n\n');
+  text = stripLeadingPromptTimestamp([...spoken, dropLastJump ? '' : lastJump.trim()].filter(Boolean).join('\n\n'));
 
   /**
    * ★★ v1.7.4：**工具调用残渣在这里切掉，一处管所有下游**。
