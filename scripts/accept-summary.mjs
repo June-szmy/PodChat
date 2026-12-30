@@ -151,8 +151,13 @@ const SUMMARY_GOOD = '【已定】11-16 晚上老大立规矩：写东西别用�
  *   → 改成只可能是编的两个日子：01-02 和 12-31。
  *     ★ 别改回「今天 +N 天」：那等于让测试在跨日时自己坏掉。
  */
-const SUMMARY_FAKE = '【已定】01-02 定了端口。【已做】11-18 修了判重 bug。【未决】无。【原话】无。';
-const SUMMARY_FAKE2 = '【已定】12-31 还在讨论端口。【已做】无。【未决】无。【原话】无。';
+const _todayMmDd = (() => {
+  const d = new Date();
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+})();
+const [FAKE_DATE_1, FAKE_DATE_2] = ['01-02', '04-15', '08-22', '12-31'].filter((d) => d !== _todayMmDd);
+const SUMMARY_FAKE = `【已定】${FAKE_DATE_1} 定了端口。【已做】11-18 修了判重 bug。【未决】无。【原话】无。`;
+const SUMMARY_FAKE2 = `【已定】${FAKE_DATE_2} 还在讨论端口。【已做】无。【未决】无。【原话】无。`;
 
 const fake = http.createServer((req, res) => {
   if (req.url === '/v1/models') {
@@ -372,7 +377,7 @@ async function main() {
   ok('★ 重试 prompt 明确指出「这个日期原文里根本没有」', fabRetryPrompt.includes('原文里根本没有'), fabRetryPrompt.slice(0, 0) || '');
   const fabSummary = sumFab.body.summary ?? '';
   // ★ 日期跟着常量走，别写死具体某天
-  ok('★ 采信的那版里没有编出来的 01-02', !fabSummary.includes('01-02'), fabSummary.slice(0, 80));
+  ok(`★ 采信的那版里没有编出来的 ${FAKE_DATE_1}`, !fabSummary.includes(FAKE_DATE_1), fabSummary.slice(0, 80));
   ok('★ 落库摘要带确定性事实块（覆盖区间 + 累计条数）', /\[覆盖 .*累计 \d+ 条消息\]/.test(fabSummary), (fabSummary.match(/\[覆盖[^\]]*\]/) ?? ['（没找到）'])[0]);
 
   // 两版都编 → 必须降级，且**降级产物里不许出现编的日期**
@@ -389,7 +394,11 @@ async function main() {
    *   先剥掉这一段再查编的日期。
    */
   const fab2NoFact = fab2.replace(/\[覆盖 [^\]]*\]/g, '');
-  ok('★ 降级产物里没有编的 01-02 / 12-31（事实块除外）', !fab2NoFact.includes('01-02') && !fab2NoFact.includes('12-31'), fab2NoFact.slice(0, 90));
+  ok(
+    `★ 降级产物里没有编的 ${FAKE_DATE_1} / ${FAKE_DATE_2}（事实块除外）`,
+    !fab2NoFact.includes(FAKE_DATE_1) && !fab2NoFact.includes(FAKE_DATE_2),
+    fab2NoFact.slice(0, 90),
+  );
   ok('★ 降级产物也带确定性事实块', /\[覆盖 .*累计 \d+ 条消息\]/.test(fab2), (fab2.match(/\[覆盖[^\]]*\]/) ?? ['（没找到）'])[0]);
   ok(
     '★ 审计如实记录 fabricated（编了几个、编的是哪个）',

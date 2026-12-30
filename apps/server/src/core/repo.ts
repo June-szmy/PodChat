@@ -1847,28 +1847,80 @@ export function lastDeliveredSpeakerId(chatId: string): string | undefined {
 
 // ---------------------------------------------------------------- 未读 / 置顶
 
-/** 未读条数：seq 大于本人读游标的、非自己发的、没删的消息（DESIGN §10.3 未读红点） */
+/** 人类侧未读计数的唯一交付 kind 白名单（`unreadCount`、`unreadByChat`、`humanReadCapSeq` 共用） */
+export const HUMAN_UNREAD_KINDS = ['text', 'image', 'video', 'file', 'sticker'] as const;
+
+const HUMAN_UNREAD_KIND_SQL = HUMAN_UNREAD_KINDS.map((k) => `'${k}'`).join(',');
+
+/**
+ * ★★ v1.22.5：人类侧未读过滤的唯一 SQL 谓词真源（`unreadCount` 与 `unreadByChat` 共用，要求表别名为 `m`）。
+ *   - 仅计交付类 kind（排除 `pass` / `tool_call` / `tool_result` / `memory_op` / `summary_marker` / `system_note`）；
+ *   - 排除未定稿（`queued` / `streaming`）；
+ *   - 零 SQL 三值逻辑 `NULL` 传播 & 畸形 JSON 容错：用 `CASE WHEN json_valid(...) THEN COALESCE(...) ELSE 0 END`
+ *     确保正常 `aborted`（无 `placeholder` 字段）半截正文与 `interrupted` 非空正文不被误滤。
+ */
+export const UNREAD_DELIVERED_WHERE_SQL = [
+  'm.deleted = 0',
+  `m.kind IN (${HUMAN_UNREAD_KIND_SQL})`,
+  "m.status NOT IN ('queued','streaming')",
+  "NOT (m.status = 'aborted' AND (CASE WHEN json_valid(m.body_json) THEN COALESCE(json_extract(m.body_json, '$.placeholder'), 0) = 1 ELSE 0 END OR m.body_json LIKE '%\"text\":\"（本轮提前收束%'))",
+  "NOT (m.status = 'interrupted' AND CASE WHEN json_valid(m.body_json) THEN COALESCE(json_extract(m.body_json, '$.text'), '') = '' ELSE 0 END)",
+].join(' AND ');
+
+// 与 orchestrator.ts 的 USER_ID 同值，避免 core/repo ↔ core/orchestrator 循环依赖
+const USER_ID = 'user:june';
+
+function unreadSelfWhereSql(memberId: string): string {
+  return memberId === USER_ID
+    ? "m.sender_kind <> 'user' AND (m.sender_id IS NULL OR m.sender_id <> ?)"
+    : '(m.sender_id IS NULL OR m.sender_id <> ?)';
+}
+
+/** 未读条数：seq 大于本人读游标的、非自己发的、已定稿交付且未删的消息（DESIGN §10.3 未读红点） */
 export function unreadCount(chatId: string, memberId: string): number {
   const cursor = getCursor(chatId, memberId);
+  const selfWhere = unreadSelfWhereSql(memberId);
   const row = getDb()
-    .prepare("SELECT COUNT(*) AS n FROM messages WHERE chat_id=? AND seq>? AND deleted=0 AND kind<>'pass' AND (sender_id IS NULL OR sender_id<>?)")
+    .prepare(
+      `SELECT COUNT(*) AS n FROM messages m
+        WHERE m.chat_id = ? AND m.seq > ? AND ${UNREAD_DELIVERED_WHERE_SQL} AND ${selfWhere}`,
+    )
     .get(chatId, cursor, memberId) as { n: number };
   return row.n;
 }
 
-/** 每个 chat 的未读数（会话列表一次取完，别 N+1） */
+/** 每个 chat 的未读数（会话列表一次取完，别 N+1；与 `unreadCount` 共用 `UNREAD_DELIVERED_WHERE_SQL`） */
 export function unreadByChat(memberId: string): { chatId: string; count: number }[] {
+  const selfWhere = unreadSelfWhereSql(memberId);
   const rows = getDb()
     .prepare(
       `SELECT c.id AS chatId,
               (SELECT COUNT(*) FROM messages m
-                WHERE m.chat_id = c.id AND m.deleted = 0 AND m.kind <> 'pass'
+                WHERE m.chat_id = c.id AND ${UNREAD_DELIVERED_WHERE_SQL}
                   AND m.seq > COALESCE((SELECT last_read_seq FROM cursors WHERE chat_id = c.id AND member_id = ?), 0)
-                  AND (m.sender_id IS NULL OR m.sender_id <> ?)) AS count
+                  AND ${selfWhere}) AS count
        FROM chats c WHERE c.archived = 0`,
     )
     .all(memberId, memberId) as unknown as { chatId: string; count: number }[];
   return rows.filter((r) => r.count > 0);
+}
+
+/**
+ * 人类侧读游标推进上限（v1.22.5）：
+ *   若会话中存在未删且未定稿（`queued` / `streaming`）的交付类消息，上限夹紧在最早一条之前（`firstPending - 1`），
+ *   避免游标越过流式回复导致定稿后漏未读；否则为 `maxSeq(chatId)`。
+ */
+export function humanReadCapSeq(chatId: string): number {
+  const row = getDb()
+    .prepare(
+      `SELECT MIN(seq) AS firstPending FROM messages
+        WHERE chat_id = ? AND deleted = 0
+          AND kind IN (${HUMAN_UNREAD_KIND_SQL})
+          AND status IN ('queued','streaming')`,
+    )
+    .get(chatId) as { firstPending: number | null } | undefined;
+  if (row?.firstPending != null) return Math.max(0, row.firstPending - 1);
+  return maxSeq(chatId);
 }
 
 /** 置顶 / 免打扰：存在 chats.pinned_json 里，不新增表（DESIGN §10.3） */

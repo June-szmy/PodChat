@@ -110,14 +110,30 @@ console.log('--- ② 游标：不存在的 chat 与空页 ---');
   const ghost = await api('/api/chats/NO_SUCH_CHAT/messages?limit=10');
   ok('★★ 不存在的 chatId → 404（以前 200 + 空数组，还写一行孤儿游标）', ghost.status === 404, `status=${ghost.status}`);
 
+  const unreadOf = async () => ((await api('/api/unread')).body.chats ?? []).find((c) => c.chatId === chatId)?.count ?? 0;
+  // 触发一条 agent 回复，确保存在真实未读（默认群 speak_policy=mention，需 @ 触发）
+  await api(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text: `@${ag.body.handle} 回复一句` }) });
+  await idle(chatId);
+  const rawBefore = await unreadOf();
+  ok('前置：agent 回复后存在未读（修复假绿：chats 为数组）', rawBefore > 0, String(rawBefore));
+  // ★ v1.22.5：GET /messages 纯只读（无参 / 空页 / 翻旧页均不改游标）
+  const plainGet = await api(`/api/chats/${chatId}/messages`);
+  const afterPlainGet = await unreadOf();
+  ok('★★ GET /messages（无参）纯只读不改游标', plainGet.status === 200 && afterPlainGet === rawBefore, `before=${rawBefore} after=${afterPlainGet}`);
+
   await api(`/api/chats/${chatId}/read`, { method: 'POST' });
-  const beforeUnread = (await api('/api/unread')).body.chats?.[chatId] ?? 0;
+  const beforeUnread = await unreadOf();
   ok('前置：标为已读后未读=0', beforeUnread === 0, String(beforeUnread));
   // ★ 空页要用 before=1（`seq < 1` 不可能存在）。用 999999 会拿到「比它早的全部」，那不是空页。
   const empty = await api(`/api/chats/${chatId}/messages?before=1&limit=10`);
   ok('空页照常 200 + 空数组', empty.status === 200 && (empty.body.messages ?? []).length === 0, `status=${empty.status}`);
-  const afterUnread = (await api('/api/unread')).body.chats?.[chatId] ?? 0;
-  ok('★★ 空页不许把已读游标重置（以前写 0 → 未读全亮）', afterUnread === 0, `未读 ${afterUnread}`);
+  const afterEmpty = await unreadOf();
+  ok('★★ 空页不许把已读游标重置（以前写 0 → 未读全亮）', afterEmpty === 0, `未读 ${afterEmpty}`);
+  const allMsgs = plainGet.body.messages ?? [];
+  const midSeq = allMsgs.length >= 2 ? allMsgs[Math.floor(allMsgs.length / 2)].seq : 2;
+  const midPage = await api(`/api/chats/${chatId}/messages?before=${midSeq}&limit=2`);
+  const afterMid = await unreadOf();
+  ok('★★ 翻旧页（before=<mid>）同样不改游标', midPage.status === 200 && afterMid === 0, `mid=${midSeq} 未读=${afterMid}`);
 }
 
 // ---------------------------------------------------------------- ③ 搜索 limit

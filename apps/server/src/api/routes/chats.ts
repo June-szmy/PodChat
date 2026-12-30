@@ -7,11 +7,13 @@
 
 import type { FastifyInstance } from 'fastify';
 import { notifyExtChatClosed } from '../../core/ext-events.js';
+import { emitUnread } from '../../core/unread-events.js';
 import type { ServerDeps } from './shared.js';
 import { rawBodyToBuffer, toChatDto } from './shared.js';
 import {
   addMember,
   activeSession,
+  advanceCursor,
   archiveSession,
   appendMessage,
   chatRules,
@@ -28,6 +30,7 @@ import {
   getMessage,
   getProvider,
   getSession,
+  humanReadCapSeq,
   insertAgent,
   insertChat,
   insertProvider,
@@ -484,16 +487,16 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       const before = Number.isFinite(rawBefore) ? Math.max(1, Math.floor(rawBefore as number)) : undefined;
       // ★ v0.21.4：时间线要「（已撤回）」占位 —— 带撤回行回来，正文由 DTO 剥空
       const msgs = visibleMessages(req.params.id, { limit, beforeSeq: before, sessionId: req.query.session, tombstones: true, includeUnfinished: true });
-      // 视图里的读游标推进：★ read=0 时不推进（后台轮询 / 第二端预览用，不能替用户「已读」）
-      // ★ 空页也不推进：`msgs.length === 0` 时写 0 等于把已读游标重置成「全未读」
-      if (req.query.read !== '0' && msgs.length > 0) setCursor(req.params.id, USER_ID, msgs[msgs.length - 1]!.seq);
+      // ★ v1.22.5：GET /messages 100% 纯只读（不再隐式推游标，兼容忽略 read query 参数）；
+      //   同 tick 拍摄只读 readSnapshotSeq，供前端空活跃段显式传 { seq } 标已读。
+      const readSnapshotSeq = humanReadCapSeq(req.params.id);
       /**
        * ★★ v1.3.0：列表档走 `compact` —— 剥掉 `toolResult` 全文、`why`、`raw_tail`。
        *   实测这条接口 82% 的体积是这三样，而前端折叠卡只读 `body.text`。
        *   ★ 必须是箭头函数：`msgs.map(toMessageDto)` 会把 **index** 当成第二个参数传进去，
        *     而第二个参数现在是 `DtoOptions`（类型检查抓到的）。
        */
-      return { messages: msgs.map((m) => toMessageDto(m, { compact: true })), hasMore: msgs.length === limit };
+      return { messages: msgs.map((m) => toMessageDto(m, { compact: true })), hasMore: msgs.length === limit, readSnapshotSeq };
     },
   );
 
@@ -685,6 +688,7 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
     const { broadcast } = await import('../../api/ws.js');
     // ★ 占位要留在时间线上：广播里带 deleted，前端把这条改成「（已撤回）」而不是移除
     broadcast({ t: 'message_status', chatId: m!.chat_id, msgId: m!.id, status: m!.status, deleted: 1, reason: 'recalled' });
+    emitUnread(m!.chat_id);
     return { ok: true, id: m!.id, deleted: 1 };
   });
 
@@ -729,17 +733,24 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
    *   ★ 广播 `chats_changed`：别的标签页的红点也要灭，不能等下次轮询。
    */
 
-  app.post<{ Params: { id: string } }>('/api/chats/:id/read', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body?: { seq?: unknown } }>('/api/chats/:id/read', async (req, reply) => {
     const chat = getChat(req.params.id);
     if (!chat) {
       reply.code(404);
       return { error: 'chat 不存在' };
     }
-    const lastReadSeq = maxSeq(chat.id);
-    setCursor(chat.id, USER_ID, lastReadSeq);
-    const { broadcast } = await import('../../api/ws.js');
-    broadcast({ t: 'chats_changed', chatId: chat.id });
-    return { ok: true, lastReadSeq };
+    const rawSeq = req.body && typeof req.body === 'object' ? (req.body as { seq?: unknown }).seq : undefined;
+    if (rawSeq !== undefined) {
+      if (typeof rawSeq !== 'number' || !Number.isFinite(rawSeq) || !Number.isInteger(rawSeq) || rawSeq < 0) {
+        reply.code(400);
+        return { error: 'seq 必须是非负整数' };
+      }
+    }
+    const cap = humanReadCapSeq(chat.id);
+    const target = rawSeq !== undefined ? Math.min(rawSeq, cap) : cap;
+    const r = advanceCursor(chat.id, USER_ID, target);
+    const unread = emitUnread(chat.id);
+    return { ok: true, lastReadSeq: r.lastRead, unread };
   });
 
 

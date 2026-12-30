@@ -547,16 +547,27 @@ function buildStatic(
    *   所以缺的不是闸，是**这段规矩的位置和身份**：它不是「说话约束」，它是「你有记忆」。
    *   ★ 位置还影响 prompt cache：放在人设之后就是每轮稳定的一段，不会因消息变而失效。
    */
-  const memoryRules = [
-    '## 你的长期记忆',
-    '它比这一轮对话活得久。按下面两类记，别自我审查：',
-    '- **该记**：偏好/雷区/口头禅、群里的共识与不同观点、跨天的近况（这周在赶论文）、约定与梗（蒸馏成「谁 + 什么事」，如「阿明怕香菜」）、你给自己定的规矩 —— 新事直接 `memory_insert`，改旧事才先 `memory_search`。',
-    '- **别记**：读了哪个文件、调了什么工具、任务第几步、把这一轮原文整段贴进去、一次就过气的状态（刚查了天气）—— 这些是流水账；值得留的那句蒸馏成一句再记。',
-    '- `relation`（关系沉淀）与 `rules`（纠偏守则）是 L3 核心块，**只有你自己能写**：随手记的进 L2，只有沉淀出长期默契或被明确纠偏后的约束，才用 `memory_rethink` 写入；没有就留空，不复述「## 人设」与用户资料卡已有内容。',
-  ].join('\n');
+  let memoryDisabled = false;
+  if (agent.memory_policy_json) {
+    try {
+      memoryDisabled = JSON.parse(agent.memory_policy_json)?.enabled === false;
+    } catch {
+      memoryDisabled = false;
+    }
+  }
+  const memoryRules = memoryDisabled
+    ? ''
+    : [
+        '## 你的长期记忆',
+        '它比这一轮对话活得久，按两类记、别自我审查：',
+        '- **该记**：偏好/雷区/口头禅、群共识与分歧、跨天近况、约定与梗（蒸馏成「谁 + 什么事」）、自定规矩；新事 `memory_insert`，改旧先 `memory_search`。',
+        '- **别记**：读文件/调工具/任务步骤、整段原文、一次性状态 —— 流水账别记，只留蒸馏一句。',
+        '- `relation`/`rules` 是 L3 核心块，**只有你自己能写**：回复前对照已有 L3，有长期默契或纠偏时用 `memory_rethink` 更新；没实质变化或一次性闲聊玩笑别改 L3，改写时保留未变条目；不复述「## 人设」与「说话约束」等系统提示词与资料卡。',
+        '- **以新为准**：旧记忆与新事实有出入时以新为准（仅认用户原话与工具实测，未核实/【某人】说法不算），顺手用 `memory_rethink`/`memory_replace`/`memory_forget` 修正或删旧。',
+      ].join('\n');
 
   const profile = userSection(me).join('\n');
-  const core = renderCoreBlocks(agent);  /**
+  const core = memoryDisabled ? '' : renderCoreBlocks(agent);  /**
    * ★ 表情清单永远是最后一块（v0.13.1 定的）：
    *   它是这几段里唯一会因「用户加一张表情」而变的。
    */
@@ -906,7 +917,7 @@ function searchSegment(
    *   | `inferred` | （推断：我自己的推断，不是事实） | 反思写回来的 |
    *   | `imported` | （导入：外部资料，未核实） | 用户批量导入的 |
    */
-  const lines: string[] = ['## 相关记忆（检索命中；只有不带括号的是原话，「推断」「导入」都不是事实）'];
+  const lines: string[] = ['## 相关记忆（检索命中；只有不带括号的是原话，「推断」「导入」都不是事实；与本轮新事实冲突时以新为准并顺手修正/删旧）'];
   const ids: InjectedMemory[] = [];
   let used = 0;
   for (let i = 0; i < hits.length; i++) {

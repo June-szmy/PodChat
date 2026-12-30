@@ -15,6 +15,7 @@ import { api, setLanToken } from './lib/api.ts';
 import { exchangeToken, storedToken } from './lib/lan.ts';
 import { watchTheme } from './lib/theme.ts';
 import { railWidth, hasRailToggle, isNarrow, NAV_DEFAULT, NAV_MIN, NAV_MAX, CONTENT_DEFAULT, CONTENT_MIN, CONTENT_MAX } from './lib/rail.ts';
+import { toDocVisibility } from './lib/unread.ts';
 import styles from './App.module.css';
 
 // ---------------------------------------------------------------- 列宽拖拽
@@ -284,6 +285,8 @@ export default function App() {
   const setRailTab = useStore((s) => s.setRailTab);
   const railTab = useStore((s) => s.railTab);
   const selectChat = useStore((s) => s.selectChat);
+  const setMobileInChat = useStore((s) => s.setMobileInChat);
+  const onVisibilityChange = useStore((s) => s.onVisibilityChange);
   const dragRef = useRef<{ which: 'side' | 'right'; startX: number; startW: number; cur: number } | null>(null);
 
   /**
@@ -384,6 +387,20 @@ export default function App() {
     void boot();
   }, [boot]);
 
+  // 同步桌面/移动端会话详情屏可见态（跨 720 断点与进入/退出详情屏保持一致）
+  useEffect(() => {
+    setMobileInChat(width >= 720 ? true : mobileChat);
+  }, [width, mobileChat, setMobileInChat]);
+
+  // 顶层监听页面前后台切换：hidden 取消挂起标读，visible 补拉未读并按已呈现水位自动标读
+  useEffect(() => {
+    const handleVisibility = () => {
+      onVisibilityChange(toDocVisibility(document.visibilityState));
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [onVisibilityChange]);
+
   // 进了会话（且是手机）就切到详情屏，并往历史里压一条 —— 这样系统返回键能退回来
   useEffect(() => {
     if (activeChatId && window.innerWidth < 720 && !mobileChat) {
@@ -441,17 +458,21 @@ export default function App() {
    *   它**总是**把详情屏打开（并保证历史里只有一条），跟 id 有没有变无关。
    */
   function openChatFromList(id: string) {
-    void selectChat(id);
     if (width < 720) {
       setMobileChat(true);
+      setMobileInChat(true);
       if (window.history.state?.podchat !== 'chat') window.history.pushState({ podchat: 'chat' }, '');
+    } else {
+      setMobileInChat(true);
     }
+    void selectChat(id);
   }
 
   /** 从详情屏退回列表（按钮走这里；走的时候把压进去的那条历史条目也退掉） */
   function backToList() {
     setMembersOpen(false);
     setMobileChat(false);
+    setMobileInChat(false);
     // pushState 压过一条的话，这里退一条，免得用户再按返回要按两次
     if (window.history.state?.podchat === 'chat') window.history.back();
   }

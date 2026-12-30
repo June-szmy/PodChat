@@ -27,13 +27,13 @@ export const CORE_BLOCKS: { block: CoreBlock; owner: 'agent'; description: strin
   {
     block: 'relation',
     owner: 'agent',
-    description: '关系沉淀：与用户及群成员之间的动态称呼、长期约定、共同梗、相处雷区与默契（不复述人设与资料卡，不记一次性流水）',
+    description: '关系沉淀：与用户及群成员之间的动态称呼、长期约定、共同梗、相处雷区与默契（随对话主动维护，新旧出入以新事实为准；严禁复述人设、系统提示词与用户资料卡，不记一次性流水）',
     limit: CORE_LIMIT_DEFAULTS.relation,
   },
   {
     block: 'rules',
     owner: 'agent',
-    description: '纠偏守则：对话中被用户明确纠正、指导后形成的长期行为、输出与协作约束（不复述人设已有守则）',
+    description: '纠偏守则：对话中被用户明确纠正、指导后形成的长期行为、输出与协作约束（随对话主动维护，冲突以最新纠偏为准；严禁复述人设与系统提示词已有约束）',
     limit: CORE_LIMIT_DEFAULTS.rules,
   },
 ];

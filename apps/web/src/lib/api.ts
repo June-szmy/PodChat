@@ -641,7 +641,7 @@ export const api = {
     if (opts.limit) qs.set('limit', String(opts.limit));
     if (opts.session) qs.set('session', opts.session);
     if (opts.read === 0) qs.set('read', '0');
-    return req<{ messages: Message[]; hasMore: boolean }>(`/api/chats/${chatId}/messages?${qs}`);
+    return req<{ messages: Message[]; hasMore: boolean; readSnapshotSeq?: number }>(`/api/chats/${chatId}/messages?${qs}`);
   },
   /**
    * 发一条消息。
@@ -739,11 +739,14 @@ export const api = {
     req<{ ok: boolean; flags: { pinned?: boolean; muted?: boolean } }>(`/api/chats/${chatId}/flags`, { method: 'PUT', body: JSON.stringify(flags) }),
 
   /**
-   * 标为已读（v0.21.13，左栏菜单用）。
-   * ★ 服务端把读游标推到「当前最大 seq」；空会话是 0。
-   *   别用 `GET messages?limit=1` 假装 —— 那个会把别人没看过的消息一起算已读。
+   * 标为已读（v0.21.13 左栏菜单用；v1.22.5 升级为全链路唯一写入口）。
+   * ★ 自动标已读 100% 显式传 `{ seq }`；无参仅保留给手动右键「标为已读」。
    */
-  markRead: (chatId: string) => req<{ ok: boolean; lastReadSeq: number }>(`/api/chats/${chatId}/read`, { method: 'POST' }),
+  markRead: (chatId: string, opts?: { seq?: number }) =>
+    req<{ ok: boolean; lastReadSeq: number; unread?: number }>(`/api/chats/${chatId}/read`, {
+      method: 'POST',
+      ...(opts?.seq !== undefined ? { body: JSON.stringify({ seq: opts.seq }) } : {}),
+    }),
 
   agents: () => req<Bootstrap['agents']>('/api/agents'),
   createAgent: (body: unknown) => req<Bootstrap['agents'][number]>('/api/agents', { method: 'POST', body: JSON.stringify(body) }),

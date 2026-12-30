@@ -9,6 +9,7 @@ import { capabilitiesFor } from '../../providers/index.js';
 import { ProviderError, type ContentPart, type ProviderOpaqueBlock } from '../../providers/types.js';
 import { roundsWithBonus } from '../budgets.js';
 import { emit } from '../bus.js';
+import { emitUnread } from '../unread-events.js';
 import { notifyExtMessageFinalized } from '../ext-events.js';
 import { toMessageDtoForWire } from '../dto.js';
 import { isFileTool, renderFileOutcomeForModel, runFileTool } from '../filetools.js';
@@ -883,6 +884,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
             if (fileMsgId) {
               emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fileMsgId)! });
               notifyExtMessageFinalized(fileMsgId.id);
+              emitUnread(chat.id);
               if (f.mime.startsWith('image/') && (visionCfg.mode === 'vlm' || visionCfg.mode === 'both')) {
                 void import('../vision.js')
                   .then((v) => v.describeInBackground(fileMsgId.id))

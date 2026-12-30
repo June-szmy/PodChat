@@ -6,6 +6,7 @@ import { getDb } from '../db/index.js';
 import type { StreamDebug } from '../providers/types.js';
 import { logResidueAudit } from './audit.js';
 import { emit } from './bus.js';
+import { emitUnread } from './unread-events.js';
 import type { AssembledContext } from './context.js';
 import { realProducedText } from './continuepoint.js';
 import { costForCall } from './cost.js';
@@ -357,4 +358,5 @@ export function emitTurnCompletionAndCtxLast(args: {
     reason: error?.message,
   });
   emit({ t: 'stream_end', chatId, msgId, usage: finalUsage });
+  emitUnread(chatId);
 }

@@ -808,8 +808,8 @@ try {
       }
     });
 
-    // 先正常读新段，把游标推到新段最新 seq（220）
-    await api(`/api/chats/${chatArch.id}/messages?session=${newSid}&limit=50`);
+    // 先显式标已读，把游标推到新段最新 seq（220；v1.22.5 起 GET /messages 纯只读不写游标）
+    await api(`/api/chats/${chatArch.id}/read`, { method: 'POST' });
     const cursorBefore = withDb(
       (db) => db.prepare("SELECT last_read_seq FROM cursors WHERE chat_id = ? AND member_id = 'user:june'").get(chatArch.id)?.last_read_seq,
     );

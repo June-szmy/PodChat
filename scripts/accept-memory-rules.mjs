@@ -19,6 +19,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { uniqueHandle } from './lib/unique.mjs';
 import { looksLikeProcessResidue } from '../apps/server/src/core/reflect.ts';
+import { buildMemoryTools } from '../apps/server/src/core/tools.ts';
+import { CORE_LIMIT_DEFAULTS } from '../apps/server/src/core/core-limits.ts';
+import { FILE_TOOLS } from '../apps/server/src/core/filetools.ts';
+import { WEB_TOOLS } from '../apps/server/src/core/websearch.ts';
 import { freePort } from './lib/port.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -177,6 +181,16 @@ console.log('--- ① 静态段必须教「怎么用记忆」（以前只有文�
     );
     ok('（阴性）旧口径「只记以后还用得上的判断」已经删掉', !/只记以后还用得上/.test(section), '');
     ok('（阴性）这一段里没有混进文件规矩', !/自.己的工作区|write_file/.test(section), section.slice(0, 40));
+    ok(
+      '★★ v1.22.5 冲突裁决与防震荡/禁复述规则完整（以新为准 / 事实边界 / 说话约束 / 防误删）',
+      section.includes('以新为准') &&
+        section.includes('仅认用户原话与工具实测') &&
+        section.includes('未核实') &&
+        section.includes('说话约束') &&
+        section.includes('没实质变化') &&
+        section.includes('保留未变条目'),
+      section.slice(-120),
+    );
   }
 }
 
@@ -391,6 +405,143 @@ console.log('--- v1.9.1 成员名单独立成段 ---');
   ok('★ 8 人群骨架段没被截（skeletonDropped = 0）', dbg.body?.lastContext?.skeletonDropped === 0, String(dbg.body?.lastContext?.skeletonDropped));
   ok('★ 私聊没有成员段', !(await api(`/api/chats/${chatId}/debug`)).body?.lastContext?.staticText?.includes?.('## 成员'), '');
   await api(`/api/chats/${gid}`, { method: 'DELETE' });
+}
+
+// ================================================================ ⑧ v1.22.5：D2=A 禁记忆 / 极端长名群聊骨架 / 21 基础工具字数
+console.log('\n--- ⑧ v1.22.5 D2=A 禁记忆 + 极端长名群聊骨架 + 21 基础工具字数 ---');
+{
+  // 8.1 D2=A：agent 显式禁用记忆（memory_policy.enabled === false）时跳过 memoryRules 与 <memory_blocks>
+  const patchOff = await api(`/api/agents/${agentId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ memory_policy: { enabled: false } }),
+  });
+  ok('PUT agent 禁用记忆成功', patchOff.status === 200, `status=${patchOff.status}`);
+  await enqueue([{ text: '收到（禁记忆）。' }]);
+  await api(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text: '禁记忆探针' }) });
+  const tOff = Date.now();
+  while (Date.now() - tOff < 15000) {
+    const list = await msgs(chatId);
+    if (!list.some((m) => m.status === 'queued' || m.status === 'streaming')) break;
+    await sleep(150);
+  }
+  const dbgOff = await api(`/api/chats/${chatId}/debug`);
+  const textOff = String(dbgOff.body?.lastContext?.staticText ?? '');
+  ok(
+    '★★ D2=A：memory_policy.enabled=false 时静态段不含 ## 你的长期记忆 且不含 <memory_blocks>',
+    !textOff.includes('## 你的长期记忆') && !textOff.includes('<memory_blocks>'),
+    `hasRules=${textOff.includes('## 你的长期记忆')}, hasBlocks=${textOff.includes('<memory_blocks>')}`,
+  );
+
+  // 恢复启用后两者正常恢复出现（agentId 在 ② 中已写入 relation，因此 <memory_blocks> 非空）
+  const patchOn = await api(`/api/agents/${agentId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ memory_policy: { enabled: true } }),
+  });
+  ok('PUT agent 恢复启用记忆成功', patchOn.status === 200, `status=${patchOn.status}`);
+  await enqueue([{ text: '收到（恢复记忆）。' }]);
+  await api(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text: '恢复记忆探针' }) });
+  const tOn = Date.now();
+  while (Date.now() - tOn < 15000) {
+    const list = await msgs(chatId);
+    if (!list.some((m) => m.status === 'queued' || m.status === 'streaming')) break;
+    await sleep(150);
+  }
+  const dbgOn = await api(`/api/chats/${chatId}/debug`);
+  const textOn = String(dbgOn.body?.lastContext?.staticText ?? '');
+  ok(
+    '★★ D2=A：恢复启用后静态段重新包含 ## 你的长期记忆 与 <memory_blocks>',
+    textOn.includes('## 你的长期记忆') && textOn.includes('<memory_blocks>'),
+    `hasRules=${textOn.includes('## 你的长期记忆')}, hasBlocks=${textOn.includes('<memory_blocks>')}`,
+  );
+
+  // 8.2 极端长名群聊（20 字节上限用户昵称 + 25 字 handle + 29 字发布名、allowPass=true）
+  const origProfile = await api('/api/user-profile');
+  const origName = origProfile.body?.profile?.name ?? '用户';
+  const longUserName = 'LongUserName12345678'; // 20 字节（NAME_MAX_BYTES 硬顶）
+  const longHandle = 'extreme_long_handle_12345'; // 25 字
+  const longPubName = 'extreme_publish_dir_name_1234'; // 29 字
+  const putProf = await api('/api/user-profile', { method: 'PUT', body: JSON.stringify({ name: longUserName }) });
+  ok('PUT 极长用户昵称成功（20 字节上限）', putProf.status === 200, `status=${putProf.status}`);
+  const longAg = await api('/api/agents', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: '极端长名探针',
+      handle: longHandle,
+      persona: '测试用。',
+      provider_id: 'p_mock',
+      model_id: 'mock-echo',
+    }),
+  });
+  const longAgId = longAg.body.id;
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(path.join(DATA, 'app.db'));
+    const row = db.prepare("SELECT value_plain FROM settings WHERE key = 'files.publish_dirs'").get();
+    const map = row?.value_plain ? JSON.parse(row.value_plain) : {};
+    map[longAgId] = longPubName;
+    db.prepare(
+      "INSERT INTO settings (key, value_plain, value_enc) VALUES ('files.publish_dirs', ?, NULL) ON CONFLICT(key) DO UPDATE SET value_plain = excluded.value_plain",
+    ).run(JSON.stringify(map));
+    db.close();
+  }
+  const longGroup = await api('/api/chats', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'group',
+      title: '极端长名群聊探针',
+      members: [longAgId],
+      rules: { speak_policy: 'pooled', pool_size: 1, gate_mode: 'off', agent_can_pass: true, auto_continue: false, cooldown_seconds: 0 },
+    }),
+  });
+  const longGid = longGroup.body.id;
+  await enqueue([{ text: '收到。' }]);
+  await api(`/api/chats/${longGid}/messages`, { method: 'POST', body: JSON.stringify({ text: '极端骨架探针' }) });
+  const tLong = Date.now();
+  while (Date.now() - tLong < 15000) {
+    const list = await msgs(longGid);
+    if (!list.some((m) => m.status === 'queued' || m.status === 'streaming')) break;
+    await sleep(150);
+  }
+  const longDbg = await api(`/api/chats/${longGid}/debug`);
+  const longText = String(longDbg.body?.lastContext?.staticText ?? '');
+  const longSkel = longDbg.body?.lastContext?.skeletonChars;
+  const longDropped = longDbg.body?.lastContext?.skeletonDropped;
+  ok(
+    '★★ 极端长名群聊输入生效（20 字节昵称 + 25 字 handle + 29 字发布名 + [pass]）',
+    longUserName.length === 20 &&
+      longHandle.length === 25 &&
+      longPubName.length === 29 &&
+      longText.includes(longUserName) &&
+      longText.includes(`@${longHandle}`) &&
+      longText.includes(`shared/agents/${longPubName}/`) &&
+      longText.includes('[pass]'),
+    `len=${longUserName.length}/${longHandle.length}/${longPubName.length}, u=${longText.includes(longUserName)}, h=${longText.includes(`@${longHandle}`)}, p=${longText.includes(`shared/agents/${longPubName}/`)}, pass=${longText.includes('[pass]')}`,
+  );
+  ok(
+    '★★ 极端长名群聊最坏骨架 <= 1220 且 < 1280 且 skeletonDropped === 0',
+    typeof longSkel === 'number' && longSkel <= 1220 && longSkel < 1280 && longDropped === 0,
+    `skeletonChars=${longSkel}, skeletonDropped=${longDropped}`,
+  );
+  await api(`/api/chats/${longGid}`, { method: 'DELETE' });
+  await api('/api/user-profile', { method: 'PUT', body: JSON.stringify({ name: origName }) });
+
+  // 8.3 21 基础工具总字数（buildMemoryTools(CORE_LIMIT_DEFAULTS) + FILE_TOOLS + WEB_TOOLS 的 desc + params）< 2600
+  const baseTools = [...buildMemoryTools(CORE_LIMIT_DEFAULTS), ...FILE_TOOLS, ...WEB_TOOLS];
+  let baseToolChars = 0;
+  for (const t of baseTools) {
+    baseToolChars += (t.description ?? '').length;
+    const props = t.parameters?.properties ?? {};
+    for (const p of Object.values(props)) {
+      if (p && typeof p === 'object' && typeof p.description === 'string') {
+        baseToolChars += p.description.length;
+      }
+    }
+  }
+  ok(
+    '★★ 21 基础工具总字数（desc + params）< 2600',
+    baseTools.length === 21 && baseToolChars < 2600,
+    `count=${baseTools.length}, chars=${baseToolChars}`,
+  );
 }
 
 // ================================================================ 收尾

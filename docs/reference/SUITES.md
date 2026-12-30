@@ -80,7 +80,7 @@
 | v1.2 rethink 字数上限（描述有 2500/1500 / 超限报错不截断 / 原文不动 / 三段各自生效） | 24 | `scripts/accept-memory-rethink.mjs` |
 | v1.2 表情清单可见性（删 LIST_LIMIT 闸 / list_stickers 查全集 / query 过滤 / 提示数字运行时算） | 41 | `scripts/accept-stickers-visible.mjs` |
 | v1.2 memory_grep（字面不融合 / 按 owner 隔离双向对照 / % 与 _ 转义 / memory_search 不变） | 34 | `scripts/accept-memory-grep.mjs` |
-| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 53 | `scripts/accept-memory-rules.mjs` |
+| v0.15.1 记忆规矩（静态段三条 / L3 空着要写一版 / 反思挡过程残渣 / 好洞察照写） | 62 | `scripts/accept-memory-rules.mjs` |
 | v1.7.4 工具调用残渣（纯函数 15 / 前缀与句末标点 / 围栏豁免 / 不重试 / 空正文三态 / 记账照记） | 34 | `scripts/accept-tool-residue.mjs` |
 | v1.7.4 门控说话人（用户名字 / 别人的话 / 自己标我 / 外部带·外部 / 无 ULID / local 不调模型） | 13 | `scripts/accept-gate-speaker.mjs` |
 | v0.17.0 文件编辑（stat / append_file / if_match / **并发只有一个成功** / 审计留痕） | 41 | `scripts/accept-file-edit.mjs` |
@@ -124,7 +124,7 @@
 | v0.21.18 静态兜底穿越 / activeTurns 泄漏 / store 接线 / extra junction 洞 | 18 | `scripts/accept-secfix.mjs` |
 | v0.21.18 合并点两回归（disablePass 留字面量 / 失败占位句不进正文 / L1 人话） | 12 | `scripts/accept-mergefix.mjs` |
 | v0.21.19 记忆层越界（判重不吃 core / replace 三道闸 / 归属 / schema 收口 / 手动补录同口径） | 20 | `scripts/accept-memfix.mjs` |
-| v0.21.20 入口不设防（limit 钳位 / 孤儿游标 / 建群校验 / 表情 blob / 分叉事务） | 25 | `scripts/accept-entryfix.mjs` |
+| v0.21.20 入口不设防（limit 钳位 / 孤儿游标 / 建群校验 / 表情 blob / 分叉事务） | 28 | `scripts/accept-entryfix.mjs` |
 | v0.21.21 评审 D 批（版本号 / core 进 FTS / LIKE 字面 / toAgentDto 单源 / latin1 / 围栏） | 14 | `scripts/accept-dbatch.mjs` |
 | v0.21.12 置顶+分类（ULID 进位 / 三 bug / 双模式 round-trip / 静态 fixture / 边界） | 59 | `scripts/accept-pin-layout.mjs` |
 | v0.21.12 孤儿数据（deleteChat 七表事务 / appendMessage 双校验 / 标哨兵不硬删 / 编排不炸 / clean-orphans 契约） | 48 | `scripts/accept-orphans.mjs` |
@@ -176,5 +176,6 @@
 | v1.20.3 多跳工具循环防抽风熔断、收尾禁工具与思考同轮回传（24 项：纯函数与 4 分类器 / 重复正文与同参连调零副作用熔断 / 切段自洽与终态去重 / 四家 toolChoice:none 与瞬态防偷调硬闸 / openai-compat 双上限思考回传与不可变投影 / 分步双拒 400 状态机） | 31 | `scripts/accept-tool-loop-guard.mjs` |
 | v1.22.0 视频理解全量（28 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune / 404 自愈 / 12MiB 共享墙与四列缓存·日预算·异步 VLM / view_video 与 21 工具基线 / 164 路由·56 设置声明·AST 守卫） | 34 | `scripts/accept-video.mjs` |
 | Windows 桌面壳 | 24 | `scripts/accept-desktop-shell.mjs`（串行） |
+| v1.22.5 红点未读全链路（SQL 过滤·video·零 NULL 传播 / 纯只读 GET·readSnapshotSeq / POST /read 夹紧·真实 lastReadSeq / 6 出口 WS 推送 / 前端 unread.ts 状态机 12 场景与接线） | 37 | `scripts/accept-unread.mjs` |
 
-**合计：169 套 / 5304 项**
+**合计：170 套 / 5353 项**

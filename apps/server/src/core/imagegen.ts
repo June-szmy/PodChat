@@ -18,6 +18,7 @@ import {
 import type { ToolSchema } from '../providers/types.js';
 import { isChatBraked, isChatDeleting, type BrakeEpoch } from './brake-control.js';
 import { emit } from './bus.js';
+import { emitUnread } from './unread-events.js';
 import { readFx, recordCost, toStored, type LedgerEntry } from './cost.js';
 import { acquireImageGenLease, budgetNowMs, queryDailyUsage, readDailyBudgetConfig } from './daily-budget.js';
 import { toMessageDtoForWire } from './dto.js';
@@ -901,6 +902,7 @@ export async function runImageGenTool(
 
   emit({ t: 'message', chatId: ctx.chatId, msg: toMessageDtoForWire(imgMsg)! });
   notifyExtMessageFinalized(imgMsg.id);
+  emitUnread(ctx.chatId);
 
   const rec: GeneratedImageRecord = {
     msgId: imgMsg.id,

@@ -65,6 +65,7 @@ import { ulid } from '../core/ulid.js';
 import { logExtAdmin, payloadFingerprint, findRecentChatCreate } from '../core/extaudit.js';
 import { adminGate, chatStats, findExternalNote } from '../core/extadmin.js';
 import { broadcast } from './ws.js';
+import { emitUnread } from '../core/unread-events.js';
 import {
   EXT_READ_KINDS,
   extCountMessages,
@@ -945,6 +946,7 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     broadcast({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
     broadcast({ t: 'chats_changed' });
     notifyExtMessageFinalized(msg.id);
+    emitUnread(chat.id);
 
     // ⑤ 入场视觉联动 + 起轮（claim 的所有权交给 startRoundFromMessage → runRound 的 finally）
     const hasImage = (fresh.body?.attachments ?? []).some((att) => (att.mime ?? '').startsWith('image/'));
@@ -1413,7 +1415,10 @@ export function registerExtRoutes(app: FastifyInstance, deps: { version: string 
     });
 
     const fresh = getMessage(msg.id);
-    if (fresh) broadcast({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
+    if (fresh) {
+      broadcast({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fresh)! });
+      emitUnread(chat.id);
+    }
     return { ok: true, messageId: msg.id, sessionId: session.id, deduped: false };
   });
 

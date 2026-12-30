@@ -272,7 +272,7 @@ console.log('\n--- ⑦ 标为已读：maxSeq + 路由先校验 chat 存在（别
   const iRoute = src.indexOf("'/api/chats/:id/read'");
   const seg = iRoute >= 0 ? src.slice(iRoute, iRoute + 1200) : '';
   ok('★ 路由存在（POST /api/chats/:id/read）', iRoute >= 0, '');
-  ok('★★ 先校验 getChat 再 setCursor（顺序反了就又造孤儿）', seg.includes('getChat(') && seg.indexOf('getChat(') < seg.indexOf('setCursor('), `getChat@${seg.indexOf('getChat(')} / setCursor@${seg.indexOf('setCursor(')}`);
+  ok('★★ 先校验 getChat 再 advanceCursor（顺序反了就又造孤儿）', seg.includes('getChat(') && seg.includes('advanceCursor(') && seg.indexOf('getChat(') < seg.indexOf('advanceCursor('), `getChat@${seg.indexOf('getChat(')} / advanceCursor@${seg.indexOf('advanceCursor(')}`);
   ok('★★ 不存在/已删的 chat 直接 404（不写 cursors）', /reply\.code\(404\)/.test(seg), '');
 }
 

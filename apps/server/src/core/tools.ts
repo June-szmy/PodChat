@@ -33,13 +33,13 @@ function buildRethinkTool(limits: CoreLimits): ToolSchema {
   let description: string;
   if (relOn && rulesOn) {
     blockEnum = ['relation', 'rules'];
-    description = `整块重写 L3 核心块（非追加）：relation（关系沉淀：动态称呼/约定/梗/雷区，上限 ${limits.relation} 字）与 rules（纠偏守则：被明确纠正后的长期行为约束，上限 ${limits.rules} 字）。勿复述人设或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
+    description = `整块重写 L3 核心块（非追加）：relation（关系沉淀：动态称呼/约定/梗/雷区，上限 ${limits.relation} 字）与 rules（纠偏守则：被明确纠正后的长期行为约束，上限 ${limits.rules} 字）。沉淀出长期默契、被纠偏或发现旧 L3 与新事实出入时主动更新，没实质变化/一次性闲聊别改，改写时保留未变条目；严禁复述人设、系统提示词或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
   } else if (relOn) {
     blockEnum = ['relation'];
-    description = `整块重写 L3 核心块（非追加）：仅 relation 启用（关系沉淀：动态称呼/约定/梗/雷区，上限 ${limits.relation} 字）；rules 已禁用（上限为 0）。勿复述人设或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
+    description = `整块重写 L3 核心块（非追加）：仅 relation 启用（关系沉淀：动态称呼/约定/梗/雷区，上限 ${limits.relation} 字）；rules 已禁用（上限为 0）。沉淀出长期默契或旧 L3 与新事实出入时主动更新，没实质变化/一次性闲聊别改，改写时保留未变条目；严禁复述人设、系统提示词或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
   } else if (rulesOn) {
     blockEnum = ['rules'];
-    description = `整块重写 L3 核心块（非追加）：仅 rules 启用（纠偏守则：被明确纠正后的长期行为约束，上限 ${limits.rules} 字）；relation 已禁用（上限为 0）。勿复述人设或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
+    description = `整块重写 L3 核心块（非追加）：仅 rules 启用（纠偏守则：被明确纠正后的长期行为约束，上限 ${limits.rules} 字）；relation 已禁用（上限为 0）。被纠偏或旧 L3 与新事实出入时主动更新，没实质变化/一次性闲聊别改，改写时保留未变条目；严禁复述人设、系统提示词或用户资料卡；超限直接整块报错（不是截断），请压回限内再写。`;
   } else {
     blockEnum = ['relation', 'rules'];
     description = '当前 L3 核心块（relation / rules）均已禁用（上限为 0），本工具暂不可写入。';
@@ -105,7 +105,7 @@ export function buildMemoryTools(limits: CoreLimits = readCoreLimits()): ToolSch
     },
     {
       name: 'memory_replace',
-      description: '改写已有记忆（保留版本链），用于用户纠正过的说法；支持完整 id 或 8 位短 id。',
+      description: '改写已有 L2 记忆（保留版本链），用于用户纠正或发现旧记忆与新事实出入时修正旧条；支持完整 id 或 8 位短 id。',
       parameters: {
         type: 'object',
         properties: {

@@ -19,6 +19,17 @@ import { previewOfMessage } from './chatpreview.ts';
 import { applyTheme } from './theme.ts';
 import { refreshStickers } from './stickers.ts';
 import { RAIL_OPEN_KEY, parseRailOpen, serializeRailOpen, type RailContent, type RailTab } from './rail.ts';
+import {
+  createUnreadController,
+  isChatActivelyViewed,
+  isViewingLatestSegment,
+  maxDeliveredSeq,
+  resolveLoadReadTargetSeq,
+  toDocVisibility,
+  type ActiveViewCtx,
+  type DocVisibility,
+  type UnreadController,
+} from './unread.ts';
 
 /**
  * ★ 2026-12-01（六月）：消息级提示的「本地隐藏」。
@@ -126,8 +137,15 @@ interface State {
   lanAuthRequired: boolean;
   /** 正在引用哪条消息（composer 里显示灰条，发出去带 replyTo） */
   replyTo: string | null;
-  /** 未读红点：chatId → 条数 */
+  /** 未读红点：chatId → 条数（数据层恒存服务端权威计数） */
   unread: Record<string, number>;
+  /** 移动端是否位于会话详情屏（桌面宽屏默认 true） */
+  mobileInChat: boolean;
+  /** 消息列表是否贴底（由 MessageList.tsx stickToBottom 同步） */
+  isAtBottom: boolean;
+  setMobileInChat: (v: boolean) => void;
+  setIsAtBottom: (v: boolean) => void;
+  onVisibilityChange: (visibility: DocVisibility) => void;
   ws: { send: (m: unknown) => void; close: () => void; isOpen: () => boolean } | null;
 
   /**
@@ -287,6 +305,26 @@ export function reconcileActiveChatOnBootstrap(
   };
 }
 
+function currentDocVisibility(): DocVisibility {
+  if (typeof document === 'undefined') return 'visible';
+  return toDocVisibility(document.visibilityState);
+}
+
+function buildViewCtx(
+  s: Pick<State, 'activeChatId' | 'mobileInChat' | 'sessionFilter' | 'sessions' | 'isAtBottom'>,
+  chatId: string,
+  docVisibility: DocVisibility = currentDocVisibility(),
+): ActiveViewCtx {
+  return {
+    activeChatId: s.activeChatId,
+    chatId,
+    mobileInChat: s.mobileInChat,
+    docVisibility,
+    viewingLatestSegment: isViewingLatestSegment(s.sessionFilter, s.sessions),
+    isAtBottom: s.isAtBottom,
+  };
+}
+
 let booting = false;
 let messagesReqId = 0;
 const sessionsReqSeq = new Map<string, number>();
@@ -294,11 +332,17 @@ let inFlightWsMsgs = new Map<string, Message>();
 const countedWsMsgIds = new Set<string>();
 
 export const useStore = create<State>((set, get) => {
+  const unreadCtrl = createUnreadController({
+    sendMarkRead: (chatId, seq) => api.markRead(chatId, { seq }),
+    getViewCtx: (chatId) => buildViewCtx(get(), chatId),
+    onUnreadChange: (nextUnread) => set({ unread: nextUnread }),
+  });
+
   async function fetchMessagesForView(
     chatId: string,
     targetFilter: SessionFilter,
     opts?: { refreshSessions?: boolean },
-  ): Promise<void> {
+  ): Promise<{ messages: Message[]; readSnapshotSeq?: number } | null> {
     const reqId = ++messagesReqId;
     inFlightWsMsgs.clear();
     set({ loading: true });
@@ -322,6 +366,7 @@ export const useStore = create<State>((set, get) => {
         ...(targetSid ? { session: targetSid } : {}),
         ...(isArchivedView ? { read: 0 } : {}),
       });
+      let appliedMessages: Message[] | null = null;
       set((s) => {
         if (s.activeChatId !== chatId) return {};
         if (reqId !== messagesReqId) return {};
@@ -331,8 +376,9 @@ export const useStore = create<State>((set, get) => {
           if (m.chatId === chatId && matchesSessionFilter(m, nextFilter)) extras.push(m);
         }
         inFlightWsMsgs.clear();
+        appliedMessages = mergeMessagesById(r.messages, extras);
         return {
-          messages: mergeMessagesById(r.messages, extras),
+          messages: appliedMessages,
           messagesHasMore: Boolean(r.hasMore),
           sessions,
           sessionFilter: nextFilter,
@@ -340,14 +386,17 @@ export const useStore = create<State>((set, get) => {
           loadingMore: false,
         };
       });
+      if (!appliedMessages) return null;
+      return { messages: appliedMessages, readSnapshotSeq: r.readSnapshotSeq };
     } catch (e) {
-      if (get().activeChatId !== chatId || reqId !== messagesReqId) return;
+      if (get().activeChatId !== chatId || reqId !== messagesReqId) return null;
       if ((e as Error & { lanAuth?: boolean }).lanAuth) {
         set({ lanAuthRequired: true, loading: false, loadingMore: false });
-        return;
+        return null;
       }
       get().setError((e as Error).message);
       set({ loading: false, loadingMore: false });
+      return null;
     }
   }
 
@@ -387,6 +436,8 @@ export const useStore = create<State>((set, get) => {
   lanAuthRequired: false,
   replyTo: null,
   unread: {},
+  mobileInChat: true,
+  isAtBottom: true,
   ws: null,
   preview: null,
   filesOpen: false,
@@ -445,7 +496,7 @@ export const useStore = create<State>((set, get) => {
        */
       const cur = get().ws;
       if (!cur || !cur.isOpen()) {
-        const ws = connectWs((ev) => handleWs(ev, set, get), {
+        const ws = connectWs((ev) => handleWs(ev, set, get, unreadCtrl), {
           /**
            * ★ v0.10.1：断线重连成功后**把漏掉的补回来**。
            *
@@ -567,9 +618,12 @@ export const useStore = create<State>((set, get) => {
   },
 
   async selectChat(id) {
+    // 切走前一律 cancel 挂起中的防抖标读，绝不补发
+    unreadCtrl.cancelPendingMarkRead();
     countedWsMsgIds.clear();
     set({
       activeChatId: id,
+      isAtBottom: true,
       messages: [],
       messagesHasMore: false,
       loadingMore: false,
@@ -589,16 +643,15 @@ export const useStore = create<State>((set, get) => {
       replyTo: null,
     });
     await get().loadMessages(id);
-    // 打开会话即视为已读
-    set((s) => {
-      const next = { ...s.unread };
-      delete next[id];
-      return { unread: next };
-    });
   },
 
   async loadMessages(chatId) {
-    await fetchMessagesForView(chatId, get().sessionFilter, { refreshSessions: true });
+    const loaded = await fetchMessagesForView(chatId, get().sessionFilter, { refreshSessions: true });
+    if (!loaded) return;
+    const targetSeq = resolveLoadReadTargetSeq(loaded.messages, loaded.readSnapshotSeq);
+    if (targetSeq > 0) {
+      void unreadCtrl.scheduleAutoMarkRead(chatId, targetSeq, 0);
+    }
   },
 
   async loadMoreMessages() {
@@ -636,6 +689,7 @@ export const useStore = create<State>((set, get) => {
 
   setSessionFilter(sessionId) {
     // ★ 三态：`'all'` = 用户明确要看全部（之后不会被自动填回去）；`null` 也当「全部」
+    unreadCtrl.cancelPendingMarkRead();
     const chatId = get().activeChatId;
     const { sessions, anchorWarned } = get();
     const meta = sessionId ? sessions.find((s) => s.id === sessionId) : null;
@@ -643,6 +697,7 @@ export const useStore = create<State>((set, get) => {
       sessionId && meta && meta.status === 'active' && shouldWarnAnchorTail(meta) && !anchorWarned.has(sessionId),
     );
     const nextWarned = needWarn && sessionId ? new Set(anchorWarned).add(sessionId) : anchorWarned;
+    const nextFilter: SessionFilter = sessionId ? { sessionId } : 'all';
     set((s) => ({
       sessionFilter: sessionId ? { sessionId } : 'all',
       focusSessionId: sessionId ?? null,
@@ -651,7 +706,13 @@ export const useStore = create<State>((set, get) => {
       anchorWarned: nextWarned,
       anchorHint: needWarn && meta ? anchorTailHint(meta) : sessionId ? s.anchorHint : '',
     }));
-    if (chatId) void fetchMessagesForView(chatId, sessionId ? { sessionId } : 'all');
+    if (chatId) {
+      void fetchMessagesForView(chatId, nextFilter).then((loaded) => {
+        if (!loaded) return;
+        const targetSeq = resolveLoadReadTargetSeq(loaded.messages, loaded.readSnapshotSeq);
+        if (targetSeq > 0) void unreadCtrl.scheduleAutoMarkRead(chatId, targetSeq, 0);
+      });
+    }
   },
 
   async refreshSessionsAndReconcile(chatId, opts) {
@@ -987,12 +1048,57 @@ export const useStore = create<State>((set, get) => {
     set({ composerInject: { text, n: (get().composerInject?.n ?? 0) + 1 } });
   },
 
+  setMobileInChat(v) {
+    const prev = get().mobileInChat;
+    if (prev === v) return;
+    set({ mobileInChat: v });
+    if (!v) {
+      unreadCtrl.cancelPendingMarkRead();
+      return;
+    }
+    const active = get().activeChatId;
+    if (!active) return;
+    if (isChatActivelyViewed(buildViewCtx(get(), active))) {
+      const seq = maxDeliveredSeq(get().messages);
+      if (seq > 0) void unreadCtrl.scheduleAutoMarkRead(active, seq);
+    }
+  },
+
+  setIsAtBottom(v) {
+    const prev = get().isAtBottom;
+    if (prev === v) return;
+    set({ isAtBottom: v });
+    if (!v) {
+      unreadCtrl.cancelPendingMarkRead();
+      return;
+    }
+    const active = get().activeChatId;
+    if (!active) return;
+    if (isChatActivelyViewed(buildViewCtx(get(), active))) {
+      const seq = maxDeliveredSeq(get().messages);
+      if (seq > 0) void unreadCtrl.scheduleAutoMarkRead(active, seq);
+    }
+  },
+
+  onVisibilityChange(visibility) {
+    if (visibility !== 'visible') {
+      unreadCtrl.cancelPendingMarkRead();
+      return;
+    }
+    void get().loadUnread();
+    const active = get().activeChatId;
+    if (!active) return;
+    if (isChatActivelyViewed(buildViewCtx(get(), active, 'visible'))) {
+      const seq = maxDeliveredSeq(get().messages);
+      if (seq > 0) void unreadCtrl.scheduleAutoMarkRead(active, seq);
+    }
+  },
+
   async loadUnread() {
+    const token = unreadCtrl.beginLoadUnread();
     try {
       const r = await api.unread();
-      const map: Record<string, number> = {};
-      for (const it of r.chats) map[it.chatId] = it.count;
-      set({ unread: map });
+      unreadCtrl.applyLoadUnreadSnapshot(token, r.chats ?? []);
     } catch {
       /* 未读拉不到不影响主干 */
     }
@@ -1075,7 +1181,12 @@ export const useStore = create<State>((set, get) => {
   };
 });
 
-function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | ((s: State) => Partial<State>)) => void, get: () => State): void {
+function handleWs(
+  ev: Record<string, unknown>,
+  set: (partial: Partial<State> | ((s: State) => Partial<State>)) => void,
+  get: () => State,
+  unreadCtrl: UnreadController,
+): void {
   const t = ev.t as string;
   const chatId = ev.chatId as string | undefined;
   const active = get().activeChatId;
@@ -1136,6 +1247,10 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
           sessions: idx >= 0 ? s.sessions : bumpSessionCount(s.sessions),
         };
       });
+      if (active && isChatActivelyViewed(buildViewCtx(get(), active))) {
+        const seq = maxDeliveredSeq(get().messages);
+        if (seq > 0) void unreadCtrl.scheduleAutoMarkRead(active, seq, 300);
+      }
       break;
     }
     case 'message_status': {
@@ -1156,6 +1271,10 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
       set((s) => ({
         messages: s.messages.map((m) => (m.id === msgId ? { ...m, status } : m)),
       }));
+      if (active && isChatActivelyViewed(buildViewCtx(get(), active))) {
+        const seq = maxDeliveredSeq(get().messages);
+        if (seq > 0) void unreadCtrl.scheduleAutoMarkRead(active, seq, 300);
+      }
       break;
     }
     case 'stream': {
@@ -1194,6 +1313,10 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
           ),
         };
       });
+      if (active && isChatActivelyViewed(buildViewCtx(get(), active))) {
+        const seq = maxDeliveredSeq(get().messages);
+        if (seq > 0) void unreadCtrl.scheduleAutoMarkRead(active, seq, 300);
+      }
       break;
     }
     case 'queue': {
@@ -1272,7 +1395,7 @@ function handleWs(ev: Record<string, unknown>, set: (partial: Partial<State> | (
     case 'unread': {
       const cid = ev.chatId as string;
       const count = Number(ev.count ?? 0);
-      if (cid && cid !== active) set((s) => ({ unread: { ...s.unread, [cid]: count } }));
+      if (cid) unreadCtrl.onWsUnread(cid, count);
       break;
     }
     case 'turn_continue': {

@@ -6,6 +6,7 @@ import { adapterFor, adapterSupportsImage, capabilitiesFor, providerConfig } fro
 import { appendSystemDynamic, updateSystemDynamic } from '../providers/types.js';
 import type { ProviderError, StreamChunk, ToolSchema } from '../providers/types.js';
 import { emit } from './bus.js';
+import { emitUnread } from './unread-events.js';
 import { notifyExtMessageFinalized } from './ext-events.js';
 import { assemble, outOfContextPlaceholder } from './context.js';
 import type { AssembledContext } from './context.js';
@@ -969,6 +970,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
         if (fileMsgId) {
           emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fileMsgId)! });
           notifyExtMessageFinalized(fileMsgId.id);
+          emitUnread(chat.id);
         }
       } catch {
         /* 发卡片失败不影响「全文已落盘」这件事 */

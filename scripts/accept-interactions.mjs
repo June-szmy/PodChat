@@ -243,8 +243,8 @@ async function main() {
   const before = (unread.body.chats ?? []).find((c) => c.chatId === chatId)?.count ?? 0;
   ok('未读接口可用（返回结构对）', Array.isArray(unread.body.chats), `本会话未读 ${before}`);
 
-  // 读完（GET messages 会推进读游标）→ 再发一条 → 应该出现未读
-  await msgs(chatId);
+  // 显式标已读 → 再发一条 → 应该出现未读
+  await api(`/api/chats/${chatId}/read`, { method: 'POST' });
   const beforeRead = await api('/api/unread');
   void beforeRead;
   const extra = await api(`/api/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text: '这条之后应该有未读' }) });
@@ -252,10 +252,10 @@ async function main() {
   unread = await api('/api/unread');
   const afterCount = (unread.body.chats ?? []).find((c) => c.chatId === chatId)?.count ?? 0;
   ok('★ agent 回复后未读数 > 0（轮询走 read=0 不误清零）', afterCount > 0, `未读 ${afterCount}`);
-  await msgs(chatId); // 读掉
+  await api(`/api/chats/${chatId}/read`, { method: 'POST' }); // 显式标已读
   unread = await api('/api/unread');
   const cleared = (unread.body.chats ?? []).find((c) => c.chatId === chatId)?.count ?? 0;
-  ok('★ 打开会话后未读清零', cleared === 0, `未读 ${cleared}`);
+  ok('★ 标为已读后未读清零', cleared === 0, `未读 ${cleared}`);
 
   const flags = await api(`/api/chats/${chatId}/flags`, { method: 'PUT', body: JSON.stringify({ pinned: true, muted: true }) });
   ok('★ 置顶/免打扰能存', flags.status === 200 && flags.body.flags?.pinned === true && flags.body.flags?.muted === true, JSON.stringify(flags.body.flags));

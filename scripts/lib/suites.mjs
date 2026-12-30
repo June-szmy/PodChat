@@ -267,6 +267,8 @@ export const SUITES = [
   { name: 'v1.22.0 视频理解全量（28 项：schema v16 与 supports_video / 4 档真值表与预检 / 36MiB 流式上传与魔数状态机 / Range 206·416 播放 / Gemini 原生直传与 Files API 46h 单飞+prune / 404 自愈 / 12MiB 共享墙与四列缓存·日预算·异步 VLM / view_video 与 21 工具基线 / 164 路由·56 设置声明·AST 守卫）', file: 'scripts/accept-video.mjs', tsx: true },
   // ★ 2026-12-30 Windows 桌面壳（Tauri 薄壳）验收：按 DESIGN §5.1 的 A/B/C/D 四组 24 项
   { name: 'Windows 桌面壳', file: 'scripts/accept-desktop-shell.mjs', tsx: false },
+  // ★ v1.22.5 红点未读全链路修复（后端 U-01~U-10·U-13 + 前端纯状态机 U-11~U-12 12 场景与接线）
+  { name: 'v1.22.5 红点未读全链路（SQL 过滤·video·零 NULL 传播 / 纯只读 GET·readSnapshotSeq / POST /read 夹紧·真实 lastReadSeq / 6 出口 WS 推送 / 前端 unread.ts 状态机 12 场景与接线）', file: 'scripts/accept-unread.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

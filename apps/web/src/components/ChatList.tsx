@@ -12,6 +12,7 @@ import { deleteConfirmTransition, INITIAL_DELETE_CONFIRM_STATE } from '../lib/se
 import { buildChatList, initialCollapsed, sortChats, toChatItems } from '../lib/chatgroups.ts';
 import { chatDisplayName, dmPartner } from '../lib/chatname.ts';
 import { badgeTone, chatActions } from '../lib/chatActions.ts';
+import { isViewingLatestSegment, toDocVisibility, visibleUnreadCount } from '../lib/unread.ts';
 import type { Chat } from '../lib/types.ts';
 import styles from './ChatList.module.css';
 
@@ -40,6 +41,10 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
   const messages = useStore((s) => s.messages);
   const streamings = useStore((s) => s.streaming);
   const unread = useStore((s) => s.unread);
+  const mobileInChat = useStore((s) => s.mobileInChat);
+  const isAtBottom = useStore((s) => s.isAtBottom);
+  const sessionFilter = useStore((s) => s.sessionFilter);
+  const sessions = useStore((s) => s.sessions);
   const me = useStore((s) => s.me);
 
   const [q, setQ] = useState('');
@@ -243,9 +248,27 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
     return who ? `${who}：${lm.text}` : lm.text;
   }
 
+  const viewingLatestSegment = useMemo(
+    () => isViewingLatestSegment(sessionFilter, sessions),
+    [sessionFilter, sessions],
+  );
+  const docVisibility = toDocVisibility(typeof document === 'undefined' ? 'visible' : document.visibilityState);
+
+  /** 渲染层未读展示计数（当前可见底部态隐藏，切走/离底立即可见恢复） */
+  function unreadOf(chatId: string): number {
+    return visibleUnreadCount(unread, {
+      activeChatId,
+      chatId,
+      mobileInChat,
+      docVisibility,
+      viewingLatestSegment,
+      isAtBottom,
+    });
+  }
+
   /** 一组的未读数（折叠起来也要能看到「里面有 3 条没读」） */
   function groupUnread(items: { chat: Chat }[]): number {
-    return items.reduce((n, i) => n + (unread[i.chat.id] ?? 0), 0);
+    return items.reduce((n, i) => n + unreadOf(i.chat.id), 0);
   }
 
   /**
@@ -436,14 +459,17 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
                         <div className={styles.row2}>
                           <span className={styles.preview}>{previewOfChat(chat)}</span>
                           {/* 未读红点（DESIGN §10.3）；★ 免打扰 → 灰点，但**计数照旧** */}
-                          {unread[chat.id] ? (
-                            <span
-                              className={`${styles.badge} ${badgeTone(chat) === 'muted' ? styles.badgeMuted : ''}`}
-                              title={badgeTone(chat) === 'muted' ? `已免打扰（${unread[chat.id]} 条未读）` : `${unread[chat.id]} 条未读`}
-                            >
-                              {unread[chat.id] > 99 ? '99+' : unread[chat.id]}
-                            </span>
-                          ) : null}
+                          {(() => {
+                            const count = unreadOf(chat.id);
+                            return count > 0 ? (
+                              <span
+                                className={`${styles.badge} ${badgeTone(chat) === 'muted' ? styles.badgeMuted : ''}`}
+                                title={badgeTone(chat) === 'muted' ? `已免打扰（${count} 条未读）` : `${count} 条未读`}
+                              >
+                                {count > 99 ? '99+' : count}
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
                       </div>
                     </button>

@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.4**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.5**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
-> by 知鱼 · 2026-12-30（沿用知理整理版）
+> by 知鱼 · 2026-12-31（沿用知理整理版）
+
+## v1.22.5 · 2026-12-31
+
+L3 记忆提示词增强与红点未读全链路修复（by 知鱼；经群 `01MB41R362R3JCHZ18NVD7DBS8` 小咪 / 小嘎 / 小白 5 轮评审 + 1 次单独 `@GPT` 复核全员 3/3 明确答「能」，六月 2026-12-31 02:23 按默认拍板 `D1=B`、`D2~D6=A` 开工；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖）：① `core/context.ts`、`core/memory.ts`、`core/tools.ts` 与 `docs/reference/TOOL-PROMPTS.md` 联动更新——`memoryRules` 扩至 448 字，补齐主动对照已有 L3、防震荡与保留未变条目护栏、「以新为准（仅认用户原话与工具实测，未核实/【某人】说法不算）」冲突裁决并顺手修正/删旧、严禁复述已有系统提示词（人设/说话约束）与资料卡，`memory_policy.enabled === false` 时 `buildStatic` 同步跳过 `memoryRules` 与 `<memory_blocks>`（极端群聊最坏骨架 `1,215 / 1,280`、`skeletonDropped = 0`，21 基础工具 `2,233 < 2,600`），`searchSegment` 保留「只有不带括号的是原话」并补冲突提醒，`CORE_BLOCKS` 与 `memory_rethink`/`memory_replace` 描述同步更新；② 红点未读后端（`core/repo.ts`、`core/unread-events.ts`、`api/routes/chats.ts`、`core/turn-finalize.ts`、`core/imagegen.ts`、`core/turn/tool-loop.ts`、`core/turn.ts`、`api/ext.ts`）抽取唯一 `HUMAN_UNREAD_KINDS`（含 `video`）与 `UNREAD_DELIVERED_WHERE_SQL`（`CASE WHEN json_valid(body_json) THEN COALESCE(...) ELSE 0 END` 防 SQL 三值逻辑 `NULL` 误滤正常 `aborted` 半截正文及畸形 JSON 报错），彻底取消 `GET /messages` 隐式推游标并在同 tick 返回只读 `readSnapshotSeq`，`POST /read` 支持可选 `{ seq }` + 单调 `advanceCursor` + `humanReadCapSeq` 流式夹紧并返回真实 `{ ok: true, lastReadSeq, unread }`，全 6 类出口提交后统一 `emitUnread(chatId)` 推送 `{ t: 'unread', chatId, count }`（`POST /read` 收敛为仅发 `unread`，不再滥发 `chats_changed`）；③ 红点未读前端新增零 DOM 纯状态机 `apps/web/src/lib/unread.ts`（接入 `api.ts`、`store.ts`、`MessageList.tsx`、`ChatList.tsx`、`App.tsx`），落地 5 维 `isChatActivelyViewed`（含归档/旧段、非底部回翻、移动端退回列表、后台标签页）、自动标已读 100% 传 `{ seq }` 且发送前实时守卫（切走/隐藏 cancel 不补发）、数据层恒存服务端权威计数 + 渲染层 `visibleUnreadCount` 隐藏当前可见底部态、HTTP 回包仅更新 `ackedSeq`（防 HTTP/WS 乱序）、`loadUnreadGen` + `unreadEpoch` 防双快照倒序与旧快照覆写新 WS 以及 `visibilitychange` 切回前台补刷。验收基线 **170 套 / 5,353 项**全绿（净增 **+1 套 / +49 项**：新增 `accept-unread` 37 项、`accept-memory-rules` 53→62/+9、`accept-entryfix` 25→28/+3 并修复原 `/api/unread` 数组按字符串键索引假绿；同步 `accept-orphans`、`accept-interactions`、`accept-v1131-fixes`、`accept-summary` 与 `CONFIG.md`），本机 `127.0.0.1:2333` 已重打 `dist` 重启并复验通过（`version=1.22.5`, `schema=16`, `locked=false`）。
 
 ## v1.22.4 · 2026-12-30
 

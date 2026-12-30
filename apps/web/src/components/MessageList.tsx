@@ -12,6 +12,7 @@ import { ToolCallCard } from './ToolCallCard.tsx';
 import { useStore } from '../lib/store.ts';
 import { assembleView } from '../lib/timeline.ts';
 import { groupToolCalls } from '../lib/toolcards.ts';
+import { isScrollAtBottom } from '../lib/unread.ts';
 import type { Segment } from '../lib/timeline.ts';
 import type { Message } from '../lib/types.ts';
 import styles from './MessageList.module.css';
@@ -63,6 +64,7 @@ function groupByDay(list: Message[]): { day: string; label: string; items: Messa
 }
 
 export function MessageList() {
+  const activeChatId = useStore((s) => s.activeChatId);
   const messages = useStore((s) => s.messages);
   const sessions = useStore((s) => s.sessions);
   const sessionFilter = useStore((s) => s.sessionFilter);
@@ -95,6 +97,11 @@ export function MessageList() {
     [view],
   );
 
+  // 切换会话时本地贴底 ref 与 store.isAtBottom 同步复位
+  useEffect(() => {
+    stickToBottom.current = true;
+  }, [activeChatId]);
+
   // 流式期间保持贴底（焦点跳转优先）
   useEffect(() => {
     const el = scrollRef.current;
@@ -109,6 +116,7 @@ export function MessageList() {
     if (!el) return;
     lastFocus.current = focusSessionId;
     stickToBottom.current = false;
+    useStore.getState().setIsAtBottom(false);
     el.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [focusSessionId, view]);
 
@@ -116,6 +124,7 @@ export function MessageList() {
   useEffect(() => {
     if (scrollToBottomSeq <= 0) return;
     stickToBottom.current = true;
+    useStore.getState().setIsAtBottom(true);
     const scrollToEnd = () => {
       const el = scrollRef.current;
       if (el) el.scrollTop = el.scrollHeight;
@@ -128,7 +137,9 @@ export function MessageList() {
   function onScroll() {
     const el = scrollRef.current;
     if (!el) return;
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    const atBottom = isScrollAtBottom(el.scrollHeight, el.scrollTop, el.clientHeight);
+    stickToBottom.current = atBottom;
+    useStore.getState().setIsAtBottom(atBottom);
   }
 
   const typingNames = Object.entries(typing)
