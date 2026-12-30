@@ -31,6 +31,11 @@ node_modules/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/schemas/
 
+# 源码目录自用的本地桌面入口（D:\PodChat 双击 PodChat.exe 用；不入库；正式包由 pack-portable --desktop 产出）
+/PodChat.exe
+/node.exe
+/launcher.mjs
+
 scripts.bak/
 
 todo/
