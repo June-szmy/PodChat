@@ -271,6 +271,8 @@ export const SUITES = [
   { name: 'v1.22.5 红点未读全链路（SQL 过滤·video·零 NULL 传播 / 纯只读 GET·readSnapshotSeq / POST /read 夹紧·真实 lastReadSeq / 6 出口 WS 推送 / 前端 unread.ts 状态机 12 场景与接线）', file: 'scripts/accept-unread.mjs', tsx: true },
   // ★ v1.22.6 UX 修复四件（#3a GIF/JPEG 缩略图 200 / #1 生图模型下拉刷新 / #4 顶栏 3 按钮小图标 / #9 发文件·生图·长回复兜底气泡归位）（by 知鱼）
   { name: 'v1.22.6 UX 修复（#3a GIF/JPEG 缩略图 200 / #1 生图模型 datalist 与刷新竞态护栏 / #4 顶栏 3 图标与 a11y / #9 气泡归位·跨午夜·去重·toolcards·导出·DTO·写点守卫）', file: 'scripts/accept-v1226-ux-fixes.mjs', tsx: true },
+  // ★ v1.22.7 群聊节奏与规则简化（#5 菜单快捷讨论轮数 / #6 多轮讨论进度提示 / #7 群规则预设与折叠高级微调 / D2 顶栏跳转 / D5 工具卡快捷切换）（by 知鱼）
+  { name: 'v1.22.7 群聊节奏与规则（#5 快捷轮数与并发全序守卫 / #6 讨论进度零破坏缓存与多子轮抓包 / #7 预设与跨目标脏键守卫 / D2·D5 源码接线）', file: 'scripts/accept-v1227-group-rhythm.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**
