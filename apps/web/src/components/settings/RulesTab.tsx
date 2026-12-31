@@ -73,7 +73,7 @@ export function RulesTab() {
     void api.globalRules().then((r) => setGlobalRules(r.rules)).catch(() => setGlobalRules(null));
   }, []);
 
-  if (!chat) return <p className={styles.note}>还没有群聊。群规则只对群聊生效，先去「会话」页建一个群。</p>;
+  if (!chat) return <p className={styles.note}>还没有群聊。群规则只对群聊生效，先去「会话与表情」页建一个群。</p>;
   if (!rules) return <p className={styles.note}>全局规则加载中…</p>;
 
   const isInherit = !editingGlobal && (chatRulesState?.rules_mode ?? 'custom') === 'inherit';

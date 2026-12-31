@@ -58,7 +58,7 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
    *   「里面只有你作废的会话，而真正归档的会话还在会话里」就是这个。
    *
    *   库里有**两套 archived**：
-   *     · `chats.archived`   —— 整个会话被归档（`设置 → 会话 → 归档`、聊天页「···→归档」）。
+   *     · `chats.archived`   —— 整个会话被归档（`设置 → 会话与表情 → 归档`、聊天页「···→归档」）。
    *       它的左栏条目本来就该消失，这个文件夹是它唯一的家，之前却没列出来 → 钻不回去。
    *     · `sessions.status`  —— **会话段**被归档（`新会话` / `分叉` 会把旧段归档）。
    *       它**不是**「整个会话归档」：聊天记录还在时间线上（往上滚看得到），左栏条目也该留着。
@@ -543,7 +543,7 @@ export function ChatList({ onOpenSettings, onOpenChat }: { onOpenSettings: () =>
             </div>
             {archiveBusy && <p className={styles.modalNote}>读取中…</p>}
             {!archiveBusy && archived.length === 0 && archivedSessions.length === 0 && (
-              <p className={styles.modalNote}>还没有归档的东西。归档入口：聊天页「··· → 归档这个会话」，或 设置 → 会话。</p>
+              <p className={styles.modalNote}>还没有归档的东西。归档入口：聊天页「··· → 归档这个会话」，或 设置 → 会话与表情。</p>
             )}
 
             {/* ① 整个会话被归档了（左栏里看不到，这里是它唯一的家） */}

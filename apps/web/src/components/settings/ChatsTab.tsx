@@ -109,7 +109,7 @@ export function ChatsTab() {
                 </button>
               );
             })}
-            {selectable.length === 0 && <p className={styles.note}>还没有 agent，先去 Agent 页建一个。</p>}
+            {selectable.length === 0 && <p className={styles.note}>还没有 agent，先去「Agent 与记忆」页建一个。</p>}
           </div>
         </div>
         <div className={styles.row2}>

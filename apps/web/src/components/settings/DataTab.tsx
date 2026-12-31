@@ -18,8 +18,7 @@ export function DataTab() {
   const chat = useStore((s) => s.chatOf(activeChatId ?? ''));
   const [msg, setMsg] = useState('');
   const [sessions, setSessions] = useState<{ id: string; title: string; status: string; started_at: number; summary: string | null }[]>([]);
-  /** ★ 2026-12-01：自动摘要全局开关 + 手动摘要 */
-  const [summaryAuto, setSummaryAuto] = useState<boolean | null>(null);
+  /** ★ 手动单段立即摘要 */
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryMsg, setSummaryMsg] = useState('');
 
@@ -27,44 +26,6 @@ export function DataTab() {
     if (!activeChatId) return;
     void api.sessions(activeChatId).then(setSessions).catch(() => setSessions([]));
   }, [activeChatId]);
-
-  useEffect(() => {
-    void api
-      .summaryAuto()
-      .then((r) => setSummaryAuto(r.enabled))
-      .catch(() => setSummaryAuto(null));
-  }, []);
-
-  async function toggleSummaryAuto(v: boolean): Promise<void> {
-    setSummaryBusy(true);
-    setSummaryMsg('');
-    try {
-      const r = await api.setSummaryAuto(v);
-      setSummaryAuto(r.enabled);
-      setSummaryMsg(r.enabled ? '已开启自动摘要' : '已关闭自动摘要（已有摘要继续注入，手动摘要仍可用）');
-    } catch (e) {
-      setSummaryMsg(`保存失败：${(e as Error).message}`);
-    } finally {
-      setSummaryBusy(false);
-    }
-  }
-
-  async function setChatSummaryMode(mode: 'inherit' | 'on' | 'off'): Promise<void> {
-    if (!chat) return;
-    setSummaryBusy(true);
-    setSummaryMsg('');
-    try {
-      await api.updateChat(chat.id, { rules: { ...chat.rules, summary_mode: mode } });
-      await useStore.getState().refreshStore();
-      setSummaryMsg(
-        mode === 'inherit' ? '这个会话改为跟随全局' : mode === 'on' ? '这个会话强制开自动摘要' : '这个会话强制关自动摘要',
-      );
-    } catch (e) {
-      setSummaryMsg(`保存失败：${(e as Error).message}`);
-    } finally {
-      setSummaryBusy(false);
-    }
-  }
 
   async function summarizeNow(sessionId: string): Promise<void> {
     setSummaryBusy(true);
@@ -110,42 +71,9 @@ export function DataTab() {
       {msg && <p className={styles.saveMsg}>{msg}</p>}
 
       <div className={styles.sectionTitle} style={{ marginTop: 20 }}>
-        自动摘要
-      </div>
-      <div className={styles.formCard}>
-        <label className={styles.checkboxRow}>
-          <input
-            type="checkbox"
-            checked={summaryAuto ?? true}
-            disabled={summaryAuto === null || summaryBusy}
-            onChange={(e) => void toggleSummaryAuto(e.target.checked)}
-          />
-          <span>自动摘要（全局默认）</span>
-        </label>
-        <p className={styles.note} style={{ margin: '8px 0 0' }}>
-          锚点后 ≥20 条或约 3 万 token 时后台压一次。关掉后不再自动生成，**已有摘要继续注入**，手动「立即摘要」仍可用。
-        </p>
-        {chat && (
-          <label className={styles.field} style={{ marginTop: 10 }}>
-            <span className={styles.label}>这个会话</span>
-            <select
-              className={styles.input}
-              value={chat.rules.summary_mode ?? 'inherit'}
-              disabled={summaryBusy}
-              onChange={(e) => void setChatSummaryMode(e.target.value as 'inherit' | 'on' | 'off')}
-            >
-              <option value="inherit">跟随全局</option>
-              <option value="on">强制开</option>
-              <option value="off">强制关</option>
-            </select>
-          </label>
-        )}
-        {summaryMsg && <p className={styles.saveMsg}>{summaryMsg}</p>}
-      </div>
-
-      <div className={styles.sectionTitle} style={{ marginTop: 20 }}>
         导出当前会话 {chat ? `（${chat.kind === 'dm' ? '私聊' : chat.title ?? '群聊'}）` : ''}
       </div>
+      {summaryMsg && <p className={styles.saveMsg}>{summaryMsg}</p>}
       {!chat && <p className={styles.note}>先选一个会话。</p>}
       {/*
         ★ v0.21.9（DESIGN §4.2）：每段一张卡的列表限高 360px，超了自己滚。

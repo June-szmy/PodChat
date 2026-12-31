@@ -10,8 +10,55 @@ import { useStore } from '../../lib/store.ts';
 import { readTemperature, writeTemperature, parseTemperatureInput, DEFAULT_TEMPERATURE } from '../../lib/agentParams.ts';
 import type { Agent, Chat, ChatRules, Provider, ThemeMode } from '../../lib/types.ts';
 import type { GeminiAdcSource, GeminiAuthMode } from './providers/gemini-auth-helpers.ts';
+import styles from '../Settings.module.css';
 
-export type Tab = 'profile' | 'providers' | 'agents' | 'external' | 'chats' | 'ui' | 'rules' | 'stickers' | 'shared' | 'vision' | 'search' | 'cost' | 'data' | 'security';
+export type Tab =
+  | 'profile'
+  | 'chats'
+  | 'rules'
+  | 'agents'
+  | 'network'
+  | 'plugins'
+  | 'data'
+  | 'cost'
+  | 'security';
+
+export interface SubTabItem<K extends string> {
+  key: K;
+  label: string;
+}
+
+export function SubTabs<K extends string>({
+  items,
+  active,
+  onChange,
+  ariaLabel,
+}: {
+  items: readonly SubTabItem<K>[];
+  active: K;
+  onChange: (key: K) => void;
+  ariaLabel?: string;
+}) {
+  return (
+    <div className={styles.subTabs} role="tablist" aria-label={ariaLabel ?? '二级页签'}>
+      {items.map((item) => {
+        const selected = item.key === active;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            className={`${styles.subTab} ${selected ? styles.subTabActive : ''}`}
+            onClick={() => onChange(item.key)}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** 预设头像（与 apps/server/src/media/presets.ts 一致） */
 

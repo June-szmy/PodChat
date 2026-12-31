@@ -11,10 +11,12 @@ import { api } from '../../lib/api.ts';
 import { useStore } from '../../lib/store.ts';
 import { canSaveAgentProfile } from '../../lib/corelimits.ts';
 import styles from '../Settings.module.css';
+import { CollapsibleSection } from '../CollapsibleSection.tsx';
 import { refreshStore, isReasoningPreset, toAgentDraft } from './shared.tsx';
 import type { AgentDraft } from './shared.tsx';
 import { UtilityModelCard } from './UtilityModelCard.tsx';
 import { CoreLimitsCard, GlobalLimitsCard, ToolBudgetCard } from './LimitsCards.tsx';
+import { AutoSummaryCard, ReflectCard } from './MemoryCards.tsx';
 import { buildAgentSavePayload, type UtilityTierState } from './agents/agent-form-helpers.ts';
 import { AgentProfileForm } from './agents/AgentProfileForm.tsx';
 import { AgentModelTierCards } from './agents/AgentModelTierCards.tsx';
@@ -24,6 +26,7 @@ export function AgentsTab() {
   const providers = useStore((s) => s.providers);
   const coreLimits = useStore((s) => s.coreLimits);
   const [sel, setSel] = useState<string | null>(agents[0]?.id ?? null);
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const [draft, setDraft] = useState<AgentDraft | null>(null);
   const [msg, setMsg] = useState('');
   const [saving, setSaving] = useState(false);
@@ -381,11 +384,6 @@ export function AgentsTab() {
 
   return (
     <>
-      {/* ★ v0.14.7：全局回复超时（0 / 留空 = 不设超时） */}
-      <GlobalLimitsCard />
-      <ToolBudgetCard />
-      <CoreLimitsCard />
-      <UtilityModelCard />
       <div className={styles.agentLayout}>
       <div className={styles.agentList}>
         <button className={styles.newAgentButton} onClick={() => { setSel(null); setDraft(toAgentDraft(null)); setAltModel(''); setAltModelCustom(false); setAltModelDraft(''); setAltIsCustom(false); setAltReasoning(''); setAltReasoningCustom(false); setAltMsg(''); }}>
@@ -446,6 +444,17 @@ export function AgentsTab() {
         )}
       </div>
     </div>
+      <div className={styles.sectionDivider} />
+      <CoreLimitsCard />
+      <AutoSummaryCard />
+      <ReflectCard />
+      <div style={{ marginTop: 18 }}>
+        <CollapsibleSection id="agent-limits" title="全局限额与后台模型" open={limitsOpen} onToggle={() => setLimitsOpen((v) => !v)}>
+          <GlobalLimitsCard />
+          <ToolBudgetCard />
+          <UtilityModelCard />
+        </CollapsibleSection>
+      </div>
     </>
   );
 }

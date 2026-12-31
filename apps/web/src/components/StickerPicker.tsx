@@ -197,7 +197,7 @@ export function StickerPicker({ onInsert }: { onInsert: (label: string) => void 
             <div className={styles.empty}>
               还没有表情。
               <br />
-              去「设置 → 表情」加几张，每张写一句描述（比如 [鲸鱼娘点头]）——
+              去「设置 → 会话与表情 → 表情」加几张，每张写一句描述（比如 [鲸鱼娘点头]）——
               <br />
               agent 只看得到这句话，看不到图。
             </div>

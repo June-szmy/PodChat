@@ -10,11 +10,9 @@ import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type A
 import { useStore } from '../../lib/store.ts';
 import { invalidateVisionMode } from '../../lib/visionState.ts';
 import styles from '../Settings.module.css';
-import { ImageGenCard } from './ImageGenCard.tsx';
-import { VideoCard } from './VideoCard.tsx';
 import { money } from './shared.tsx';
 
-export function VisionTab() {
+export function VisionTab({ onSaved }: { onSaved?: () => void } = {}) {
   const providers = useStore((s) => s.providers);
   const [cfg, setCfg] = useState<Awaited<ReturnType<typeof api.vision>> | null>(null);
   const [models, setModels] = useState<string[]>([]);
@@ -52,6 +50,7 @@ export function VisionTab() {
     try {
       const r = await api.saveVision(patch);
       await load();
+      onSaved?.();
       setMsg(r.ready ? '已保存（识图已启用）' : '已保存（当前还不可用：要选 provider + model 并勾上启用）');
     } catch (e) {
       setMsg(`保存失败：${(e as Error).message}`);
@@ -73,6 +72,7 @@ export function VisionTab() {
       // ★ v0.21.3：气泡按当前档位决定要不要显示「识图中…」——档变了要立刻作废缓存
       invalidateVisionMode(mode);
       await load();
+      onSaved?.();
       setMsg('已保存（下一轮生效）');
       if (mode === 'self' || mode === 'both') {
         try {
@@ -162,7 +162,7 @@ export function VisionTab() {
         </select>
       </div>
       <p className={styles.note}>
-        没有模型清单时（比如兼容端点不实现 <code>/v1/models</code>），可以直接在设置页填模型名，或者先用「供应商」页的「测试」按钮。
+        没有模型清单时（比如兼容端点不实现 <code>/v1/models</code>），可以直接在设置页填模型名，或者先用「连接与网络」页的「测试」按钮。
       </p>
 
       <div className={styles.sectionTitle} style={{ marginTop: 16 }}>
@@ -299,9 +299,6 @@ export function VisionTab() {
       </div>
 
       {msg && <p className={styles.saveMsg}>{msg}</p>}
-
-      <ImageGenCard />
-      <VideoCard />
     </div>
   );
 }

@@ -10,7 +10,7 @@ import { rateReady } from '../../lib/money.ts';
 import type { ImageGenCandidateDto, ImageGenProtocolSetting, ImageGenStateResponse, ImageGenTestResponse } from '../../lib/types.ts';
 import styles from '../Settings.module.css';
 
-export function ImageGenCard() {
+export function ImageGenCard({ onSaved }: { onSaved?: () => void } = {}) {
   const providers = useStore((s) => s.providers);
   const [state, setState] = useState<ImageGenStateResponse | null>(null);
   const [fxRate, setFxRate] = useState(0);
@@ -85,6 +85,7 @@ export function ImageGenCard() {
     try {
       const res = await api.putImageGen(patch);
       setState((prev) => ({ ...(prev ?? res), ...res }));
+      onSaved?.();
       setMsg(okText);
     } catch (e) { setMsg(`保存失败：${(e as Error).message}`); }
     finally { setBusy(false); }
@@ -130,6 +131,7 @@ export function ImageGenCard() {
       const res = await api.putImageGen({ candidates: nextList, defaultModelKey: nextDefault });
       setState((prev) => ({ ...(prev ?? res), ...res }));
       setShowForm(false); setEditingKey(null);
+      onSaved?.();
       setMsg(editingKey ? `已更新候选 ${key}` : `已新增候选 ${key}`);
     } catch (e) { setMsg(`保存候选失败：${(e as Error).message}`); }
     finally { setBusy(false); }

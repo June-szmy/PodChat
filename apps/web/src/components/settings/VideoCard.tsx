@@ -9,7 +9,7 @@ import styles from '../Settings.module.css';
 import { VideoCardBody, guardDraftFromConfig, validateVideoGuardDraft, type VideoGuardDraft } from '../VideoCardBody.tsx';
 import { money } from './shared.tsx';
 
-export function VideoCard() {
+export function VideoCard({ onSaved }: { onSaved?: () => void } = {}) {
   const providers = useStore((s) => s.providers);
   const setVideoExtract = useStore((s) => s.setVideoExtract);
   const [expanded, setExpanded] = useState(true);
@@ -52,6 +52,7 @@ export function VideoCard() {
         keyframeCount: res.config.keyframeCount,
         keyframeMaxBytes: res.config.keyframeMaxBytes,
       });
+      onSaved?.();
       await loadPrecheck(precheckMode ?? res.config.mode);
     } catch (e) { setErrMsg(`保存失败：${(e as Error).message}`); if (precheckMode) await loadPrecheck(precheckMode); }
     finally { setBusy(false); }

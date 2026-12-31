@@ -1116,3 +1116,218 @@
   margin-left: 4px;
 }
 
+/* ---------------------------------------------------------------- v1.22.8 设置页 9 页重分类与插件主从布局 */
+
+.sectionDivider {
+  height: 1px;
+  background: var(--line);
+  margin: 22px 0;
+}
+
+.hiddenPane {
+  display: none;
+}
+
+.subTabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.subTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.subTab {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  color: var(--text-sub);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.subTab:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.subTabActive {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-main));
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.pluginLayout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.pluginSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pluginSearch {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 12.5px;
+}
+
+.pluginList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pluginItemRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pluginItem {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pluginItem:hover {
+  border-color: var(--accent);
+}
+
+.pluginItemActive {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-main));
+}
+
+.pluginItemMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.pluginItemName {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pluginItemStatus {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pluginDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  box-sizing: border-box;
+}
+
+.pluginDotActive {
+  background: #22c55e;
+}
+
+.pluginDotWarning {
+  background: #f59e0b;
+}
+
+.pluginDotOff {
+  background: var(--text-dim);
+  opacity: 0.55;
+}
+
+.pluginDotError {
+  background: transparent;
+  border: 1.5px dashed var(--text-dim);
+}
+
+.pluginRetryBtn {
+  flex: none;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  color: var(--text-sub);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pluginRetryBtn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pluginEmpty {
+  padding: 12px 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--line);
+  background: var(--bg-side);
+}
+
+.pluginDetail {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .pluginLayout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .pluginList {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .pluginList::-webkit-scrollbar {
+    display: none;
+  }
+
+  .pluginItemRow {
+    flex: none;
+  }
+
+  .pluginItem {
+    flex: none;
+    white-space: nowrap;
+    padding: 7px 10px;
+  }
+}
+

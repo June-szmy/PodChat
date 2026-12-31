@@ -5,25 +5,19 @@
 // 设置页 · 设置页外壳：页签路由表与尺寸记忆
 // ★ 2026-12-11 v1.9.2：从 Settings.tsx（5029 行）拆出（只搬未改）。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFloatDrag } from '../../lib/useFloatDrag.ts';
-import { StickersTab } from '../StickerTab.tsx';
-import { SharedTab } from '../SharedTab.tsx';
-import type { Agent, Chat, ChatRules, Provider, ThemeMode } from '../../lib/types.ts';
 import styles from '../Settings.module.css';
-import { ExternalTab } from '../ExternalTab.tsx';
 import { SETTINGS_SIZE_KEY, SETTINGS_MIN_W, SETTINGS_MIN_H, readSettingsSize } from './shared.tsx';
 import type { Tab } from './shared.tsx';
-import { ProfileTab } from './ProfileTab.tsx';
-import { ProvidersTab } from './ProvidersTab.tsx';
-import { AgentsTab } from './AgentsTab.tsx';
-import { ChatsTab } from './ChatsTab.tsx';
-import { UiTab } from './UiTab.tsx';
+import { ProfileAppearanceTab } from './ProfileAppearanceTab.tsx';
+import { ChatsStickersTab } from './ChatsStickersTab.tsx';
 import { RulesTab } from './RulesTab.tsx';
+import { AgentsTab } from './AgentsTab.tsx';
+import { NetworkTab } from './NetworkTab.tsx';
+import { PluginsTab } from './PluginsTab.tsx';
+import { DataStorageTab } from './DataStorageTab.tsx';
 import { CostTab } from './CostTab.tsx';
-import { VisionTab } from './VisionTab.tsx';
-import { SearchTab } from './SearchTab.tsx';
-import { DataTab } from './DataTab.tsx';
 import { SecurityTab } from './SecurityTab.tsx';
 
 export function Settings({ onClose, initialTab }: { onClose: () => void; initialTab?: Tab }) {
@@ -112,19 +106,14 @@ export function Settings({ onClose, initialTab }: { onClose: () => void; initial
         <div className={styles.tabs}>
           {(
             [
-              ['profile', '我'],
-              ['providers', '供应商'],
-              ['agents', 'Agent'],
-              ['external', '外部'],
-              ['chats', '会话'],
-              ['ui', '界面'],
-              ['rules', '群规则'],
-              ['stickers', '表情'],
-              ['shared', '共享区'],
-              ['vision', '识图'],
-              ['search', '联网搜索'],
-              ['cost', '成本'],
+              ['profile', '个人与外观'],
+              ['chats', '会话与表情'],
+              ['rules', '群聊规则'],
+              ['agents', 'Agent 与记忆'],
+              ['network', '连接与网络'],
+              ['plugins', '插件'],
               ['data', '数据'],
+              ['cost', '花费与预算'],
               ['security', '安全'],
             ] as [Tab, string][]
           ).map(([k, label]) => (
@@ -133,7 +122,7 @@ export function Settings({ onClose, initialTab }: { onClose: () => void; initial
                 className={`${styles.tab} ${tab === k ? styles.tabActive : ''}`}
                 onClick={(e) => {
                   /**
-                   * ★ v0.23.3：13 个页签靠横滑。点到不在视口里的那个时把它滚到中间 ——
+                   * ★ v0.23.3：页签栏支持横滑。点到不在视口里的那个时把它滚到中间 ——
                    *   不然用户不知道自己滚到哪了（评审小克/小嘎都点这条）。
                    */
                   setTab(k);
@@ -145,19 +134,14 @@ export function Settings({ onClose, initialTab }: { onClose: () => void; initial
           ))}
         </div>
         <div className={styles.body}>
-          {tab === 'profile' && <ProfileTab />}
-          {tab === 'providers' && <ProvidersTab />}
-          {tab === 'agents' && <AgentsTab />}
-          {tab === 'external' && <ExternalTab />}
-          {tab === 'chats' && <ChatsTab />}
-          {tab === 'ui' && <UiTab />}
+          {tab === 'profile' && <ProfileAppearanceTab />}
+          {tab === 'chats' && <ChatsStickersTab />}
           {tab === 'rules' && <RulesTab />}
-          {tab === 'stickers' && <StickersTab />}
-          {tab === 'shared' && <SharedTab />}
-          {tab === 'vision' && <VisionTab />}
-          {tab === 'search' && <SearchTab />}
+          {tab === 'agents' && <AgentsTab />}
+          {tab === 'network' && <NetworkTab />}
+          {tab === 'plugins' && <PluginsTab />}
+          {tab === 'data' && <DataStorageTab />}
           {tab === 'cost' && <CostTab />}
-          {tab === 'data' && <DataTab />}
           {tab === 'security' && <SecurityTab />}
         </div>
         {/* ★ v0.21.8：右下角拖大小（双击复位）。只改大小不改位置 —— 模态面板居中就好 */}

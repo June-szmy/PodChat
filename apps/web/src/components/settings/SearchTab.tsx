@@ -10,7 +10,7 @@ import { api, type ToolBudget, type AuditEntryDto, type AuditQueryResult, type A
 import { useStore } from '../../lib/store.ts';
 import styles from '../Settings.module.css';
 
-export function SearchTab() {
+export function SearchTab({ onSaved }: { onSaved?: () => void } = {}) {
   const providers = useStore((s) => s.providers);
   const [data, setData] = useState<Awaited<ReturnType<typeof api.search>> | null>(null);
   const [msg, setMsg] = useState('');
@@ -33,6 +33,7 @@ export function SearchTab() {
     try {
       await api.saveSearch(patch);
       await load();
+      onSaved?.();
       setMsg('已保存');
     } catch (e) {
       setMsg(`保存失败：${(e as Error).message}`);

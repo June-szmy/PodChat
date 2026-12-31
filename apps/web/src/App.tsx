@@ -100,7 +100,7 @@ function LanAuthOverlay() {
     try {
       const ok = await exchangeToken(t);
       if (!ok) {
-        setErr('令牌不对（家里那台电脑的「设置 → 安全」里能抄到）');
+        setErr('令牌不对（家里那台电脑的「设置 → 连接与网络」里能抄到）');
         return;
       }
       setLanToken(t);
@@ -132,7 +132,7 @@ function LanAuthOverlay() {
           {busy ? '验证中…' : '进入'}
         </button>
         <p className={styles.lockNote}>
-          令牌在跑服务那台机器的设置页「安全」页签里；也可以直接用家里发给你的带 <code>#token=</code> 的地址打开。
+          令牌在跑服务那台机器的设置页「连接与网络」页签里；也可以直接用家里发给你的带 <code>#token=</code> 的地址打开。
         </p>
       </div>
     </div>
