@@ -1713,12 +1713,14 @@ console.log('\n--- F 组：静态守卫不变量与前端接线校核 ---');
     gotDecls.has('DailyBudgetCard');
 
   const bubbleSrc = fs.readFileSync(path.join(rootDir, 'apps/web/src/components/MessageBubble.tsx'), 'utf8');
+  const pluginsTabSrc = fs.readFileSync(path.join(settingsDir, 'PluginsTab.tsx'), 'utf8');
   const visionTabSrc = fs.readFileSync(path.join(settingsDir, 'VisionTab.tsx'), 'utf8');
   const costTabSrc = fs.readFileSync(path.join(settingsDir, 'CostTab.tsx'), 'utf8');
   const frontendWiredOk =
     bubbleSrc.includes('AI 生成') &&
     bubbleSrc.includes('retryAfterMidnightSec') &&
-    visionTabSrc.includes('<ImageGenCard') &&
+    pluginsTabSrc.includes('<ImageGenCard') &&
+    !visionTabSrc.includes('<ImageGenCard') &&
     costTabSrc.includes('<DailyBudgetCard');
 
   ok(

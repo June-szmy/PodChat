@@ -323,7 +323,9 @@ try {
     const settingsSrc = settingsTabs();
     const tabSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'ExternalTab.tsx'), 'utf8');
     const apiSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'lib', 'api.ts'), 'utf8');
-    ok('★ 设置页有「外部」页签并渲染组件', /import \{ ExternalTab \}/.test(settingsSrc) && /tab === 'external' && <ExternalTab/.test(settingsSrc), '');
+    const networkTabSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'settings', 'NetworkTab.tsx'), 'utf8');
+    const settingsIdxSrc = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'src', 'components', 'settings', 'index.tsx'), 'utf8');
+    ok('★ 设置页在「连接与网络」页挂载外部通道组件', /import \{ ExternalTab \}/.test(networkTabSrc) && /<ExternalTab\b/.test(networkTabSrc) && /tab === 'network' && <NetworkTab/.test(settingsIdxSrc), '');
     ok('★ 外部页四个旋钮都在（开关/闭嘴/冷却/配额/每群上限）', /mentionPassthrough/.test(tabSrc) && /cooldownSec/.test(tabSrc) && /quotaPer5min/.test(tabSrc) && /maxPerChat/.test(tabSrc), '');
     ok('★ 外部页能建 agent / 发钥匙 / 撤销', /createAgent/.test(tabSrc) && /createExternalKey/.test(tabSrc) && /revokeExternalKey/.test(tabSrc), '');
     ok('★ api 客户端接了外部通道四组方法', /externalSettings/.test(apiSrc) && /externalKeys/.test(apiSrc) && /createExternalKey/.test(apiSrc) && /revokeExternalKey/.test(apiSrc), '');

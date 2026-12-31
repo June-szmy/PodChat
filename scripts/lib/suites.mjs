@@ -273,6 +273,8 @@ export const SUITES = [
   { name: 'v1.22.6 UX 修复（#3a GIF/JPEG 缩略图 200 / #1 生图模型 datalist 与刷新竞态护栏 / #4 顶栏 3 图标与 a11y / #9 气泡归位·跨午夜·去重·toolcards·导出·DTO·写点守卫）', file: 'scripts/accept-v1226-ux-fixes.mjs', tsx: true },
   // ★ v1.22.7 群聊节奏与规则简化（#5 菜单快捷讨论轮数 / #6 多轮讨论进度提示 / #7 群规则预设与折叠高级微调 / D2 顶栏跳转 / D5 工具卡快捷切换）（by 知鱼）
   { name: 'v1.22.7 群聊节奏与规则（#5 快捷轮数与并发全序守卫 / #6 讨论进度零破坏缓存与多子轮抓包 / #7 预设与跨目标脏键守卫 / D2·D5 源码接线）', file: 'scripts/accept-v1227-group-rhythm.mjs', tsx: true },
+  // ★ v1.22.8 设置页按 9 页定版重分类与插件主从布局（by 知鱼）
+  { name: 'v1.22.8 设置页 9 页重分类与插件主从布局（注册表与分词检索 / 四插件判别联合与 self 绿灯 / reqSeq 防竞态与错误重试 / 9 页与惰性保活 / 66 项声明双向变异）', file: 'scripts/accept-v1228-settings-reorg.mjs', tsx: true },
 ].map((s) => ({ ...s, serial: SERIAL_FILES.has(s.file) }));
 
 /**

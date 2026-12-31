@@ -52,13 +52,15 @@ const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '');
 const chatsTab = strip(chunks.get('ChatsTab') ?? '');
 const uiTab = strip(chunks.get('UiTab') ?? '');
 const securityTab = strip(chunks.get('SecurityTab') ?? '');
+const profileAppearanceTab = read('apps/web/src/components/settings/ProfileAppearanceTab.tsx');
+const settingsIndex = read('apps/web/src/components/settings/index.tsx');
 
-console.log('\n=== 设置「界面」页 + 会话段列表（v0.23.3）===\n');
+console.log('\n=== 设置「个人与外观 / 界面」页 + 会话段列表（v0.23.3 / v1.22.8）===\n');
 console.log('--- ① 页签 ---');
-ok('★ 页签表里有「界面」', /\['ui', '界面'\]/.test(settings), '');
-ok('「界面」排在「会话」后面', settings.indexOf("['ui', '界面']") > settings.indexOf("['chats', '会话']"), '');
-ok('Tab 联合类型加了 ui', /type Tab = [^;]*'ui'/.test(settings), '');
-ok('渲染分支有 UiTab', /\{tab === 'ui' && <UiTab \/>\}/.test(settings), '');
+ok('★ 页签表里有「个人与外观」', /\['profile', '个人与外观'\]/.test(settingsIndex), '');
+ok('Tab 联合类型包含 profile', /type Tab =[\s\S]*?'profile'/.test(settings), '');
+ok('渲染分支有 ProfileAppearanceTab', /\{tab === 'profile' && <ProfileAppearanceTab \/>\}/.test(settingsIndex), '');
+ok('ProfileAppearanceTab 同时挂载 ProfileTab 与 UiTab', /<ProfileTab\b/.test(profileAppearanceTab) && /<UiTab\b/.test(profileAppearanceTab), '');
 
 console.log('\n--- ② 搬家 ---');
 ok('★★ 安全页里不再有「左栏布局」', !securityTab.includes('左栏布局'), '');

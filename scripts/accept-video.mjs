@@ -2622,6 +2622,7 @@ async function main() {
       const uiFiles = [
         'apps/web/src/components/settings/VideoCard.tsx',
         'apps/web/src/components/VideoCardBody.tsx',
+        'apps/web/src/components/settings/PluginsTab.tsx',
         'apps/web/src/components/settings/VisionTab.tsx',
         'apps/web/src/components/settings/AgentsTab.tsx',
         'apps/web/src/components/settings/agents/AgentModelTierCards.tsx',
@@ -2636,8 +2637,10 @@ async function main() {
       }
 
       // 关键功能点核验
+      const pluginsTab = contents.get('apps/web/src/components/settings/PluginsTab.tsx');
       const visionTab = contents.get('apps/web/src/components/settings/VisionTab.tsx');
-      assert(visionTab.includes("from './VideoCard.tsx'") && visionTab.includes('<VideoCard'), 'VisionTab missing VideoCard mount');
+      assert(pluginsTab.includes("from './VideoCard.tsx'") && pluginsTab.includes('<VideoCard'), 'PluginsTab missing VideoCard mount');
+      assert(!visionTab.includes('<VideoCard'), 'VisionTab should no longer mount VideoCard');
       const videoCard = contents.get('apps/web/src/components/settings/VideoCard.tsx');
       for (const fn of ['api.getVideo', 'api.saveVideo', 'api.precheckVideo', 'api.clearVideoCache', 'api.pruneVideoFiles', '<VideoCardBody']) {
         assert(videoCard.includes(fn), `VideoCard missing ${fn}`);
@@ -2657,9 +2660,34 @@ async function main() {
         assert(webApi.includes(m), `apps/web/src/lib/api.ts missing ${m}`);
       }
 
-      // settings-decls.json 含 VideoCard 且共 56 项
+      // settings-decls.json 与 settings/*.tsx 双向精确集合相等 + 单文件无重名 + 必含 VideoCard
       const decls = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/fixtures/settings-decls.json'), 'utf8'));
-      assert(decls.total === 56 && Array.isArray(decls.decls) && decls.decls.length === 56, `settings-decls expected 56, got total=${decls.total} len=${decls.decls?.length}`);
+      const settingsDir = path.join(ROOT, 'apps/web/src/components/settings');
+      const settingsFiles = fs.readdirSync(settingsDir).filter((n) => n.endsWith('.tsx')).sort();
+      const defRe = /^(?:export )?(?:async )?(?:function|const|type|interface)\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
+      const actualSet = new Set();
+      const dupes = [];
+      for (const n of settingsFiles) {
+        const src = fs.readFileSync(path.join(settingsDir, n), 'utf8');
+        const seenInFile = new Set();
+        for (const m of src.matchAll(defRe)) {
+          if (seenInFile.has(m[1])) dupes.push(`${n}:${m[1]}`);
+          seenInFile.add(m[1]);
+          actualSet.add(m[1]);
+        }
+      }
+      const baselineNames = Array.isArray(decls.decls) ? decls.decls.map((d) => d.name) : [];
+      const baselineSet = new Set(baselineNames);
+      const missing = baselineNames.filter((name) => !actualSet.has(name));
+      const extra = [...actualSet].filter((name) => !baselineSet.has(name));
+      assert(
+        decls.total === baselineNames.length &&
+          baselineSet.size === baselineNames.length &&
+          dupes.length === 0 &&
+          missing.length === 0 &&
+          extra.length === 0,
+        `settings-decls mismatch: total=${decls.total} len=${baselineNames.length} actual=${actualSet.size} missing=[${missing.join(',')}] extra=[${extra.join(',')}] dupes=[${dupes.join(',')}]`,
+      );
       assert(decls.decls.some((d) => d.name === 'VideoCard' && d.kind === 'function'), 'settings-decls missing VideoCard function');
 
       // dist/schema_v16.sql 存在且含核心表

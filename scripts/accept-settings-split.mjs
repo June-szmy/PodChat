@@ -92,19 +92,44 @@ console.log('\n--- ② 声明基线（拆前 47 个） ---');
   ok('②-4 kind 没变（function 还是 function，type 还是 type）', kindBad.length === 0, kindBad.join(','));
 }
 
-// ---------- ③ 11 个页签 ----------
+// ---------- ③ 9 页定版页签与渲染分支 ----------
 console.log('\n--- ③ 页签表与渲染分支 ---');
 {
   const index = read('index.tsx');
-  const tabs = [...baseline.decls].filter((d) => /Tab$/.test(d.name) && d.name !== 'Tab').map((d) => d.name);
-  // 页签组件：ProfileTab / ProvidersTab / AgentsTab / ChatsTab / UiTab / RulesTab / CostTab / VisionTab / SearchTab / DataTab / SecurityTab
+  const shared = read('shared.tsx');
+  const network = read('NetworkTab.tsx');
+  const chatsStickers = read('ChatsStickersTab.tsx');
+  const dataStorage = read('DataStorageTab.tsx');
+  // 原 11 个页签叶组件都保留：ProfileTab / ProvidersTab / AgentsTab / ChatsTab / UiTab / RulesTab / CostTab / VisionTab / SearchTab / DataTab / SecurityTab
   const expectTabs = ['ProfileTab', 'ProvidersTab', 'AgentsTab', 'ChatsTab', 'UiTab', 'RulesTab', 'CostTab', 'VisionTab', 'SearchTab', 'DataTab', 'SecurityTab'];
-  ok('③-1 11 个页签组件都在（且各自有文件）', expectTabs.every((t) => tree.includes(`export function ${t}(`) || tree.includes(`export function ${t}`)), expectTabs.filter((t) => !tree.includes(`export function ${t}`)).join(','));
+  ok('③-1 11 个原页签叶组件都在（且各自有文件）', expectTabs.every((t) => tree.includes(`export function ${t}(`) || tree.includes(`export function ${t}`)), expectTabs.filter((t) => !tree.includes(`export function ${t}`)).join(','));
   const branches = [...index.matchAll(/\{tab === '([a-z]+)' && <([A-Za-z]+)/g)].map((m) => [m[1], m[2]]);
-  ok(`③-2 渲染分支数 ≥ 11（得到 ${branches.length}）`, branches.length >= 11, branches.map((b) => b.join('>')).join(','));
-  ok('③-3 Tab 联合类型里 11 个页签 key 都在', expectTabs.map((t) => t.replace('Tab', '').toLowerCase()).every((k) => new RegExp(`'${k}'`).test(tree)), '');
-  ok('③-4 页签表项数与联合类型一致（界面页仍排在会话页后面）', index.indexOf("['ui', '界面']") > index.indexOf("['chats', '会话']"));
-  ok('③-5 外部/表情/共享三页仍由外部组件提供（没有被误搬进来）', /<ExternalTab\b/.test(index) && /<StickersTab\b/.test(index) && /<SharedTab\b/.test(index));
+  ok(`③-2 顶层渲染分支恰好 9 条（得到 ${branches.length}）`, branches.length === 9, branches.map((b) => b.join('>')).join(','));
+  const expectKeys = ['profile', 'chats', 'rules', 'agents', 'network', 'plugins', 'data', 'cost', 'security'];
+  const tabMatch = shared.match(/export\s+type\s+Tab\s*=\s*([\s\S]*?);/);
+  const gotKeys = [...(tabMatch ? tabMatch[1].replace(/\/\/[^\n]*/g, '') : '').matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+  ok('③-3 Tab 联合类型恰好覆盖 9 个定版页签 key', gotKeys.length === expectKeys.length && expectKeys.every((k, i) => gotKeys[i] === k), gotKeys.join(','));
+  const expectPairs = [
+    ['profile', '个人与外观'],
+    ['chats', '会话与表情'],
+    ['rules', '群聊规则'],
+    ['agents', 'Agent 与记忆'],
+    ['network', '连接与网络'],
+    ['plugins', '插件'],
+    ['data', '数据'],
+    ['cost', '花费与预算'],
+    ['security', '安全'],
+  ];
+  const gotPairs = [...index.matchAll(/\[\s*'([a-z]+)'\s*,\s*'([^']+)'\s*\]/g)].map((m) => [m[1], m[2]]);
+  ok(
+    '③-4 页签表项数与顺序完全匹配定版 9 页',
+    gotPairs.length === expectPairs.length && expectPairs.every(([k, l], i) => gotPairs[i][0] === k && gotPairs[i][1] === l),
+    gotPairs.map(([k, l]) => `${k}:${l}`).join(','),
+  );
+  ok(
+    '③-5 外部/表情/共享三页仍由外部组件提供并挂载在对应容器（NetworkTab / ChatsStickersTab / DataStorageTab）',
+    /<ExternalTab\b/.test(network) && /<StickersTab\b/.test(chatsStickers) && /<SharedTab\b/.test(dataStorage),
+  );
 }
 
 // ---------- ④ 跨文件引用完整 ----------
@@ -143,10 +168,12 @@ console.log('\n--- ⑤ 尺寸与「能红」 ---');
   ];
   const biggest = lines.reduce((a, b) => (b.l > a.l ? b : a));
   ok('⑤-1 最大的单文件（含 settings/agents/*.tsx）≤ 900 行（拆前是 5029）', biggest.l <= 900, `${biggest.n}=${biggest.l}`);
-  ok('⑤-2 总行数不超过拆前的 1.5 倍（引用/头注释的合理膨胀）', tree.split(/\r?\n/).length <= 5029 * 1.5, `${tree.split(/\r?\n/).length} 行`);
-  // 变异 1：从 tree 里删掉一条渲染分支 → 分支数变 10
+  // v1.9.2 拆前 5029 行，v1.12~v1.22.8 累计新增出站代理/ADC/生图/按日预算/视频/L3 记忆/群规则预设与插件主从后共 ~8000 行；
+  // 上限取 5029 * 1.8（≤9052 行）持续防止整文件抄重膨胀
+  ok('⑤-2 总行数不超过历史拆前基线的 1.8 倍（防整文件抄重膨胀）', tree.split(/\r?\n/).length <= 5029 * 1.8, `${tree.split(/\r?\n/).length} 行`);
+  // 变异 1：从 index.tsx 里删掉一条渲染分支 → 分支数少 1
   const index = read('index.tsx');
-  const cut = index.replace(/ *\{tab === 'ui' && <UiTab \/>\}\r?\n/g, '');
+  const cut = index.replace(/ *\{tab === 'plugins' && <PluginsTab \/>\}\r?\n/g, '');
   ok('⑤-3 删掉一条渲染分支 → 分支数会少一个（比对真的会红）', [...cut.matchAll(/\{tab === '([a-z]+)' && <([A-Za-z]+)/g)].length === [...index.matchAll(/\{tab === '([a-z]+)' && <([A-Za-z]+)/g)].length - 1);
   // 变异 2：把文件清单里少一个页签文件 → 基线比对该红
   ok('⑤-4 少一个页签文件 → 页签断言会红', !files.includes('UiTab.tsx') ? true : [...new Set(files)].length === files.length);
