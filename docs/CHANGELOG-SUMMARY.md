@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.6**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.7**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-31（沿用知理整理版）
+
+## v1.22.7 · 2026-12-31
+
+群聊节奏包（`#5` + `#7` + `#6`）与 D5 工具卡快捷切换（by 知鱼；承接 `REVIEW-20261231-ux-polish-and-settings.md` 排期定案，经群 `01MB5H21Q1D2H4C83GZ4XAZ47M` 小嘎 / 小白 / 小咪 / 知鱼 5 轮评审 3/3 全员「能」，定稿 `PLAN-20261231-group-rhythm-v1227.md` v5 与 `REVIEW-20261231-v1227-group-rhythm.md`，六月拍板按默认 `D1~D5=A` 开工；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖）：① `#5` 群聊 `…` 菜单快捷改自主讨论轮数与并发防乱序底座（新建 `apps/web/src/lib/groupRules.ts` 纯模块，`ChatView.tsx`/`ChatView.module.css` 在 `.moreMenu` 增加 `pooled` 1..8 步进、`>=8` 禁 `+`、`11→10` 严格递减、`chain=0` 禁用说明、`mention` 置灰 + 「切为自动抽人」、`stopPropagation` 不关菜单及 D4 双载体 `.rhythmNotice` + 3.5s `.rhythmBanner` 中性轻提示；后端 `repo.ts`/`main.ts`/`chats.ts`/`dto.ts`/`system.ts` 落地持久化 `settings['runtime.rules_epoch']` + 内存单调 `rulesRev` 全序版本、`inherit→custom` 实时 `chatRules(cur)` 原子基底、剥离非激活刹车分支误带 `safe_mode*` 及 `/api/bootstrap` 顶层 `rulesEpoch`；前端 `store.ts` 接入全序版本守卫防同字段/跨字段/跨重启乱序及旧包盖群名）；② D5 `…` 菜单「工具卡（全站）：全部 / 仅失败」分段切换（群聊与私聊均提供，复用 `prefs.toolCards` / `savePrefs` 与「设置 → 界面」双向同步）；③ `#7` `RulesTab.tsx`（保持唯一顶层声明，零触碰 56 声明基线）与 `Settings.module.css` 落地 4 枚场景预设芯片、基础区 4 个人话控件（`mention` 态隐藏「每次抽几人」且保留跳过可编辑）、`CollapsibleSection` 默认收起的高级 3 组、`inherit` 只读生效规则镜像卡片及按 `(targetKey, draftGen)` 守卫的 `reconcileDirtyKeysWithGuard` 增量保存，`settings/index.tsx` + `App.tsx` + `ChatView.tsx` 联动实现 D2 顶栏「跟随全局」徽章直达当前群规则视图；④ `#6` `brakes.ts` 导出零副作用 `HARD_MAX_SUBROUNDS = 12` 与 `computeMaxSubRounds`，`orchestrator.ts → turn/types.ts → turn.ts → context.ts` 透传 `discussionProgress`（覆盖 `runSubRound`/`runForcedSpeaker`，跳过重试/续写/DM/单轮/预算降级），`formatDiscussionProgress` 仅在 `chat.kind === 'group' && max > 1` 拼入末尾 `role: 'user'` `tail`（常规轮「可能提前结束」、尾轮「本轮为最后一轮，请自然收口」、禁写「还剩几次发言」），100% 零破坏四家 Prompt Cache。全量套件总数 **172 套 / 5,388 项**（净增 **+1 套 / +18 项**：新增 `accept-v1227-group-rhythm.mjs` 18 项并已登记 `suites.mjs`），`npm run typecheck` / `npm run build` 全绿，本机 `127.0.0.1:2333` 已重打 `dist` 重启至 `v1.22.7 / schema v16`，待本轮便携包打包签名验收与 GitHub Release 发布（即将执行）。
 
 ## v1.22.6 · 2026-12-31
 

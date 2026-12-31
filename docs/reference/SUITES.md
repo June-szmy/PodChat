@@ -178,5 +178,6 @@
 | Windows 桌面壳 | 25 | `scripts/accept-desktop-shell.mjs`（串行） |
 | v1.22.5 红点未读全链路（SQL 过滤·video·零 NULL 传播 / 纯只读 GET·readSnapshotSeq / POST /read 夹紧·真实 lastReadSeq / 6 出口 WS 推送 / 前端 unread.ts 状态机 12 场景与接线） | 37 | `scripts/accept-unread.mjs` |
 | v1.22.6 UX 修复（#3a GIF/JPEG 缩略图 200 / #1 生图模型 datalist 与刷新竞态护栏 / #4 顶栏 3 图标与 a11y / #9 气泡归位·跨午夜·去重·toolcards·导出·DTO·写点守卫） | 16 | `scripts/accept-v1226-ux-fixes.mjs` |
+| v1.22.7 群聊节奏与规则（#5 快捷轮数与并发全序守卫 / #6 讨论进度零破坏缓存与多子轮抓包 / #7 预设与跨目标脏键守卫 / D2·D5 源码接线） | 18 | `scripts/accept-v1227-group-rhythm.mjs` |
 
-**合计：171 套 / 5370 项**
+**合计：172 套 / 5388 项**
