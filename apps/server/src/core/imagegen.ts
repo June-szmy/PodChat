@@ -552,6 +552,7 @@ export interface RunImageGenToolContext {
   sessionId: string;
   agentId: string;
   roundToken: string;
+  parentMsgId?: string;
   brakeEpoch: BrakeEpoch;
   triggerSource?: string;
   generatedImages: GeneratedImageRecord[];
@@ -882,6 +883,7 @@ export async function runImageGenTool(
           prompt: prompt.slice(0, 500),
           ...(genRes.revisedPrompt ? { revisedPrompt: genRes.revisedPrompt.slice(0, 500) } : {}),
         },
+        ...(ctx.parentMsgId ? { parentMsgId: ctx.parentMsgId, parentAttachSlot: 'after_tools' as const } : {}),
       },
     });
   } catch (err) {

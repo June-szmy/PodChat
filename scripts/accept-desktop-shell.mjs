@@ -1,10 +1,10 @@
-// Windows 桌面壳（Tauri 薄壳）验收 · 24 项
+// Windows 桌面壳（Tauri 薄壳）验收 · 25 项
 //
 // 对应 docs/design/20261230/DESIGN-20261230-windows-client-draft.md §5.1 的 A/B/C/D 四组：
 //   A 1–6   配置与预检（launcher --print-config 严格口径 + PodChat.exe --diagnose config）
 //   B 7–14  实例判定（none / stale / external / conflict / unconfirmed；夹具 + 真 server）
 //   C 15–19 优雅停机与 Job（夹具抓请求头 / 门禁 / 真 server / 403 / job-selftest）
-//   D 20–24 打包与静态守卫（--desktop stage/zip/manifest、tauri/能力/源码、旧入口回归）
+//   D 20–25 打包与静态守卫（--desktop stage/zip/manifest、tauri/能力/源码、旧入口回归、托盘首项动态切换）
 //
 // 口径以 docs/design/20261230/DESKTOP-CONTRACT.md 为准（字段名、退出码）。
 // 舞台用隔离 tmp 根：不碰 live data，不改真实打包配置；唯一有共享副作用的是 D20/21 会按设计
@@ -56,6 +56,7 @@ const ITEMS = [
   'D22 tauri.conf 与窗口/退出守卫静态检查（WebviewUrl::External 等 + app.exit(0)/ExitRequested）',
   'D23 能力/安全静态守卫（仅 core:default、无 remote/withGlobalTauri；无 taskkill/--stop/令牌泄露头）',
   'D24 旧入口回归：--check 可写隔离根退 0；--print-config 不建 dataDir、不写文件',
+  'D25 托盘首项动态文案与双向切换静态守卫（toggle_menu_label / 后台 set_text / 可见时 hide）',
 ];
 
 const VERSION_SRC = fs.readFileSync(path.join(ROOT, 'apps', 'server', 'src', 'version.ts'), 'utf8');
@@ -1736,6 +1737,56 @@ async function runAll() {
     const probes = findProbeResidue(checkDir);
     expect(bad, probes.length === 0, `--check 留下探针：${probes.join(', ')}`);
     // 旧三套（accept-portable 33 / accept-portable-shutdown 34 / accept-instance-id 18）由根全量回归覆盖，这里不跑。
+    return result(bad);
+  });
+
+  await guard(ITEMS[24], async () => {
+    const bad = [];
+    const statePath = path.join(TAURI_DIR, 'src', 'state.rs');
+    const guiPath = path.join(TAURI_DIR, 'src', 'gui.rs');
+    expect(bad, fs.existsSync(statePath), '缺 apps/desktop/src-tauri/src/state.rs');
+    expect(bad, fs.existsSync(guiPath), '缺 apps/desktop/src-tauri/src/gui.rs');
+    if (fs.existsSync(statePath)) {
+      const stateCode = stripCfgTestItems(stripRustComments(fs.readFileSync(statePath, 'utf8')));
+      expect(bad, /pub\s+fn\s+toggle_menu_label\b/.test(stateCode), 'state.rs 缺 pub fn toggle_menu_label');
+      expect(bad, stateCode.includes('"隐藏 PodChat"'), 'state.rs 缺 "隐藏 PodChat" 文案');
+      expect(bad, stateCode.includes('"显示 PodChat"'), 'state.rs 缺 "显示 PodChat" 文案');
+    }
+    if (fs.existsSync(guiPath)) {
+      const guiCode = stripCfgTestItems(stripRustComments(fs.readFileSync(guiPath, 'utf8')));
+      expect(bad, /\btoggle_item\s*:\s*Option\s*<\s*MenuItem\s*<\s*Wry\s*>\s*>/.test(guiCode), 'gui.rs ShellState 缺 toggle_item 字段');
+      expect(bad, /toggle_item\s*=\s*Some\s*\(/.test(guiCode), 'gui.rs 未在 setup_shell 保存 toggle_item');
+      const syncIdx = guiCode.indexOf('fn sync_toggle_item_async');
+      if (syncIdx >= 0) {
+        const syncBrace = guiCode.indexOf('{', syncIdx);
+        const syncEnd = syncBrace >= 0 ? findMatchingBrace(guiCode, syncBrace) : -1;
+        const syncBody = syncEnd >= 0 ? guiCode.slice(syncBrace, syncEnd + 1) : '';
+        expect(bad, syncBody.includes('std::thread::spawn'), 'sync_toggle_item_async 未使用 std::thread::spawn 后台线程');
+        expect(bad, /\.set_text\s*\(\s*toggle_menu_label\s*\(/.test(syncBody), 'sync_toggle_item_async 未调用 item.set_text(toggle_menu_label(...))');
+      } else {
+        expect(bad, false, 'gui.rs 缺 sync_toggle_item_async');
+      }
+      const menuIdx = guiCode.indexOf('fn handle_menu');
+      if (menuIdx >= 0) {
+        const menuBrace = guiCode.indexOf('{', menuIdx);
+        const menuEnd = menuBrace >= 0 ? findMatchingBrace(guiCode, menuBrace) : -1;
+        const menuBody = menuEnd >= 0 ? guiCode.slice(menuBrace, menuEnd + 1) : '';
+        expect(bad, /"show"\s*=>\s*handle_toggle_window\s*\(/.test(menuBody), 'handle_menu 中 "show" 未路由到 handle_toggle_window');
+      } else {
+        expect(bad, false, 'gui.rs 缺 handle_menu');
+      }
+      const toggleIdx = guiCode.indexOf('fn handle_toggle_window');
+      if (toggleIdx >= 0) {
+        const toggleBrace = guiCode.indexOf('{', toggleIdx);
+        const toggleEnd = toggleBrace >= 0 ? findMatchingBrace(guiCode, toggleBrace) : -1;
+        const toggleBody = toggleEnd >= 0 ? guiCode.slice(toggleBrace, toggleEnd + 1) : '';
+        expect(bad, toggleBody.includes('is_visible'), 'handle_toggle_window 未检查 window.is_visible');
+        expect(bad, toggleBody.includes('window.hide()'), 'handle_toggle_window 未在可见时调用 window.hide()');
+        expect(bad, toggleBody.includes('handle_wake'), 'handle_toggle_window 未在隐藏/未建窗时回落 handle_wake');
+      } else {
+        expect(bad, false, 'gui.rs 缺 handle_toggle_window');
+      }
+    }
     return result(bad);
   });
 }

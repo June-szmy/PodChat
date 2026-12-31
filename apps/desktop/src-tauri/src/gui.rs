@@ -35,6 +35,7 @@ pub struct ShellState {
     pub owned_runtime: Option<RuntimeInfo>,
     pub config: Option<ShellConfig>,
     pub wake_pending: bool,
+    pub toggle_item: Option<MenuItem<Wry>>,
     pub restart_item: Option<MenuItem<Wry>>,
 }
 
@@ -49,6 +50,7 @@ impl ShellState {
             owned_runtime: None,
             config: None,
             wake_pending: false,
+            toggle_item: None,
             restart_item: None,
         }
     }
@@ -61,10 +63,27 @@ fn shared_of(app: &AppHandle) -> Arc<Mutex<ShellState>> {
     app.state::<AppState>().0.clone()
 }
 
+/// Update the tray's toggle menu item text from a background thread so
+/// main-thread callbacks (`on_window_event`, `on_tray_icon_event`, etc.)
+/// never deadlock by calling `MenuItem::set_text` directly.
+fn sync_toggle_item_async(app: &AppHandle, visible: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let shared = shared_of(&app);
+        let item = shared.lock().unwrap().toggle_item.clone();
+        if let Some(item) = item {
+            let _ = item.set_text(toggle_menu_label(visible));
+        }
+    });
+}
+
 fn show_focus(window: &WebviewWindow) {
     let _ = window.unminimize();
-    let _ = window.show();
+    let shown = window.show().is_ok();
     let _ = window.set_focus();
+    if shown {
+        sync_toggle_item_async(window.app_handle(), true);
+    }
 }
 
 /// Main entry for the GUI path. Never called from `--diagnose`.
@@ -89,6 +108,7 @@ pub fn run_gui() {
                 if close_requested_decision(&status) == CloseDecision::PreventAndHide {
                     api.prevent_close();
                     let _ = window.hide();
+                    sync_toggle_item_async(window.app_handle(), false);
                 }
             }
         });
@@ -158,7 +178,11 @@ fn setup_shell(app: &AppHandle, shared: &Arc<Mutex<ShellState>>) -> tauri::Resul
         tray_builder = tray_builder.icon(icon);
     }
     let _tray = tray_builder.build(app)?;
-    shared.lock().unwrap().restart_item = Some(restart_item);
+    {
+        let mut g = shared.lock().unwrap();
+        g.toggle_item = Some(show_item);
+        g.restart_item = Some(restart_item);
+    }
 
     let app_handle = app.clone();
     let shared_start = shared.clone();
@@ -439,6 +463,7 @@ fn finish_external(
             };
             if is_exiting || stale_run {
                 let _ = window.destroy();
+                sync_toggle_item_async(app, false);
                 return;
             }
             refresh_tray(app, &ShellStatus::ReadyExternal { port });
@@ -718,6 +743,7 @@ fn finish_owned(
             };
             if is_exiting || stale_run {
                 let _ = window.destroy();
+                sync_toggle_item_async(app, false);
                 return;
             }
             refresh_tray(
@@ -862,6 +888,9 @@ fn handle_wake(app: &AppHandle) {
                 let visible = window.show().is_ok();
                 let _ = window.unminimize();
                 let focused = window.set_focus().is_ok();
+                if visible {
+                    sync_toggle_item_async(app, true);
+                }
                 if !(visible && focused) {
                     shared.lock().unwrap().wake_pending = true;
                 }
@@ -873,9 +902,25 @@ fn handle_wake(app: &AppHandle) {
     }
 }
 
+/// Tray right-click first item: hide when main window is visible and not
+/// minimized, otherwise wake/show and focus it.
+fn handle_toggle_window(app: &AppHandle) {
+    if shared_of(app).lock().unwrap().status.is_exiting() {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        if window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
+            let _ = window.hide();
+            sync_toggle_item_async(app, false);
+            return;
+        }
+    }
+    handle_wake(app);
+}
+
 fn handle_menu(app: &AppHandle, id: &str) {
     match id {
-        "show" => handle_wake(app),
+        "show" => handle_toggle_window(app),
         "restart" => handle_restart(app),
         "open-data" => open_state_dir(app, true),
         "open-logs" => open_state_dir(app, false),
@@ -917,6 +962,7 @@ fn destroy_main_window(app: &AppHandle) {
             }
             std::thread::sleep(Duration::from_millis(30));
         }
+        sync_toggle_item_async(app, false);
     }
 }
 

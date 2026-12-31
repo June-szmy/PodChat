@@ -965,7 +965,13 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
           status: 'done',
           roundToken: null,
           // ★ v1.17.4（5a）：长回复兜底的 file 卡同样带写盘返回的虚拟路径
-          body: { text: `${rel.split('/').pop()}`, attachments: [{ blob, name: rel.split('/').pop()!, mime: 'text/markdown', size: w.bytes, path: w.path }] } as never,
+          // ★ v1.22.6（#9）：长回复兜底紧贴父回复正文（工具卡之前）
+          body: {
+            text: `${rel.split('/').pop()}`,
+            attachments: [{ blob, name: rel.split('/').pop()!, mime: 'text/markdown', size: w.bytes, path: w.path }],
+            parentMsgId: msgId,
+            parentAttachSlot: 'before_tools',
+          } as never,
         });
         if (fileMsgId) {
           emit({ t: 'message', chatId: chat.id, msg: toMessageDtoForWire(fileMsgId)! });

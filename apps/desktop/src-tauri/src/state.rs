@@ -92,6 +92,15 @@ pub enum WakeDecision {
     RememberPending,
 }
 
+/// Tray right-click first item label derived from main window visibility.
+pub fn toggle_menu_label(window_visible: bool) -> &'static str {
+    if window_visible {
+        "隐藏 PodChat"
+    } else {
+        "显示 PodChat"
+    }
+}
+
 /// Second-instance / tray-left-click wake behaviour.
 pub fn wake_decision(status: &ShellStatus, window_exists: bool) -> WakeDecision {
     if status.is_exiting() {
@@ -266,5 +275,11 @@ mod tests {
         assert_eq!(wake_decision(&ShellStatus::Starting, false), WakeDecision::RememberPending);
         assert_eq!(wake_decision(&owned(), false), WakeDecision::RememberPending);
         assert_eq!(wake_decision(&ShellStatus::Failed { code: "X".into(), message: "y".into() }, false), WakeDecision::RememberPending);
+    }
+
+    #[test]
+    fn toggle_menu_label_reflects_window_visibility() {
+        assert_eq!(toggle_menu_label(true), "隐藏 PodChat");
+        assert_eq!(toggle_menu_label(false), "显示 PodChat");
     }
 }

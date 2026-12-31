@@ -129,6 +129,16 @@
   color: var(--accent);
 }
 
+.iconButton {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .empty {
   margin: auto;
   color: var(--text-dim);

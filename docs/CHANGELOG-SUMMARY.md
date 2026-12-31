@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.5**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.6**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-31（沿用知理整理版）
+
+## v1.22.6 · 2026-12-31
+
+体验优化四项修复与未发版 Windows 桌面壳 PoC 0.1.0 托盘动态文案增量（by 知鱼；经群 `01MB5A0A9SBBYGT8TQ2HY8YF27` 小嘎 / 小白 / 小咪 / 知鱼 2 轮讨论，纪要 `REVIEW-20261231-ux-polish-and-settings.md`，六月 2026-12-31 14:12 拍板排期与 `#9` 方案 C 范围；0 DB schema 变更维持 **`v16`**、0 新增 npm 依赖）：① `#1` 生图候选模型 ID 下拉与刷新（`ImageGenCard.tsx`：选供应商后调用 `api.providerModels` + `<datalist id="podchat-imagegen-models">` + 刷新按钮，兼手填、防切商竞态覆盖与失败保留原值）；② `#3a` GIF / JPEG 发送候选缩略图 404 止血（`blobs.ts` `size === 'thumb'` 白名单补 `.jpeg`/`.gif`，待发区与气泡均用 `<img>` 播原动图）；③ `#4` 桌面顶栏 3 按钮改小图标（`ChatView.tsx` + `ChatView.module.css`：「新会话 / 设置 / 侧栏」改手写内联 SVG `+`/齿轮/右侧分栏，28×28 对齐 `···`，保留 `plainActions.label` 与 `railToggleText` 供窄屏菜单与无障碍断言）；④ `#9` Agent 发文件 / 生图 / 长回复兜底气泡掉到底部修复（方案 C，零 schema 变更：`types.ts` / `dto.ts` 新增 `body.parentMsgId` + `parentAttachSlot`，绝不复用 `replyTo`，`tool-loop.ts` / `turn.ts` / `imagegen.ts` 三处写入；新建 `apps/web/src/lib/messageOrder.ts` + `MessageList.tsx` / `toolcards.ts` 实现同段归位重排、长回复兜底贴父气泡、工具产物排 `ToolCallCard` 后、折叠工具卡不藏附件、跨午夜归入父日期桶、父删/截断孤儿兜底、排除子附件抢占 toolcard anchor；`exporter.ts` Markdown / HTML 导出复用 `orderMessagesForDisplay` 同序，JSONL 保持原 `seq`；不动 L1 上下文、分页与未读游标）；⑤ 未发版 Windows 桌面壳 PoC 0.1.0 增量（不占 Web 版号，`#2`：`state.rs` `toggle_menu_label` + `gui.rs` 后台线程异步 `set_text`，窗口可见显「隐藏 PodChat」并点击隐藏、隐藏/销毁显「显示 PodChat」并点击唤起，左键单击保持始终唤起，`accept-desktop-shell.mjs` 25/25 通过，已重编并同步根目录 `PodChat.exe`）。全量套件总数 **171 套 / 5,370 项**（净增 **+1 套 / +17 项**：新增 `accept-v1226-ux-fixes` 16 项、`accept-desktop-shell` 24→25 增 D25），`npm run typecheck` / `npm run build` 全绿，便携包与 GitHub Release 状态为待打包回填。
 
 ## v1.22.5 · 2026-12-31
 

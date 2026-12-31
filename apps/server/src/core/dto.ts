@@ -21,6 +21,8 @@ export interface MessageDto {
     text: string;
     reasoning?: string;
     replyTo?: string | null;
+    parentMsgId?: string;
+    parentAttachSlot?: 'before_tools' | 'after_tools';
     mentions?: string[];
     attachments?: unknown[];
     /** 识图描述（DESIGN §22）：和 text 并列，前端气泡要显示它 */

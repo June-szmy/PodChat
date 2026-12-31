@@ -115,6 +115,16 @@ export interface MessageBody {
   /** ★ v1.21.0：本轮视频理解审计留痕（结构化元数据）。 */
   video?: Record<string, unknown>;
   replyTo?: string | null;
+  /**
+   * ★ v1.22.6（#9）：归属的父回复消息 ID（绝不复用 replyTo）。
+   *   用于将 agent 发文件 / 生图 / 长回复兜底气泡紧跟父回复展示，不动 seq 与 L1 上下文。
+   */
+  parentMsgId?: string;
+  /**
+   * ★ v1.22.6（#9）：在父回复下的挂载槽位。
+   *   缺省按 'after_tools'；长回复兜底为 'before_tools'，工具产物 send_file / generate_image 为 'after_tools'。
+   */
+  parentAttachSlot?: 'before_tools' | 'after_tools';
   mentions?: string[];
   reasoning?: string;
   /**

@@ -119,6 +119,10 @@ export interface Message {
      */
     tools_after_segment?: string[][];
     replyTo?: string | null;
+    /** ★ v1.22.6（#9）：归属的父回复消息 ID（绝不复用 replyTo） */
+    parentMsgId?: string;
+    /** ★ v1.22.6（#9）：在父回复下的挂载槽位（缺省按 'after_tools'） */
+    parentAttachSlot?: 'before_tools' | 'after_tools';
     mentions?: string[];
     attachments?: Attachment[];
     /** ★ v1.20.0：AI 生图消息元数据（由 generate_image 工具落库） */

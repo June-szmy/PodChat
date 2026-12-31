@@ -232,7 +232,7 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 - **更新日志**（每一版做了什么）：[docs/CHANGELOG-SUMMARY.md](./docs/CHANGELOG-SUMMARY.md)
 - 已知问题与边界：[docs/KNOWN-ISSUES.md](./docs/KNOWN-ISSUES.md)
 - 细节与「定稿和实现哪里不一样」：[docs/reference/PROGRESS.md](./docs/reference/PROGRESS.md) 和 [docs/design/DESIGN-落地差异.md](./docs/design/DESIGN-落地差异.md)
-- 验收：`node scripts/accept-all.mjs`（170 套 / 5353 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
+- 验收：`node scripts/accept-all.mjs`（171 套 / 5370 项），跑完 `node scripts/accept-count.mjs` 对账文档里的数字；逐套项数在 [`docs/reference/SUITES.md`](./docs/reference/SUITES.md)（生成物，别手改）。★ 所有验收脚本**都跑在自己起的进程 + `tmp/` 独立数据目录上**，不会碰你正在用的 `data/app.db`。
 
 ---
 
@@ -291,22 +291,16 @@ $env:DATA_DIR = "D:\PodChat-data"; node dist/server.js
 ## 开发参与模型
 
 **主开发：**
-- Deepseek V4.1 Flash 1017
+- Deepseek V4.1 Flash 1214
 - Gemini 4 Neon
 
-**设计评审：**
+**评审与反馈：**
 - Qwen4 Max
 - Gemini 4 Neon
 - Claude Sonnet 5.5
 - GLM 5.3 Flash
-
-**代码审查：**
-- Gemini 4 Neon
-- GLM 5.3
-
-**意见反馈：**
-- Claude Haiku 5.5
-- GLM 5.3 Flash
+- Kimi K3.2 Flash
+- GPT 6.2 Sol
 
 **预置表情生成：**
 - GPT Image 2.6 Sunburst

@@ -785,6 +785,7 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
               sessionId,
               agentId: agent.id,
               roundToken,
+              parentMsgId: msgId,
               brakeEpoch: opts.brakeEpoch,
               triggerSource: opts.triggerSource,
               generatedImages,
@@ -879,6 +880,9 @@ export async function runToolLoop(deps: TurnLoopDeps, state: TurnLoopState): Pro
                 text: f.name,
                 // ★ v1.17.4（5a）：send_file 的虚拟路径一并落库，附件卡点击优先看原路径当前文件
                 attachments: [{ blob, name: f.name, mime: f.mime, size: f.bytes, path: f.path }],
+                // ★ v1.22.6（#9）：归位到本轮父回复消息下方（工具卡之后）
+                parentMsgId: msgId,
+                parentAttachSlot: 'after_tools',
               } as never,
             });
             if (fileMsgId) {

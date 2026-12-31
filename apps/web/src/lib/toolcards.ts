@@ -108,6 +108,9 @@ export function groupToolCalls(messages: Message[]): Map<string, ToolCallGroup> 
   // 按 seq 升序走一遍，记「同会话段内每个 sender 最近的那条 agent 消息」（跨 session 不串台）
   const lastAgentBySender = new Map<string, string>();
   const sorted = [...messages].sort((a, b) => a.seq - b.seq);
+  const visibleKeys = new Set(
+    sorted.filter((m) => !isToolResult(m)).map((m) => `${m.sessionId ?? ''}\0${m.id}`),
+  );
 
   for (const m of sorted) {
     if (isToolResult(m)) {
@@ -124,7 +127,11 @@ export function groupToolCalls(messages: Message[]): Map<string, ToolCallGroup> 
       continue;
     }
     // agent 的正常消息（text/pass/image…）都算「最近一条」
-    if (m.senderKind === 'agent' && m.senderId) {
+    // ★ v1.22.6（#9）：归位到同段父消息下的子附件不抢占 anchor，避免 generate_image 先于 tool_result 落库
+    //   或后续跳 tool_result 错挂到子气泡导致工具卡丢失
+    const pid = m.body?.parentMsgId;
+    const attachedToParent = !!pid && pid !== m.id && visibleKeys.has(`${m.sessionId ?? ''}\0${pid}`);
+    if (m.senderKind === 'agent' && m.senderId && !attachedToParent) {
       lastAgentBySender.set(`${m.sessionId ?? ''}\0${m.senderId}`, m.id);
     }
   }

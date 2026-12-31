@@ -11,6 +11,7 @@ import { MessageBubble } from './MessageBubble.tsx';
 import { ToolCallCard } from './ToolCallCard.tsx';
 import { useStore } from '../lib/store.ts';
 import { assembleView } from '../lib/timeline.ts';
+import { groupOrderedEntriesByDay, orderSegmentForDisplay } from '../lib/messageOrder.ts';
 import { groupToolCalls } from '../lib/toolcards.ts';
 import { isScrollAtBottom } from '../lib/unread.ts';
 import type { Segment } from '../lib/timeline.ts';
@@ -46,21 +47,6 @@ function segmentLabel(seg: Segment): string {
   if (seg.forkedFrom) bits.push('↘ 分叉');
   if (!seg.known) bits.push('（缺元数据）');
   return bits.join(' · ');
-}
-
-/** 段内再按「天」分组（一天里跨多段时，每段各自从自己的日期头开始） */
-function groupByDay(list: Message[]): { day: string; label: string; items: Message[] }[] {
-  const out: { day: string; label: string; items: Message[] }[] = [];
-  for (const m of list) {
-    const k = dayKey(m.createdAt);
-    let g = out[out.length - 1];
-    if (!g || g.day !== k) {
-      g = { day: k, label: dayLabel(m.createdAt), items: [] };
-      out.push(g);
-    }
-    g.items.push(m);
-  }
-  return out;
 }
 
 export function MessageList() {
@@ -176,24 +162,53 @@ export function MessageList() {
               {seg.messages.length === 0 && (
                 <div className={styles.segEmpty}>这一段还没有消息，说点什么吧（上下文已清空）</div>
               )}
-              {groupByDay(seg.messages.filter((m) => m.kind !== 'tool_result')).map((g) => (
-                <div key={g.day}>
-                  <div className={styles.daySep}>{g.label}</div>
-                  {g.items.map((m, i) => {
-                    const prev = g.items[i - 1];
-                    const showName = !prev || prev.senderId !== m.senderId || prev.senderKind !== m.senderKind;
-                    return (
-                      <div key={m.id}>
-                        <MessageBubble msg={m} showName={showName} />
-                        {/* 这条回复下面挂的「已调用工具 ⌄」；★ v0.21.13 传 agentId 让 chipsOnly 能绑 self/ */}
-                        {toolGroups?.get(m.id) && (
-                          <ToolCallCard group={toolGroups.get(m.id)!} agentId={m.senderKind === 'agent' ? (m.senderId ?? undefined) : undefined} />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+              {groupOrderedEntriesByDay(
+                orderSegmentForDisplay(seg.messages.filter((m) => m.kind !== 'tool_result')),
+                dayKey,
+                dayLabel,
+              ).map((g) => {
+                let prevVisual: Message | null = null;
+                const nextShowName = (m: Message): boolean => {
+                  const show = !prevVisual || prevVisual.senderId !== m.senderId || prevVisual.senderKind !== m.senderKind;
+                  prevVisual = m;
+                  return show;
+                };
+                return (
+                  <div key={g.day}>
+                    <div className={styles.daySep}>{g.label}</div>
+                    {g.entries.map((entry) => {
+                      const parentShowName = nextShowName(entry.parent);
+                      const beforeShowNames = entry.beforeTools.map((c) => nextShowName(c));
+                      const toolGroup = toolGroups?.get(entry.parent.id);
+                      const afterShowNames = entry.afterTools.map((c) => nextShowName(c));
+                      return (
+                        <div key={entry.parent.id}>
+                          <div data-msg-id={entry.parent.id}>
+                            <MessageBubble msg={entry.parent} showName={parentShowName} />
+                          </div>
+                          {entry.beforeTools.map((child, ci) => (
+                            <div key={child.id} data-msg-id={child.id}>
+                              <MessageBubble msg={child} showName={beforeShowNames[ci]!} />
+                            </div>
+                          ))}
+                          {/* 这条回复下面挂的「已调用工具 ⌄」；★ v0.21.13 传 agentId 让 chipsOnly 能绑 self/ */}
+                          {toolGroup && (
+                            <ToolCallCard
+                              group={toolGroup}
+                              agentId={entry.parent.senderKind === 'agent' ? (entry.parent.senderId ?? undefined) : undefined}
+                            />
+                          )}
+                          {entry.afterTools.map((child, ci) => (
+                            <div key={child.id} data-msg-id={child.id}>
+                              <MessageBubble msg={child} showName={afterShowNames[ci]!} />
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
               {/* 段内找不到归属的工具结果只留在本段底部，不跨段泄露到其他会话 */}
               {toolGroups?.get('__orphan__') && <ToolCallCard group={toolGroups.get('__orphan__')!} />}
             </div>

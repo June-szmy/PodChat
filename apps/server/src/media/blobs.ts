@@ -67,7 +67,7 @@ export function resolveBlob(hash: string, size: 'thumb' | 'full'): BlobFile | nu
   const safe = hash.replace(/[^a-zA-Z0-9._-]/g, '');
   const suffixes =
     size === 'thumb'
-      ? ['.thumb.webp', '.sm.webp', '.webp', '.png', '.jpg']
+      ? ['.thumb.webp', '.sm.webp', '.webp', '.png', '.jpg', '.jpeg', '.gif']
       : ['.webp', '.png', '.jpg', '.jpeg', '.gif', '.orig.png', '.orig.webp', '.txt', '.md', '.json', '.csv', '.pdf', '.zip',
          // ★ v1.9.0：文本/代码后缀（`.html/.htm/.svg/.xml` 不在此列，见上面 MIME 注释）
          '.py', '.js', '.mjs', '.ts', '.tsx', '.sh', '.log', '.sql', '.yml', '.yaml', '.ps1', '.toml', '.css',

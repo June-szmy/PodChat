@@ -88,11 +88,61 @@ export function exportBody(m: Message): string {
   return [text, ...parts, ...leftoverDescs(atts, descs), ...leftoverVideoDescs(atts, videoDescs)].filter(Boolean).join('\n') || '（空）';
 }
 
+/**
+ * ★ v1.22.6（#9）：按展示顺序重排导出消息（与前端 messageOrder.ts 同口径）。
+ *   同列表内带有 `body.parentMsgId` 且能找到对应父消息的子消息，
+ *   按 `before_tools` → `after_tools` 紧跟父消息排列（各自按原 seq 升序）；
+ *   找不到父消息的孤儿附件保留在原 seq 位置兜底，绝不丢失。
+ */
+export function orderMessagesForDisplay(msgs: Message[]): Message[] {
+  const byId = new Map<string, Message>();
+  for (const m of msgs) {
+    byId.set(m.id, m);
+  }
+  const deduped = [...byId.values()].sort((a, b) => a.seq - b.seq);
+
+  const isTopLevelParent = (id: string): boolean => {
+    const p = byId.get(id);
+    if (!p) return false;
+    const gp = p.body?.parentMsgId;
+    return !(gp && gp !== p.id && byId.has(gp));
+  };
+
+  const beforeMap = new Map<string, Message[]>();
+  const afterMap = new Map<string, Message[]>();
+  const attachedIds = new Set<string>();
+
+  for (const m of deduped) {
+    const pid = m.body?.parentMsgId;
+    if (!pid || pid === m.id || !isTopLevelParent(pid)) continue;
+    attachedIds.add(m.id);
+    const targetMap = m.body.parentAttachSlot === 'before_tools' ? beforeMap : afterMap;
+    let list = targetMap.get(pid);
+    if (!list) {
+      list = [];
+      targetMap.set(pid, list);
+    }
+    list.push(m);
+  }
+
+  const out: Message[] = [];
+  for (const m of deduped) {
+    if (attachedIds.has(m.id)) continue;
+    out.push(m);
+    const before = beforeMap.get(m.id);
+    if (before) out.push(...before);
+    const after = afterMap.get(m.id);
+    if (after) out.push(...after);
+  }
+  return out;
+}
+
 function toMd(session: ReturnType<typeof getSession> & object, chatTitle: string, msgs: Message[]): string {
   const s = session as unknown as { title: string; started_at: number | null; summary: string | null };
+  const ordered = orderMessagesForDisplay(msgs);
   const lines: string[] = [`# ${chatTitle || '会话'} · ${s.title}`, ''];
   if (s.summary) lines.push('> **摘要**：' + s.summary.replace(/\n/g, ' '), '');
-  for (const m of msgs) {
+  for (const m of ordered) {
     const name = senderName(m);
     const u = m.usage;
     const meta = u
@@ -169,11 +219,12 @@ function escapeHtml(s: string): string {
 
 function toHtml(session: ReturnType<typeof getSession>, chatTitle: string, msgs: Message[]): string {
   const s = session as unknown as { title: string; summary: string | null };
+  const ordered = orderMessagesForDisplay(msgs);
   /** ★ 2026-12-01：MD/JSONL 都有摘要，HTML 以前漏了；补在正文前面 */
   const summaryHtml = s.summary
     ? `<blockquote class="summary"><b>摘要：</b>${escapeHtml(s.summary).replace(/\n/g, '<br>')}</blockquote>`
     : '';
-  const rows = msgs
+  const rows = ordered
     .map((m) => {
       const mine = m.sender_kind === 'user';
       const name = escapeHtml(senderName(m));

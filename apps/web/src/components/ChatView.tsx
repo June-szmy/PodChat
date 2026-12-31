@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { MessageList } from './MessageList.tsx';
 import { Composer } from './Composer.tsx';
 import { Avatar } from './Avatar.tsx';
@@ -91,6 +91,7 @@ export function ChatView({
     id: string;
     label: string;
     title: string;
+    icon?: ReactNode;
     disabled?: boolean;
     active?: boolean;
     /** 只在手机上给（桌面上有常驻侧栏，不需要这个入口） */
@@ -99,9 +100,33 @@ export function ChatView({
     desktopOnly?: boolean;
     onSelect: () => void;
   }[] = [
-    { id: 'newSession', label: busy ? '…' : '新会话', title: '开一个新会话（旧会话归档）', disabled: busy, onSelect: () => void onNewSession() },
+    {
+      id: 'newSession',
+      label: busy ? '…' : '新会话',
+      title: '开一个新会话（旧会话归档）',
+      icon: busy ? (
+        '…'
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ pointerEvents: 'none' }}>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      ),
+      disabled: busy,
+      onSelect: () => void onNewSession(),
+    },
     { id: 'combo', label: '综合', title: '成员 + 上下文（本轮塞了什么）', mobileOnly: true, onSelect: onOpenContext },
-    { id: 'settings', label: '设置', title: '设置', onSelect: onOpenSettings },
+    {
+      id: 'settings',
+      label: '设置',
+      title: '设置',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ pointerEvents: 'none' }}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      ),
+      onSelect: onOpenSettings,
+    },
   ];
   if (onToggleRail) {
     plainActions.push({
@@ -109,6 +134,12 @@ export function ChatView({
       desktopOnly: true,
       label: railToggleText(railOpen),
       title: railToggleLabel(railOpen),
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ pointerEvents: 'none' }}>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <line x1="15" y1="4" x2="15" y2="20" />
+        </svg>
+      ),
       active: railOpen,
       onSelect: onToggleRail,
     });
@@ -304,12 +335,14 @@ export function ChatView({
             {plainActions.filter((a) => !a.mobileOnly).map((a) => (
               <button
                 key={a.id}
-                className={`${styles.actionButton} ${a.active ? styles.actionActive : ''}`}
-                title={a.title}
+                type="button"
+                className={`${styles.actionButton} ${a.icon ? styles.iconButton : ''} ${a.active ? styles.actionActive : ''}`}
+                title={a.title ?? a.label}
+                aria-label={a.title ?? a.label}
                 disabled={a.disabled}
                 onClick={a.onSelect}
               >
-                {a.label}
+                {a.icon ?? a.label}
               </button>
             ))}
           </span>
