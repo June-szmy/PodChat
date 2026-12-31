@@ -1,10 +1,14 @@
 # PodChat 版本史（内部）
 
 > 按版本倒序，只写**每一版做了什么**（怎么做的、为什么这么做见各自的 `docs/changelogs/` 与设计稿）。
-> 当前版本 **v1.22.7**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
+> 当前版本 **v1.22.8**，schema **v16**。逐套验收项数见 [`reference/SUITES.md`](./reference/SUITES.md)。
 > ★ **这份是内部的**（含评审、断言、根因这类视角），**不进便携包**。
 >   便携包带的是 [`UPDATE-NOTES.md`](./UPDATE-NOTES.md) —— 那份只说多了什么功能、修了什么。
 > by 知鱼 · 2026-12-31（沿用知理整理版）
+
+## v1.22.8 · 2026-12-31
+
+设置页按六月定版 9 页重分类（`#8`，含「插件」主从布局，by 知鱼；承接 `REVIEW-20261231-ux-polish-and-settings.md` 9 页定版与排期，经群 `v1.22.8 方案评审：设置页 9 页重分类与插件主从布局` `01MB5SZQ6XJQH03VJK6D3ZMQXV` 小嘎 / 小白 / 小咪 / 知鱼 3 轮评审 3/3 全员「能」、0 阻塞，定稿 `PLAN-20261231-settings-reorg-v1228.md` v3 与 `REVIEW-20261231-v1228-settings-reorg.md`，六月拍板按默认 `D1~D4` 全 A 开工；0 DB schema 变更维持 **`v16`**、0 后端 API 变更、0 新增 npm 依赖）：① 顶层设置页由 14 页收口为 **9 页**——个人与外观（`ProfileTab`+`UiTab`，保留各自独立保存路径）、会话与表情（二级：会话/表情）、群聊规则（原样保留 `v1.22.7`）、Agent 与记忆（Agent 档案 + 记忆三件套[`CoreLimitsCard` + 自 `DataTab`/`SecurityTab` 迁出的 `AutoSummaryCard`/`ReflectCard`] + 默认收起受控 `<CollapsibleSection id="agent-limits">` 折叠限额区，`AgentsTab.tsx` 460 行稳守 `<= 500` 行红线）、连接与网络（3 枚二级子 Tab：供应商与模型 / 外部通道 / 代理与局域网，同文件定义 `OutboundNetworkCard` 与迁自 `SecurityTab` 的 `LanSection`）、插件（主从布局）、数据（2 枚二级子 Tab：备份与审计[保留单段「立即摘要」] / 共享与挂载）、花费与预算（整页改名）、安全（仅留凭据库锁/空闲锁/改口令），严格保留 `initialTab?: Tab` 与 `useEffect([initialTab])` 兼容群聊顶栏直达群规则；② 新建零 React/DOM 依赖纯模块 `apps/web/src/lib/settingsPlugins.ts`（声明式注册表 `SETTINGS_PLUGINS`、分词中英别名搜索 `filterPlugins`、四路判别联合 `derivePluginStatus`[识图与视频 `mode='self'` 判绿点「模型直传」不误判警告，缺字段/未知 `mode` 兜底 `off`]、按 `PluginId` 单调 `reqSeq` 状态机 `createPluginStatusStore`/`beginPluginRequest`/`applyPluginResponse` 根治初始慢 GET 覆盖新保存）与 `PluginsTab.tsx`（`Promise.allSettled` 预加载、`store.locked` 监听、惰性首次挂载 + 隐藏保活、字面量 JSX 挂载、非嵌套按钮 `.pluginItemRow`+`.pluginRetryBtn` 显式错误重试、空搜索保住右侧编辑态、`<= 640px` 窄屏横向芯片条），4 个叶组件（剥离 `<ImageGenCard>`/`<VideoCard>` 后的 `VisionTab`、`ImageGenCard`、`VideoCard`、`SearchTab`）6 处保存点接极轻 `onSaved?: () => void`；③ `shared.tsx` 抽取共用 `SubTabItem`/`SubTabs` 供三处二级子 Tab 复用，页内二级子 Tab 与插件详情统一惰性首次挂载 + 隐藏保活（0 定时器/0 全局监听，切换 0 丢草稿），清理 `SecurityTab.tsx` 未使用的 `chatLayout` 死代码并同步全仓 7 处旧 Tab 路径中文引导文案（`App.tsx`×2、`StickerPicker.tsx`、`ChatList.tsx`、`RulesTab.tsx`、`ChatsTab.tsx`、`VisionTab.tsx`）；④ `scripts/fixtures/settings-decls.json` 精确更新 `56 → 66` 项，同步 5 套历史强耦合脚本（`accept-settings-split`、`accept-ui-tab`、`accept-external`、`accept-image-gen`、`accept-video` 去硬编码 56 改双向集合相等 + 唯一性校验），新增 `scripts/accept-v1228-settings-reorg.mjs`（50 项真断言并登记 `scripts/lib/suites.mjs`）。套件总数 **173 套 / 5,438 项**（较 `v1.22.7` 净增 **+1 套 / +50 项**），全量 173 套 / 5,438 项验收、`dist` 重启与便携包打包发布待本轮收尾最终落地后核销。
 
 ## v1.22.7 · 2026-12-31
 

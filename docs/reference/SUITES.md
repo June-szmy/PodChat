@@ -179,5 +179,6 @@
 | v1.22.5 红点未读全链路（SQL 过滤·video·零 NULL 传播 / 纯只读 GET·readSnapshotSeq / POST /read 夹紧·真实 lastReadSeq / 6 出口 WS 推送 / 前端 unread.ts 状态机 12 场景与接线） | 37 | `scripts/accept-unread.mjs` |
 | v1.22.6 UX 修复（#3a GIF/JPEG 缩略图 200 / #1 生图模型 datalist 与刷新竞态护栏 / #4 顶栏 3 图标与 a11y / #9 气泡归位·跨午夜·去重·toolcards·导出·DTO·写点守卫） | 16 | `scripts/accept-v1226-ux-fixes.mjs` |
 | v1.22.7 群聊节奏与规则（#5 快捷轮数与并发全序守卫 / #6 讨论进度零破坏缓存与多子轮抓包 / #7 预设与跨目标脏键守卫 / D2·D5 源码接线） | 18 | `scripts/accept-v1227-group-rhythm.mjs` |
+| v1.22.8 设置页 9 页重分类与插件主从布局（注册表与分词检索 / 四插件判别联合与 self 绿灯 / reqSeq 防竞态与错误重试 / 9 页与惰性保活 / 66 项声明双向变异） | 50 | `scripts/accept-v1228-settings-reorg.mjs` |
 
-**合计：172 套 / 5388 项**
+**合计：173 套 / 5438 项**
