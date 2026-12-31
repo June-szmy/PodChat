@@ -239,6 +239,22 @@ export function budgetGate(
 
 // ---------------------------------------------------------------- 自动接力
 
+/** 一轮里最多几个子轮（安全上限，防 rules 被手改成离谱值） */
+export const HARD_MAX_SUBROUNDS = 12;
+
+/**
+ * 计算本轮允许运行的最多子轮数（#6 讨论进度提示与前端真实生效上限口径同源）：
+ * - !auto_continue 或 speak_policy !== 'pooled' → 1
+ * - max_agent_chain <= 0 → 1（shouldContinueRound 首子轮后 0 >= 0 必停）
+ * - 否则 Math.max(1, Math.min(maxAutoTurns, poolBudget + 1, HARD_MAX_SUBROUNDS))
+ *   （max_agent_chain >= 1 为条件早停闸，不钳位上限）
+ */
+export function computeMaxSubRounds(rules: Required<ChatRules>): number {
+  if (!rules.auto_continue || rules.speak_policy !== 'pooled') return 1;
+  if (rules.max_agent_chain <= 0) return 1;
+  return Math.max(1, Math.min(rules.maxAutoTurns, rules.poolBudget + 1, HARD_MAX_SUBROUNDS));
+}
+
 export type ContinueVerdict =
   | { go: true; reason: string }
   | { go: false; reason: string };

@@ -979,3 +979,140 @@
   flex: none;
 }
 
+/* ---------------------------------------------------------------- v1.22.7（#7）群规则简化降噪 */
+
+.inheritMirror {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.inheritChip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  color: var(--text-sub);
+}
+
+.presetBox {
+  margin-bottom: 12px;
+}
+
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.presetChip {
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  color: var(--text-sub);
+  cursor: pointer;
+}
+
+.presetChip:hover:not(.presetChipReadonly) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.presetChipReadonly {
+  cursor: default;
+  opacity: 0.78;
+}
+
+.presetChipActive {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-main));
+  color: var(--accent);
+  font-weight: 500;
+  opacity: 1;
+}
+
+.presetDesc {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin: 6px 0 0;
+}
+
+.roundsRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.roundsStepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.roundsBtn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-side);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.roundsBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.roundsBtn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.roundsVal {
+  min-width: 40px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.advancedWrap {
+  margin: 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px 12px;
+  background: var(--bg-side);
+}
+
+.advancedGroupTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-sub);
+  margin: 10px 0 6px;
+}
+
+.keyHint {
+  font-family: ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-dim);
+  background: var(--bg-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-left: 4px;
+}
+

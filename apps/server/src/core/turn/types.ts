@@ -3,7 +3,7 @@
 // Created by Zhili
 // Executive Produced by June
 import type { Adapter, Capabilities, ProviderConfig, StreamDebug, ToolCall, ToolSchema } from '../../providers/types.js';
-import type { AssembledContext } from '../context.js';
+import type { AssembledContext, DiscussionProgress } from '../context.js';
 import type { TurnBudget } from '../files.js';
 import type { HandoffSink } from '../handoff.js';
 import type { ResolvedModel } from '../modeltier.js';
@@ -64,6 +64,8 @@ export interface TurnOptions {
   triggerMessageId?: string;
   /** ★ v1.13.1（P1）：强迫发言等附加到易变 tail 的提示 */
   forcedNotice?: string;
+  /** ★ v1.22.7（#6）：群聊多轮讨论进度 */
+  discussionProgress?: DiscussionProgress;
   /** 已存在的占位消息 id（orchestrator 预先建好 queued 消息） */
   msgId: string;
   /** ★ v1.11.0（R3a C13）：必填刹车代际，仅由入口同步块捕获并向下透传 */

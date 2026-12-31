@@ -263,6 +263,7 @@ export default function App() {
    */
   const [mobileChat, setMobileChat] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'rules' | undefined>(undefined);
   /** 手机端的群成员抽屉（桌面右栏窄屏时是隐藏的，成员得有个入口） */
   const [membersOpen, setMembersOpen] = useState(false);
   const activeChatId = useStore((s) => s.activeChatId);
@@ -489,7 +490,13 @@ export default function App() {
       style={{ '--side-w': `${sideW}px`, '--right-w': `${railW}px` } as CSSProperties}
     >
       <div className={`${styles.side} ${mobileChat ? styles.hideMobile : ''}`}>
-        <ChatList onOpenSettings={() => setSettingsOpen(true)} onOpenChat={openChatFromList} />
+        <ChatList
+          onOpenSettings={() => {
+            setSettingsInitialTab(undefined);
+            setSettingsOpen(true);
+          }}
+          onOpenChat={openChatFromList}
+        />
       </div>
       <div
         className={`${styles.hResizer} ${styles.sideResizer} ${mobileChat ? styles.hideMobile : ''}`}
@@ -501,7 +508,10 @@ export default function App() {
       />
       <div className={`${styles.center} ${mobileChat ? '' : styles.hideMobile}`}>
         <ChatView
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={(tab) => {
+            setSettingsInitialTab(tab);
+            setSettingsOpen(true);
+          }}
           onOpenContext={openCombo}
           compact={width < 720}
           // 只在手机上给「返回」（桌面上没有可返回的地方）
@@ -543,7 +553,15 @@ export default function App() {
       {membersOpen && <MobileMembersDrawer onClose={() => setMembersOpen(false)} />}
       {/* ★ v0.21.6：错误条自己会消失、也能关（以前只写在 App.module.css 里，永远挂着） */}
       <ErrorBar />
-      {settingsOpen && <Settings onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <Settings
+          initialTab={settingsInitialTab}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitialTab(undefined);
+          }}
+        />
+      )}
       {/* ★ v0.21.9：预览不再是独立浮层 —— 它成了右栏/窄屏 sheet 的级 1 内容（DESIGN §3） */}
       <UnlockOverlay />
       <LanAuthOverlay />

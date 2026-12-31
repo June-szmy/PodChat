@@ -245,9 +245,17 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       });
       updated = res.chat;
     } else {
+      let rulesToUpdate: Record<string, unknown> | undefined;
+      if (incomingRules && typeof incomingRules === 'object') {
+        rulesToUpdate = { ...incomingRules };
+        delete rulesToUpdate.safe_mode;
+        delete rulesToUpdate.safe_mode_until;
+        delete rulesToUpdate.safe_mode_reason;
+        delete rulesToUpdate.safe_mode_at;
+      }
       updated = updateChat(req.params.id, {
         title: b.title !== undefined ? (b.title as string | null) : undefined,
-        rules: b.rules as never,
+        rules: rulesToUpdate as never,
         archived: normalizedArchived,
         // ★ v0.11：群聊/DM 能换头像了
         avatar_blob: b.avatar_blob !== undefined ? (b.avatar_blob as string | null) : undefined,

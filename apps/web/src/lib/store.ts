@@ -14,7 +14,8 @@ import {
   resolveSendSessionId,
   shouldWarnAnchorTail,
 } from './sendtarget.ts';
-import type { Agent, Attachment, Chat, Message, Prefs, Provider, VideoExtractConfig } from './types.ts';
+import type { Agent, Attachment, Chat, ChatRules, Message, Prefs, Provider, VideoExtractConfig } from './types.ts';
+import { applyIncomingChatRules, createBootstrapGuard, mergeBootstrapChats } from './groupRules.ts';
 import { previewOfMessage } from './chatpreview.ts';
 import { applyTheme } from './theme.ts';
 import { refreshStickers } from './stickers.ts';
@@ -234,6 +235,8 @@ interface State {
   savePrefs: (patch: Partial<Prefs>) => Promise<void>;
   /** ★ v1.20.2：保存人设与 L3 核心记忆字数上限（一律以服务端回包覆盖本地；409 刷新本地并抛错） */
   saveCoreLimits: (patch: { persona?: number; relation?: number; rules?: number; reset?: boolean }) => Promise<{ ok: boolean; limits: CoreLimits; version: number }>;
+  /** ★ v1.22.7：仅合并单群规则域字段（按 (rulesEpoch, rulesRev) 全序防乱序，绝不覆写 title/avatar/members） */
+  applyChatRulesUpdate: (chatId: string, incomingChat: Chat, sentPatch?: Partial<ChatRules>) => void;
   agentOf: (id: string | null) => Agent | undefined;
   chatOf: (id: string | null) => Chat | undefined;
   /** 时间线（按 session 分段后的视图模型） */
@@ -327,9 +330,15 @@ function buildViewCtx(
 
 let booting = false;
 let messagesReqId = 0;
+let bootstrapReqSeq = 0;
+const bootstrapGuard = createBootstrapGuard();
 const sessionsReqSeq = new Map<string, number>();
 let inFlightWsMsgs = new Map<string, Message>();
 const countedWsMsgIds = new Set<string>();
+
+function acceptBootstrap(b: { rulesEpoch?: number }, reqSeq: number): boolean {
+  return bootstrapGuard.accept(b, reqSeq);
+}
 
 export const useStore = create<State>((set, get) => {
   const unreadCtrl = createUnreadController({
@@ -463,12 +472,14 @@ export const useStore = create<State>((set, get) => {
     if (booting) return;
     booting = true;
     try {
+      const reqSeq = ++bootstrapReqSeq;
       const b = await api.bootstrap();
-      set({
+      if (!acceptBootstrap(b, reqSeq)) return;
+      set((s) => ({
         ready: true,
         me: b.me,
         agents: b.agents,
-        chats: b.chats,
+        chats: mergeBootstrapChats(s.chats, b.chats),
         providers: b.providers,
         prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
         fxRate: b.fx?.cnyPerUsd ?? 0,
@@ -478,7 +489,7 @@ export const useStore = create<State>((set, get) => {
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
-      });
+      }));
       // 服务端偏好是真源；首屏那个缓存值到这里被纠正
       applyTheme(b.prefs?.theme ?? 'light');
 
@@ -508,11 +519,13 @@ export const useStore = create<State>((set, get) => {
           onReconnect: () => {
             void (async () => {
               try {
+                const reconnectSeq = ++bootstrapReqSeq;
                 const b = await api.bootstrap();
-                set({
+                if (!acceptBootstrap(b, reconnectSeq)) return;
+                set((s) => ({
                   me: b.me,
                   agents: b.agents,
-                  chats: b.chats,
+                  chats: mergeBootstrapChats(s.chats, b.chats),
                   providers: b.providers,
                   coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
                   coreLimitsVersion: b.coreLimitsVersion ?? 0,
@@ -520,7 +533,7 @@ export const useStore = create<State>((set, get) => {
                   chatLayout: b.chatLayout ?? 'grouped',
                   locked: b.lock.locked,
                   needsSetup: Boolean(b.lock.needsSetup),
-                });
+                }));
                 const chatId = get().activeChatId;
                 if (chatId) await get().loadMessages(chatId);
                 void get().loadUnread();
@@ -567,12 +580,13 @@ export const useStore = create<State>((set, get) => {
    */
   async refreshStore() {
     try {
+      const reqSeq = ++bootstrapReqSeq;
       const b = await api.bootstrap();
+      if (!acceptBootstrap(b, reqSeq)) return;
       const reconciled = reconcileActiveChatOnBootstrap(get(), b.chats);
       const basePatch = {
         me: b.me,
         agents: b.agents,
-        chats: b.chats,
         providers: b.providers,
         prefs: b.prefs ?? { dmAutoCard: false, theme: 'light', costUnit: 'cny', toolCards: 'all' },
         fxRate: b.fx?.cnyPerUsd ?? 0,
@@ -585,8 +599,9 @@ export const useStore = create<State>((set, get) => {
       };
       if (!reconciled.shouldLoadMessages && reconciled.activeChatId === null) {
         countedWsMsgIds.clear();
-        set({
+        set((s) => ({
           ...basePatch,
+          chats: mergeBootstrapChats(s.chats, b.chats),
           activeChatId: null,
           messages: reconciled.messages ?? [],
           messagesHasMore: false,
@@ -600,9 +615,12 @@ export const useStore = create<State>((set, get) => {
           reasoning: {},
           queue: reconciled.queue ?? [],
           typing: {},
-        });
+        }));
       } else {
-        set(basePatch);
+        set((s) => ({
+          ...basePatch,
+          chats: mergeBootstrapChats(s.chats, b.chats),
+        }));
       }
       applyTheme(b.prefs?.theme ?? 'light');
       const chatId = get().activeChatId;
@@ -615,6 +633,12 @@ export const useStore = create<State>((set, get) => {
       }
       get().setError((e as Error).message);
     }
+  },
+
+  applyChatRulesUpdate(chatId, incomingChat, sentPatch) {
+    set((s) => ({
+      chats: s.chats.map((c) => (c.id === chatId ? applyIncomingChatRules(c, incomingChat, sentPatch) : c)),
+    }));
   },
 
   async selectChat(id) {

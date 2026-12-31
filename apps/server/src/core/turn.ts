@@ -337,6 +337,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
       currentText: opts.triggerText,
       triggerMessageId: opts.triggerMessageId,
       forcedNotice: opts.forcedNotice,
+      discussionProgress: opts.discussionProgress,
       /** ★ v1.7.2：把触发者传下去 —— 「## 现在」块要据此标【名字·外部】 */
       triggerSource: opts.triggerSource,
       // ★ v0.6.1：显式把本轮 session 传进去，别让 assemble 自己猜 activeSession

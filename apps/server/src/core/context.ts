@@ -981,6 +981,19 @@ export function capHandoffNotes<T extends { kind: string; body: { text: string; 
   return out;
 }
 
+export interface DiscussionProgress {
+  current: number;
+  max: number;
+}
+
+export function formatDiscussionProgress(progress?: DiscussionProgress): string {
+  if (!progress || progress.max <= 1 || progress.current < 1) return '';
+  if (progress.current >= progress.max) {
+    return `本话题讨论进度：第 ${progress.current} / 最多 ${progress.max} 轮（本轮为最后一轮，请自然收口）。`;
+  }
+  return `本话题讨论进度：第 ${progress.current} / 最多 ${progress.max} 轮（可能提前结束）。`;
+}
+
 export function assemble(args: {
   agent: Agent;
   chat: Chat;
@@ -991,6 +1004,8 @@ export function assemble(args: {
   triggerMessageId?: string;
   /** ★ v1.13.1（P1）：附加到末尾易变 tail 的提示（如强迫发言指令） */
   forcedNotice?: string;
+  /** ★ v1.22.7（#6）：群聊多轮讨论进度（仅群聊生效，拼入末尾易变 tail，零破坏 Prompt Cache） */
+  discussionProgress?: DiscussionProgress;
   /**
    * ★★ v1.7.2：谁触发的那一轮（`'user'` / `'external:<agentId>'` / `'system:<用途>'`）。
    *   只用于给「## 现在」块标说话人 —— 外部 agent 的话在这个位置**必须**带前缀，
@@ -1243,10 +1258,12 @@ export function assemble(args: {
    */
   const tail: string[] = [];
   if (searchText) tail.push(searchText);
+  const progressNotice = chat.kind === 'group' ? formatDiscussionProgress(args.discussionProgress) : '';
   const triggerInPicked = Boolean(triggerMessageId && picked.some((m) => m.id === triggerMessageId));
-  if (triggerInPicked) {
-    tail.push(`## 现在（${nowStamp()}）${forcedNotice ? `\n${forcedNotice}` : ''}`);
-  } else {
+  const nowLines: string[] = [`## 现在（${nowStamp()}）`];
+  if (progressNotice) nowLines.push(progressNotice);
+  if (forcedNotice) nowLines.push(forcedNotice);
+  if (!triggerInPicked) {
     /**
      * ★★ v1.7.2：「## 现在」块也要标说话人。
      *   外部 agent 发的消息既是触发本轮的那条、又会以「现在」的形式出现 —— 以前这里只有裸正文，
@@ -1258,8 +1275,9 @@ export function assemble(args: {
       const extSender = lookupSender(triggerSource.slice('external:'.length));
       if (extSender) currentLabel = `【${extSender.name}·外部】`;
     }
-    tail.push(`## 现在（${nowStamp()}）\n${forcedNotice ? `${forcedNotice}\n` : ''}${currentLabel}${currentText}`);
+    nowLines.push(`${currentLabel}${currentText}`);
   }
+  tail.push(nowLines.join('\n'));
   messages.push({ role: 'user', content: tail.join('\n\n') });
 
   const currentTokens = estimateTokens(tail.join('\n\n'));

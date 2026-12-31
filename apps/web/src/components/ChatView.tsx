@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageList } from './MessageList.tsx';
 import { Composer } from './Composer.tsx';
 import { Avatar } from './Avatar.tsx';
@@ -16,6 +16,17 @@ import { api } from '../lib/api.ts';
 import { railToggleLabel, railToggleText } from '../lib/rail.ts';
 import { chatDisplayName, dmPartner } from '../lib/chatname.ts';
 import { resolveExportTarget } from '../lib/timeline.ts';
+import {
+  DISCUSSION_ROUNDS_MIN,
+  DISCUSSION_ROUNDS_STEPPER_MAX,
+  buildDiscussionRoundsPatch,
+  buildSwitchToPooledPatch,
+  isChainZeroBlocked,
+  isCustomDiscussionCombo,
+  readDiscussionRounds,
+  rhythmQueue,
+  type RhythmIntent,
+} from '../lib/groupRules.ts';
 import styles from './ChatView.module.css';
 
 export function ChatView({
@@ -26,7 +37,7 @@ export function ChatView({
   onOpenMembers,
   onToggleRail,
 }: {
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: 'rules') => void;
   /** ★ v0.23.2：打开「综合」页（成员 + 上下文）—— 手机开抽屉，桌面开右栏 */
   onOpenContext: () => void;
   /**
@@ -66,6 +77,8 @@ export function ChatView({
   const activeSessionId = useStore((s) => s.activeSessionId);
   const hiddenNotices = useStore((s) => s.hiddenNotices);
   const restoreNotices = useStore((s) => s.restoreNotices);
+  const prefs = useStore((s) => s.prefs);
+  const savePrefs = useStore((s) => s.savePrefs);
   /** ★ 2026-11-26：顶栏那个侧栏开关要知道当前状态（文案和 aria-pressed 都靠它） */
   const railOpen = useStore((s) => s.railOpen);
   const [busy, setBusy] = useState(false);
@@ -78,6 +91,79 @@ export function ChatView({
   const [sessionsOpen, setSessionsOpen] = useState(false);
   /** ★ v0.21.8：会话编辑面板（复用设置页那份） */
   const [editingChat, setEditingChat] = useState(false);
+  /** ★ v1.22.7（#5 + D4）：快捷讨论轮数队列订阅与双载体非报错轻提示 */
+  const [, setRhythmTick] = useState(0);
+  const [rhythmNotice, setRhythmNotice] = useState('');
+  const rhythmTimerRef = useRef<number | null>(null);
+  const activeChatIdRef = useRef<string | null>(activeChatId);
+  const wasInheritMapRef = useRef<Map<string, boolean>>(new Map());
+
+  useEffect(() => {
+    activeChatIdRef.current = activeChatId;
+    if (rhythmTimerRef.current !== null) {
+      window.clearTimeout(rhythmTimerRef.current);
+      rhythmTimerRef.current = null;
+    }
+    // 切群仅清当前视图轻提示，绝不取消旧群待发包
+    setRhythmNotice('');
+  }, [activeChatId]);
+
+  useEffect(() => {
+    const showRhythmNotice = (text: string) => {
+      setRhythmNotice(text);
+      if (rhythmTimerRef.current !== null) {
+        window.clearTimeout(rhythmTimerRef.current);
+      }
+      rhythmTimerRef.current = window.setTimeout(() => {
+        setRhythmNotice('');
+        rhythmTimerRef.current = null;
+      }, 3500);
+    };
+
+    rhythmQueue.configure({
+      async submit(chatId: string, intent: RhythmIntent) {
+        const latestChat = useStore.getState().chatOf(chatId);
+        if (latestChat?.rules.rules_mode === 'inherit') {
+          wasInheritMapRef.current.set(chatId, true);
+        }
+        const sentPatch =
+          intent.kind === 'switch_to_pooled'
+            ? buildSwitchToPooledPatch({
+                pool_size: latestChat?.rules.pool_size ?? 2,
+                max_speakers_per_round: latestChat?.rules.max_speakers_per_round ?? 5,
+              })
+            : buildDiscussionRoundsPatch(intent.targetRounds ?? DISCUSSION_ROUNDS_MIN);
+        const res = await api.updateChat(chatId, { rules: sentPatch });
+        return { res, sentPatch };
+      },
+      onSuccess(chatId, res, _intent, sentPatch) {
+        useStore.getState().applyChatRulesUpdate(chatId, res, sentPatch);
+        if (wasInheritMapRef.current.get(chatId)) {
+          wasInheritMapRef.current.delete(chatId);
+          if (activeChatIdRef.current === chatId) {
+            showRhythmNotice('已转为本群独立规则');
+          }
+        }
+      },
+      onError(chatId, err) {
+        wasInheritMapRef.current.delete(chatId);
+        useStore.getState().setError(`保存讨论轮数失败：${err.message}`);
+      },
+    });
+
+    const unsub = rhythmQueue.subscribe((cid) => {
+      if (cid === activeChatIdRef.current) {
+        setRhythmTick((n) => n + 1);
+      }
+    });
+    return () => {
+      unsub();
+      if (rhythmTimerRef.current !== null) {
+        window.clearTimeout(rhythmTimerRef.current);
+        rhythmTimerRef.current = null;
+      }
+    };
+  }, []);
 
   /**
    * ★★ v0.23.1：**会话动作的唯一真源**。
@@ -125,7 +211,7 @@ export function ChatView({
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
         </svg>
       ),
-      onSelect: onOpenSettings,
+      onSelect: () => onOpenSettings(),
     },
   ];
   if (onToggleRail) {
@@ -170,6 +256,24 @@ export function ChatView({
   const other = dmPartner(chat, agents);
   const title = chatDisplayName(chat, agents);
   const exportTarget = resolveExportTarget(sessionFilter, sessions, activeSessionId());
+  const effectiveRules = chat.rules;
+  const isMention = effectiveRules.speak_policy === 'mention';
+  const chainBlocked = isChainZeroBlocked(effectiveRules);
+  const optimisticRounds = chat.kind === 'group' ? rhythmQueue.getOptimisticRounds(chat.id) : null;
+  const displayRounds = isMention ? DISCUSSION_ROUNDS_MIN : (optimisticRounds ?? readDiscussionRounds(effectiveRules));
+  const customCombo =
+    chat.kind === 'group' && !isMention && !chainBlocked && optimisticRounds === null && isCustomDiscussionCombo(effectiveRules);
+  const decDisabled = isMention || chainBlocked || displayRounds <= DISCUSSION_ROUNDS_MIN;
+  const incDisabled = isMention || chainBlocked || displayRounds >= DISCUSSION_ROUNDS_STEPPER_MAX;
+
+  async function handleToolCardsMode(mode: 'all' | 'errors') {
+    if (prefs.toolCards === mode) return;
+    try {
+      await savePrefs({ toolCards: mode });
+    } catch (e) {
+      useStore.getState().setError(`切换工具卡显示失败：${(e as Error).message}`);
+    }
+  }
 
   /**
    * 改标题（v0.14.11）。
@@ -306,9 +410,15 @@ export function ChatView({
             ) : (
               '私聊'
             )}
-            {/* ★ v1.14.1（E1 · by 知鱼）：群聊 inherit 模式轻徽章 */}
+            {/* ★ v1.14.1（E1 · by 知鱼）+ v1.22.7（D2）：群聊 inherit 模式轻徽章直达群规则页 */}
             {chat.kind === 'group' && chat.rules?.rules_mode === 'inherit' ? (
-              <button type="button" className={styles.memberLink} title="点击打开群设置" style={{ marginLeft: 6, padding: '0 5px', border: '1px solid', borderRadius: 9, fontSize: 11 }} onClick={() => setEditingChat(true)}>
+              <button
+                type="button"
+                className={styles.memberLink}
+                title="点击打开群规则设置"
+                style={{ marginLeft: 6, padding: '0 5px', border: '1px solid', borderRadius: 9, fontSize: 11 }}
+                onClick={() => onOpenSettings('rules')}
+              >
                 跟随全局
               </button>
             ) : null}
@@ -382,6 +492,112 @@ export function ChatView({
                     </button>
                   ))}
                   {compact && <div className={styles.menuSep} />}
+                  {/* ★ v1.22.7（#5）：群聊快捷讨论轮数步进器（不关菜单、按群单飞串行队列） */}
+                  {chat.kind === 'group' && (
+                    <>
+                      <div className={styles.rhythmRow} onClick={(e) => e.stopPropagation()}>
+                        <div className={styles.rhythmHead}>
+                          <span className={styles.rhythmLabel}>自主讨论轮数</span>
+                          <div className={styles.rhythmStepper}>
+                            <button
+                              type="button"
+                              className={styles.rhythmBtn}
+                              disabled={decDisabled}
+                              aria-label="减少自主讨论轮数"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (decDisabled) return;
+                                rhythmQueue.enqueue(chat.id, { kind: 'rounds', targetRounds: displayRounds - 1 });
+                              }}
+                            >
+                              −
+                            </button>
+                            <span className={`${styles.rhythmVal} ${isMention || chainBlocked ? styles.rhythmValDim : ''}`}>
+                              {displayRounds} 轮
+                            </span>
+                            <button
+                              type="button"
+                              className={styles.rhythmBtn}
+                              disabled={incDisabled}
+                              aria-label="增加自主讨论轮数"
+                              title={
+                                !isMention && !chainBlocked && displayRounds >= DISCUSSION_ROUNDS_STEPPER_MAX
+                                  ? '快捷上限 8 轮，更高请到高级微调'
+                                  : undefined
+                              }
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (incDisabled) return;
+                                rhythmQueue.enqueue(chat.id, { kind: 'rounds', targetRounds: displayRounds + 1 });
+                              }}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                        {isMention ? (
+                          <div className={styles.rhythmSub}>
+                            <span>点名模式不自动接力</span>
+                            <button
+                              type="button"
+                              className={styles.rhythmSwitchBtn}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                rhythmQueue.enqueue(chat.id, { kind: 'switch_to_pooled' });
+                              }}
+                            >
+                              切为自动抽人
+                            </button>
+                          </div>
+                        ) : chainBlocked ? (
+                          <div className={styles.rhythmSub}>
+                            max_agent_chain=0 禁止自动接力，请先在群规则高级微调修改
+                          </div>
+                        ) : customCombo ? (
+                          <div className={styles.rhythmSub}>
+                            自定义组合（{effectiveRules.maxAutoTurns}/{effectiveRules.poolBudget}），调节后自动对齐
+                          </div>
+                        ) : null}
+                        {rhythmNotice && (
+                          <div className={styles.rhythmNotice} role="status" aria-live="polite">
+                            {rhythmNotice}
+                          </div>
+                        )}
+                      </div>
+                      <div className={styles.menuSep} />
+                    </>
+                  )}
+                  {/* ★ v1.22.7（D5）：全站工具卡显示方式快捷切换（群聊与私聊均渲染） */}
+                  <div className={styles.toolCardRow} onClick={(e) => e.stopPropagation()}>
+                    <span className={styles.rhythmLabel}>
+                      工具卡 <span className={styles.toolCardScope}>全站</span>
+                    </span>
+                    <div className={styles.toolCardSeg}>
+                      <button
+                        type="button"
+                        className={`${styles.toolCardBtn} ${prefs.toolCards === 'all' ? styles.toolCardBtnActive : ''}`}
+                        aria-pressed={prefs.toolCards === 'all'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToolCardsMode('all');
+                        }}
+                      >
+                        全部
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.toolCardBtn} ${prefs.toolCards === 'errors' ? styles.toolCardBtnActive : ''}`}
+                        aria-pressed={prefs.toolCards === 'errors'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToolCardsMode('errors');
+                        }}
+                      >
+                        仅失败
+                      </button>
+                    </div>
+                  </div>
+                  <div className={styles.menuSep} />
                   <button
                     className={styles.moreItem}
                     role="menuitem"
@@ -483,6 +699,11 @@ export function ChatView({
           document.body,
         )}
 
+      {rhythmNotice && (
+        <div className={styles.rhythmBanner} role="status" aria-live="polite">
+          {rhythmNotice}
+        </div>
+      )}
       <SafeModeBanner />
       <MessageList />
       <Composer />

@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { chatFlags, chatRules, getAgent, listMembers } from './repo.js';
+import { chatFlags, chatRules, getAgent, getChatRulesRev, getRulesEpoch, listMembers } from './repo.js';
 import { getExtPresence } from './ext-presence.js';
 import type { Agent, Chat, LastMessagePreview, Message, ProviderSafe } from './types.js';
 
@@ -225,13 +225,16 @@ export function toChatDto(c: Chat, lastMessage: LastMessagePreview | null = null
    *     这里统一成**布尔**，前端不用再判三种假值（`undefined` / `0` / `null`）。
    */
   const flags = chatFlags(c);
+  const rules = chatRules(c);
   return {
     id: c.id,
     kind: c.kind,
     title: c.title,
     avatar_blob: c.avatar_blob,
     avatar_thumb_blob: c.avatar_thumb_blob,
-    rules: chatRules(c),
+    rules,
+    rulesEpoch: getRulesEpoch(),
+    rulesRev: getChatRulesRev(c.id, c.kind === 'group' ? rules.rules_mode : 'custom'),
     archived: c.archived,
     members: listMembers(c.id),
     updated_at: c.updated_at,

@@ -26,8 +26,11 @@ import { SearchTab } from './SearchTab.tsx';
 import { DataTab } from './DataTab.tsx';
 import { SecurityTab } from './SecurityTab.tsx';
 
-export function Settings({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>('profile');
+export function Settings({ onClose, initialTab }: { onClose: () => void; initialTab?: Tab }) {
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'profile');
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   /** 面板尺寸（null = 跟默认 CSS）；最大化时忽略 */
   const [size, setSize] = useState<{ w: number; h: number } | null>(() => readSettingsSize());
   const [maxed, setMaxed] = useState(false);

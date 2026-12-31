@@ -10,7 +10,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { appRoot, DEFAULT_PORT, ensureDirs, HOST } from './config.js';
 import { APP_VERSION as VERSION } from './version.js';
 import { checkpointAndCloseDb, getDb, migrate } from './db/index.js';
-import { reconcileStale } from './core/repo.js';
+import { initRulesEpoch, reconcileStale } from './core/repo.js';
 import { buildFastify } from './api/app.js';
 import { registerRoutes } from './api/routes.js';
 import { attachWs, closeWs, rejectNewWs } from './api/ws.js';
@@ -132,6 +132,7 @@ async function main(): Promise<void> {
 
   const db = getDb();
   migrate(db);
+  initRulesEpoch();
   log(`[boot] schema ok`);
 
   // ★ 启动 reconcile：streaming/queued → interrupted（P0 硬门槛）

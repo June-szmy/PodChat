@@ -26,6 +26,7 @@ import {
   getChat,
   getMessage,
   getProvider,
+  getRulesEpoch,
   getSession,
   insertAgent,
   insertChat,
@@ -267,6 +268,8 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
       prefs: readPrefs(),
       /** ★ 2026-12-01：全局群规则（群聊「跟随全局」时用它） */
       globalRules: readGlobalRules(),
+      /** ★ v1.22.7：持久化单调规则纪元（与单群 rulesRev 组成全序版本） */
+      rulesEpoch: getRulesEpoch(),
       /**
        * ★ v0.21.9：汇率跟着 bootstrap 一起下发。
        *   理由：气泡用量角标、识图缓存这些地方也要按显示单位算，

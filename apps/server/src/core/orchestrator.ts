@@ -20,8 +20,10 @@ import { BUDGET_DEFAULTS, readToolBudget, worstCaseRounds } from './budgets.js';
 import { pickSpeakers, isNoNewInfoRepeat, localRelevance, matchMentions, isSpeakingAgent, ownProse } from './strategy.js';
 import {
   budgetGate,
+  computeMaxSubRounds,
   cooling,
   coolingApplies,
+  HARD_MAX_SUBROUNDS,
   newRoundState,
   normalizeRules,
   noteDelivered,
@@ -30,6 +32,7 @@ import {
   shouldContinueRound,
   type RoundState,
 } from './brakes.js';
+import type { DiscussionProgress } from './context.js';
 import { activeChats, enqueue } from './writer.js';
 import { safeModeActive, safeModePolicy, setSafeMode } from './safe.js';
 import { gateSpeaker } from './speaker.js';
@@ -1052,9 +1055,6 @@ export interface RoundContext {
   roundSignal?: AbortSignal;
 }
 
-/** 一轮里最多几个子轮（安全上限，防 rules 被手改成离谱值） */
-const HARD_MAX_SUBROUNDS = 12;
-
 /**
  * 串行跑本轮所有 speaker，并处理「自动接力」（DESIGN §7.5 / §7.6）。
  *
@@ -1082,6 +1082,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
   if (!ctx.tierLatch) ctx.tierLatch = new Set();
   const results: TurnResult[] = [];
   const spokenTextsInRound = new Map<string, string[]>();
+  const maxSubRounds = chat.kind === 'group' ? computeMaxSubRounds(ctx.rules) : 1;
   let speakers = ctx.speakers;
   let subRound = 0;
 
@@ -1106,7 +1107,9 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
 
     subRound++;
     ctx.state.autoTurns = subRound;
-    const runResult = await runSubRound(ctx, speakers, subRound, spokenTextsInRound);
+    const discussionProgress: DiscussionProgress | undefined =
+      chat.kind === 'group' && maxSubRounds > 1 ? { current: subRound, max: maxSubRounds } : undefined;
+    const runResult = await runSubRound(ctx, speakers, subRound, spokenTextsInRound, discussionProgress);
     results.push(...runResult.results);
 
     if (orchestratorShuttingDown) {
@@ -1133,7 +1136,7 @@ export async function runRound(ctx: RoundContext): Promise<TurnResult[]> {
         (a) => localRelevance(a, lastN(chat.id, 3, { excludePass: true }).map((m) => m.body.text)),
       );
       if (forced) {
-        const forcedResult = await runForcedSpeaker(ctx, forced.id);
+        const forcedResult = await runForcedSpeaker(ctx, forced.id, discussionProgress);
         if (forcedResult) {
           results.push(forcedResult);
           if (forcedResult.delivered && !forcedResult.pass && forcedResult.text?.trim()) {
@@ -1241,6 +1244,7 @@ async function runSubRound(
   speakerIds: string[],
   subRound: number,
   spokenTextsInRound: Map<string, string[]>,
+  discussionProgress?: DiscussionProgress,
 ): Promise<{ results: TurnResult[]; agentMentionedAnother: boolean; stopReason?: 'no_new_info' | 'timeout' }> {
   const { chat } = ctx;
   const results: TurnResult[] = [];
@@ -1439,6 +1443,7 @@ async function runSubRound(
       roundToken: ctx.roundToken,
       triggerText: ctx.triggerText,
       triggerMessageId: ctx.triggerMessageId,
+      discussionProgress,
       msgId,
       brakeEpoch: ctx.brakeEpoch,
       signal: ctx.roundSignal,
@@ -1508,7 +1513,11 @@ async function runSubRound(
 }
 
 /** min_speakers 兜底：强行让一个人开口（prompt 里明确要求必须回应，且这条路不判 pass） */
-export async function runForcedSpeaker(ctx: RoundContext, agentId: string): Promise<TurnResult | null> {
+export async function runForcedSpeaker(
+  ctx: RoundContext,
+  agentId: string,
+  discussionProgress?: DiscussionProgress,
+): Promise<TurnResult | null> {
   await runBeforeAdmitHook('forcedSpeaker', ctx.chat.id);
   if (ctx.roundSignal?.aborted || isChatBraked(ctx.chat.id, ctx.brakeEpoch)) return null;
   const agent = getAgent(agentId);
@@ -1558,6 +1567,7 @@ export async function runForcedSpeaker(ctx: RoundContext, agentId: string): Prom
     triggerText: ctx.triggerText,
     triggerMessageId: ctx.triggerMessageId,
     forcedNotice: '【本轮其他人都选择了不发言，你必须回应这条消息，不要说 [pass]】',
+    discussionProgress,
     msgId,
     brakeEpoch: ctx.brakeEpoch,
     signal: ctx.roundSignal,

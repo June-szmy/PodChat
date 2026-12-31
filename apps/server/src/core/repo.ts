@@ -2,7 +2,7 @@
 //
 // Created by Zhili
 // Executive Produced by June
-import { getDb } from '../db/index.js';
+import { getDb, type DB } from '../db/index.js';
 import { isDeliveredMessage } from './brakes.js';
 import { ftsLiteral } from './fts.js';
 import { ulid } from './ulid.js';
@@ -582,6 +582,78 @@ const GLOBAL_RULE_KEYS = [
   'external_admin',
 ] as const satisfies readonly (keyof ChatRules)[];
 
+const RULES_EPOCH_KEY = 'runtime.rules_epoch';
+let currentRulesEpoch: number | null = null;
+let epochBoundDb: DB | null = null;
+let rulesRevSeq = 0;
+const chatRulesRev = new Map<string, number>();
+let globalRulesRev = 0;
+
+/**
+ * 进程启动初始化 DB 后（main.ts 紧接 migrate(db) 之后）显式调用；
+ * 同步事务内原子读出 settings['runtime.rules_epoch']（缺省 0）、加 1 写回，
+ * 绑定当前 DB handle 并重置内存 rulesRevSeq / globalRulesRev / chatRulesRev。
+ */
+export function initRulesEpoch(): number {
+  const db = getDb();
+  db.exec('BEGIN IMMEDIATE');
+  let next: number;
+  try {
+    const raw = getSetting(RULES_EPOCH_KEY)?.plain;
+    const prev = Math.max(0, Math.floor(Number(raw)) || 0);
+    next = prev + 1;
+    setSetting(RULES_EPOCH_KEY, { plain: String(next) });
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+  currentRulesEpoch = next;
+  epochBoundDb = db;
+  rulesRevSeq = 0;
+  globalRulesRev = 0;
+  chatRulesRev.clear();
+  return next;
+}
+
+/**
+ * 返回当前进程单调 rulesEpoch；若单测通过 setDb(freshMemoryDb()) / closeDb()
+ * 切换了隔离 DB handle，自动对新库触发一次 initRulesEpoch()，确保测试绝不互相污染。
+ */
+export function getRulesEpoch(): number {
+  const db = getDb();
+  if (currentRulesEpoch === null || epochBoundDb !== db) {
+    return initRulesEpoch();
+  }
+  return currentRulesEpoch;
+}
+
+export function bumpChatRulesRev(chatId: string): number {
+  getRulesEpoch();
+  const next = ++rulesRevSeq;
+  chatRulesRev.set(chatId, next);
+  return next;
+}
+
+export function getChatRulesRev(chatId: string, ownRulesMode: 'inherit' | 'custom'): number;
+export function getChatRulesRev(chat: Chat): number;
+export function getChatRulesRev(chatIdOrChat: string | Chat, ownRulesMode?: 'inherit' | 'custom'): number {
+  getRulesEpoch();
+  if (typeof chatIdOrChat === 'string') {
+    const ownRev = chatRulesRev.get(chatIdOrChat) ?? 0;
+    return ownRulesMode === 'inherit' ? Math.max(ownRev, globalRulesRev) : ownRev;
+  }
+  const ownRev = chatRulesRev.get(chatIdOrChat.id) ?? 0;
+  const own = parseRules(chatIdOrChat.rules_json, chatIdOrChat.id);
+  return chatIdOrChat.kind === 'group' && own.rules_mode === 'inherit'
+    ? Math.max(ownRev, globalRulesRev)
+    : ownRev;
+}
+
 export function readGlobalRules(): Required<ChatRules> {
   const row = getSetting(GLOBAL_RULES_KEY);
   if (!row?.plain) return { ...DEFAULT_RULES };
@@ -597,6 +669,8 @@ export function writeGlobalRules(patch: Partial<ChatRules>): Required<ChatRules>
     }
   }
   setSetting(GLOBAL_RULES_KEY, { plain: JSON.stringify(next) });
+  getRulesEpoch();
+  globalRulesRev = ++rulesRevSeq;
   return next;
 }
 
@@ -775,7 +849,12 @@ export function updateChat(
 ): Chat | null {
   const cur = getChat(id);
   if (!cur) return null;
-  const rules = patch.rules ? JSON.stringify({ ...parseRules(cur.rules_json, cur.id), ...patch.rules }) : cur.rules_json;
+  const own = parseRules(cur.rules_json, cur.id);
+  const baseRules =
+    cur.kind === 'group' && own.rules_mode === 'inherit' && patch.rules?.rules_mode === 'custom'
+      ? chatRules(cur)
+      : own;
+  const rules = patch.rules ? JSON.stringify({ ...baseRules, ...patch.rules }) : cur.rules_json;
   getDb()
     .prepare('UPDATE chats SET title=?, rules_json=?, archived=?, avatar_blob=?, avatar_thumb_blob=?, updated_at=? WHERE id=?')
     .run(
@@ -787,6 +866,7 @@ export function updateChat(
       now(),
       id,
     );
+  if (patch.rules) bumpChatRulesRev(id);
   return getChat(id);
 }
 
@@ -813,6 +893,7 @@ export function patchChatRulesRaw(id: string, patch: Record<string, unknown>): C
     else raw[k] = v;
   }
   getDb().prepare('UPDATE chats SET rules_json=?, updated_at=? WHERE id=?').run(JSON.stringify(raw), now(), id);
+  bumpChatRulesRev(id);
   return getChat(id);
 }
 

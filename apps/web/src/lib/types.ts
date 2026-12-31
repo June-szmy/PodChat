@@ -353,6 +353,9 @@ export interface Chat {
   avatar_blob: string | null;
   avatar_thumb_blob: string | null;
   rules: ChatRules;
+  /** ★ v1.22.7：持久化单调规则纪元与单群规则版本号（防乱序覆盖） */
+  rulesEpoch?: number;
+  rulesRev?: number;
   archived: number;
   members: string[];
   updated_at: number | null;
@@ -459,6 +462,8 @@ export interface Bootstrap {
   coreLimitsVersion?: number;
   /** ★ v1.22.3：前端视频离线抽帧与上传阈值配置（随 /api/bootstrap 下发） */
   videoExtract?: VideoExtractConfig;
+  /** ★ v1.22.7：持久化单调规则纪元（与单群 rulesRev 组成全序版本） */
+  rulesEpoch?: number;
 }
 
 // ---------------------------------------------------------------- v1.20.0 生图与按日预算 DTO
