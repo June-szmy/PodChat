@@ -30,6 +30,7 @@ import {
   VISION_MAX_TOKENS_MAX,
   VISION_TIMEOUT_MS_MIN,
   VISION_TIMEOUT_MS_MAX,
+  VISION_GIF_MAX_FRAMES_ALLOWED,
 } from '../apps/server/src/core/vision.ts';
 import { DEFAULT_VIDEO, VIDEO_LIMITS, VIDEO_VLM_STRATEGIES } from '../apps/server/src/core/video.ts';
 import { VIDEO_MODES } from '../apps/server/src/core/videomode.ts';
@@ -278,6 +279,7 @@ export function buildDoc() {
     maxTokens: `${VISION_MAX_TOKENS_MIN}..${VISION_MAX_TOKENS_MAX}`,
     timeoutMs: `${VISION_TIMEOUT_MS_MIN}..${VISION_TIMEOUT_MS_MAX}`,
     cacheLimit: '不小于 1',
+    gifMaxFrames: `${VISION_GIF_MAX_FRAMES_ALLOWED.join(' / ')}（动态 GIF 分片雪碧图自适应抽帧最大帧数上限，硬顶 60）`,
   };
   for (const key of Object.keys(DEFAULT_VISION)) {
     globalRows.push([
