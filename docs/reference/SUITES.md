@@ -180,5 +180,6 @@
 | v1.22.6 UX 修复（#3a GIF/JPEG 缩略图 200 / #1 生图模型 datalist 与刷新竞态护栏 / #4 顶栏 3 图标与 a11y / #9 气泡归位·跨午夜·去重·toolcards·导出·DTO·写点守卫） | 16 | `scripts/accept-v1226-ux-fixes.mjs` |
 | v1.22.7 群聊节奏与规则（#5 快捷轮数与并发全序守卫 / #6 讨论进度零破坏缓存与多子轮抓包 / #7 预设与跨目标脏键守卫 / D2·D5 源码接线） | 18 | `scripts/accept-v1227-group-rhythm.mjs` |
 | v1.22.8 设置页 9 页重分类与插件主从布局（注册表与分词检索 / 四插件判别联合与 self 绿灯 / reqSeq 防竞态与错误重试 / 9 页与惰性保活 / 66 项声明双向变异） | 50 | `scripts/accept-v1228-settings-reorg.mjs` |
+| v1.22.9 动态 GIF 分片雪碧图自适应抽帧（紧凑网格与弧长采样 / 网格感知缓存键 / VLM 零水印拼图提示与 20MiB 护栏 / 自看与重看 32 张联合封口 / 四家 Provider / 禁原生与 Files API / 会话绑定防跨会话重放 / 前端两遍解码与硬截止） | 37 | `scripts/accept-v1229-gif-keyframes.mjs` |
 
-**合计：173 套 / 5438 项**
+**合计：174 套 / 5475 项**
