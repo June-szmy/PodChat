@@ -70,8 +70,9 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
   // ★ v1.21.0：独立封装作用域注册流式视频上传（清空继承 parser，避开 32 MiB buffer bodyLimit）
   app.register(registerVideoUploadPlugin);
 
-  app.post<{ Querystring: { name?: string; kind?: string; mime?: string }; Body: unknown }>('/api/upload', async (req, reply) => {
-    const { classifyUpload, writeBlob, MAX_IMAGE_BYTES, MAX_FILE_BYTES } = await import('../../media/upload.js');
+  app.post<{ Querystring: { name?: string; kind?: string; mime?: string; chatId?: string }; Body: unknown }>('/api/upload', async (req, reply) => {
+    const { classifyUpload, writeBlob, registerRecentGifKeyframe, MAX_IMAGE_BYTES, MAX_FILE_BYTES } = await import('../../media/upload.js');
+    const { MAX_GIF_KEYFRAME_BYTES } = await import('../../core/vision.js');
     const raw = req.body as Buffer | string | Record<string, unknown> | undefined;
     // ★ v0.14.1 的两个坑（text/plain 的 latin1 截坏、application/json 被解析器吃掉）
     //   现在统一在 `rawBodyToBuffer` 里，上传和共享区共用一份，见函数注释。
@@ -97,6 +98,16 @@ export function registerFilesRoutes(app: FastifyInstance, deps: ServerDeps): voi
       return { error: `太大：${buf.length} 字节，上限 ${limit}`, limit };
     }
     const hash = writeBlob(buf, kind.ext, 'blobs');
+    const chatId = typeof req.query.chatId === 'string' ? req.query.chatId.trim() : '';
+    if (
+      req.query.kind === 'gif_keyframe' &&
+      chatId.length > 0 &&
+      !!getChat(chatId) &&
+      (kind.mime === 'image/webp' || kind.mime === 'image/jpeg') &&
+      buf.length <= MAX_GIF_KEYFRAME_BYTES
+    ) {
+      registerRecentGifKeyframe(chatId, hash, { mime: kind.mime, bytes: buf.length });
+    }
     return {
       ok: true,
       blob: hash,

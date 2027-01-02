@@ -22,6 +22,63 @@ export const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 头像维持 5 MiB（DESIGN 
 export const EXT_MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 外部 Agent 发图维持 5 MiB（防刷盘）
 export const MAX_FILE_BYTES = 32 * 1024 * 1024; // 普通附件跟 Fastify bodyLimit 对齐
 
+// ---------------------------------------------------------------- v1.22.9 会话维度 GIF 拼图页登记表（轻量内存 LRU）
+
+export const RECENT_GIF_KEYFRAME_TTL_MS = 15 * 60 * 1000;
+export const RECENT_GIF_KEYFRAME_MAX_ENTRIES = 2048;
+
+export interface RecentGifKeyframeEntry {
+  mime: 'image/webp' | 'image/jpeg';
+  bytes: number;
+  uploadedAt: number;
+}
+
+const recentGifKeyframes = new Map<string, RecentGifKeyframeEntry>();
+
+function gifKeyframeBindKey(chatId: string, blobHash: string): string {
+  return `${chatId}::${blobHash}`;
+}
+
+export function registerRecentGifKeyframe(
+  chatId: string,
+  blobHash: string,
+  entry: { mime: 'image/webp' | 'image/jpeg'; bytes: number; uploadedAt?: number },
+): void {
+  const cid = String(chatId ?? '').trim();
+  const hash = String(blobHash ?? '').trim();
+  if (!cid || !hash) return;
+  const key = gifKeyframeBindKey(cid, hash);
+  if (recentGifKeyframes.has(key)) recentGifKeyframes.delete(key);
+  recentGifKeyframes.set(key, {
+    mime: entry.mime,
+    bytes: entry.bytes,
+    uploadedAt: entry.uploadedAt ?? Date.now(),
+  });
+  while (recentGifKeyframes.size > RECENT_GIF_KEYFRAME_MAX_ENTRIES) {
+    const oldest = recentGifKeyframes.keys().next().value;
+    if (oldest === undefined) break;
+    recentGifKeyframes.delete(oldest);
+  }
+}
+
+export function hasRecentGifKeyframe(chatId: string, blobHash: string, now = Date.now()): boolean {
+  const cid = String(chatId ?? '').trim();
+  const hash = String(blobHash ?? '').trim();
+  if (!cid || !hash) return false;
+  const key = gifKeyframeBindKey(cid, hash);
+  const entry = recentGifKeyframes.get(key);
+  if (!entry) return false;
+  if (now - entry.uploadedAt > RECENT_GIF_KEYFRAME_TTL_MS) {
+    recentGifKeyframes.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export function clearRecentGifKeyframesForTest(): void {
+  recentGifKeyframes.clear();
+}
+
 /** 允许的图片类型 → 落盘扩展名。白名单，别信客户端给的 mime。 */
 const IMAGE_MIME: Record<string, string> = {
   'image/png': '.png',

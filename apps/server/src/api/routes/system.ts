@@ -69,6 +69,7 @@ import { BIO_MAX_BYTES, NAME_MAX_BYTES, readUserProfile, writeUserProfile } from
 import { readPrefs, writePrefs, type Prefs } from '../../core/prefs.js';
 import { readCoreLimitsRecord } from '../../core/core-limits.js';
 import { readVideoConfig } from '../../core/video.js';
+import { readVisionConfig } from '../../core/vision.js';
 import { readFx as readCostFx } from '../../core/cost.js';
 import { backupDb } from '../../core/backup.js';
 import {
@@ -305,6 +306,10 @@ export function registerSystemRoutes(app: FastifyInstance, deps: ServerDeps): vo
           keyframeMaxBytes: vc.keyframeMaxBytes,
         };
       })(),
+      /** ★ v1.22.9：前端动态 GIF 分片雪碧图抽帧配置（只读派生，不暴露敏感字段） */
+      gifExtract: {
+        maxFrames: readVisionConfig().gifMaxFrames,
+      },
     };
   });
 

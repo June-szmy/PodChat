@@ -36,7 +36,17 @@ export interface AttachmentLike {
   height?: number;
   hasAudio?: boolean;
   posterBlob?: string;
-  keyframes?: Array<{ blob: string; tsSec: number; mime?: string; size?: number; bytes?: number }>;
+  keyframes?: Array<{
+    blob: string;
+    tsSec: number;
+    tsEndSec?: number;
+    gridRows?: number;
+    gridCols?: number;
+    gridFrames?: number;
+    mime?: string;
+    size?: number;
+    bytes?: number;
+  }>;
 }
 
 /** 一个附件的判断结果 */

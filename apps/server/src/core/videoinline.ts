@@ -25,7 +25,7 @@ import type { Attachment, Message, VideoKeyframe } from './types.js';
 import { enqueueVideoDescribe, readVideoConfig, videoReady, type VideoConfig } from './video.js';
 import { resolveVideoMode, type VideoDecision, type VideoDropReason } from './videomode.js';
 import { shortRef } from './viewimage.js';
-import { MAX_INLINE_TOTAL_BYTES } from './vision.js';
+import { MAX_INLINE_IMAGE_PARTS, MAX_INLINE_TOTAL_BYTES } from './vision.js';
 
 /** 向后兼容导出（历史 20 MiB base64 墙）；内部校验一律使用 maxInlineVideoBase64Bytes(cfg) */
 export const MAX_INLINE_VIDEO_BASE64_BYTES = 20 * 1024 * 1024;
@@ -48,7 +48,9 @@ export function maxInlineVideoBase64Bytes(
 }
 
 export function isVideoAttachment(a: Attachment): boolean {
-  return (a.mime ?? '').startsWith('video/') || a.video === true;
+  const mime = String(a.mime ?? '').toLowerCase();
+  if (mime.startsWith('image/')) return false;
+  return mime.startsWith('video/') || a.video === true;
 }
 
 function videoAttachments(m: Message): Attachment[] {
@@ -271,6 +273,20 @@ export function subsampleKeyframes(keyframes: VideoKeyframe[], budgetBytes: numb
   return [];
 }
 
+function capKeyframesByParts(frames: VideoKeyframe[], maxParts: number): VideoKeyframe[] {
+  const cap = Number.isFinite(maxParts) ? Math.max(0, Math.floor(maxParts)) : MAX_INLINE_IMAGE_PARTS;
+  if (cap <= 0 || frames.length === 0) return [];
+  if (frames.length <= cap) return frames;
+  if (cap === 1) return [frames[0]!];
+  const n = frames.length;
+  const out: VideoKeyframe[] = [];
+  for (let i = 0; i < cap; i++) {
+    const idx = Math.round((i * (n - 1)) / (cap - 1));
+    out.push(frames[idx]!);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- 单轮内联视频规划（与图片共享 12 MiB 墙）
 
 export interface InlineVideoItem {
@@ -379,8 +395,10 @@ export function planInlineVideos(args: {
   agentId: string;
   decision: VideoDecision;
   cfg?: VideoConfig;
-  /** 同轮图片已占用的 base64 字节（与图片共享 MAX_INLINE_TOTAL_BYTES = 12 MiB 墙） */
+  /** 同轮图片已占用的 base64 字节（与图片共享 MAX_INLINE_TOTAL_BYTES 墙） */
   existingImageBase64Bytes?: number;
+  /** ★ v1.22.9：同轮图片已占用的 image_url 张数（与图片共享 MAX_INLINE_IMAGE_PARTS = 32 墙） */
+  existingImageParts?: number;
 }): InlineVideoPlan {
   const cfg = args.cfg ?? readVideoConfig();
   const { picked, agentId, decision } = args;
@@ -390,6 +408,7 @@ export function planInlineVideos(args: {
   const status = new Map<string, (VideoSlotStatus | undefined)[]>();
 
   let totalKeyframeB64 = Math.max(0, args.existingImageBase64Bytes ?? 0);
+  let totalKeyframeParts = Math.max(0, args.existingImageParts ?? 0);
   let addedKeyframeB64 = 0;
   let totalNativeInlineB64 = 0;
   let shipped = 0;
@@ -530,7 +549,9 @@ export function planInlineVideos(args: {
         continue;
       }
       const remainingBudget = Math.max(0, MAX_INLINE_TOTAL_BYTES - totalKeyframeB64);
-      const selected = subsampleKeyframes(allKeyframes, remainingBudget);
+      const remainingParts = Math.max(0, MAX_INLINE_IMAGE_PARTS - totalKeyframeParts);
+      const byBytes = remainingParts > 0 ? subsampleKeyframes(allKeyframes, remainingBudget) : [];
+      const selected = capKeyframesByParts(byBytes, remainingParts);
       if (selected.length === 0) {
         slots[i] = { attached: false, reason: 'over_bytes' };
         dropped.push({ msgId: m.id, videoIndex: i, name: att.name, reason: 'over_bytes' });
@@ -539,6 +560,7 @@ export function planInlineVideos(args: {
       const usedB64 = selected.reduce((sum, kf) => sum + keyframeBase64Bytes(kf), 0);
       totalKeyframeB64 += usedB64;
       addedKeyframeB64 += usedB64;
+      totalKeyframeParts += selected.length;
       shipped += 1;
 
       const headerNote = buildKeyframeHeaderNote({
@@ -624,7 +646,7 @@ async function buildVideoContentPartsAsync(args: {
   providerCfg?: ProviderConfig | null;
   signal?: AbortSignal;
   conflictArbitration?: boolean;
-  remainingKeyframeBudget: { bytes: number };
+  remainingKeyframeBudget: { bytes: number; parts: number };
   nativeInlineUsedB64: { bytes: number };
   injectedFileUris: InjectedVideoFileUri[];
   injectedInlineVideos: InjectedInlineVideo[];
@@ -662,6 +684,10 @@ async function buildVideoContentPartsAsync(args: {
           }
         }
         const mime = item.mime || found.mime || 'video/mp4';
+        if (mime.toLowerCase() === 'image/gif' || String(found.mime ?? '').toLowerCase() === 'image/gif') {
+          args.fallbackDrops.push({ msgId: item.msgId, videoIndex: item.videoIndex, name: item.name, reason: 'unsupported_format' });
+          continue;
+        }
         const estB64 = base64BytesOf(size);
 
         if (
@@ -744,11 +770,13 @@ async function buildVideoContentPartsAsync(args: {
       if (deliveredNative) continue;
 
       // 原生直传失败/超额：尝试优雅回退关键帧，否则给文字占位，绝不阻断整轮对话
-      if (item.keyframes.length > 0 && args.remainingKeyframeBudget.bytes > 0) {
-        const selected = subsampleKeyframes(item.keyframes, args.remainingKeyframeBudget.bytes);
+      if (item.keyframes.length > 0 && args.remainingKeyframeBudget.bytes > 0 && args.remainingKeyframeBudget.parts > 0) {
+        const byBytes = subsampleKeyframes(item.keyframes, args.remainingKeyframeBudget.bytes);
+        const selected = capKeyframesByParts(byBytes, args.remainingKeyframeBudget.parts);
         if (selected.length > 0) {
           const usedB64 = selected.reduce((sum, kf) => sum + keyframeBase64Bytes(kf), 0);
           args.remainingKeyframeBudget.bytes = Math.max(0, args.remainingKeyframeBudget.bytes - usedB64);
+          args.remainingKeyframeBudget.parts = Math.max(0, args.remainingKeyframeBudget.parts - selected.length);
           addedKeyframeB64 += usedB64;
           const kfHeader = buildKeyframeHeaderNote({
             name: item.name,
@@ -868,9 +896,11 @@ export function downgradeInlineVideosToKeyframes(args: {
   messages: { content: string | ContentPart[]; mediaParts?: ContentPart[] }[];
   inlineVideos?: readonly InjectedInlineVideo[];
   existingKeyframeBase64Bytes?: number;
-}): { stripped: number; replacedWithKeyframes: number; addedKeyframeB64: number } {
+  existingKeyframeParts?: number;
+}): { stripped: number; replacedWithKeyframes: number; addedKeyframeB64: number; addedKeyframeParts: number } {
   const remaining = {
     bytes: Math.max(0, MAX_INLINE_TOTAL_BYTES - Math.max(0, args.existingKeyframeBase64Bytes ?? 0)),
+    parts: Math.max(0, MAX_INLINE_IMAGE_PARTS - Math.max(0, args.existingKeyframeParts ?? 0)),
   };
   const pool = [...(args.inlineVideos ?? [])];
   const usedPoolIdx = new Set<number>();
@@ -878,6 +908,7 @@ export function downgradeInlineVideosToKeyframes(args: {
   let stripped = 0;
   let replacedWithKeyframes = 0;
   let addedKeyframeB64 = 0;
+  let addedKeyframeParts = 0;
 
   const matchInlineVideo = (mime: string, data: string): InjectedInlineVideo | null => {
     for (let i = 0; i < pool.length; i++) {
@@ -918,13 +949,15 @@ export function downgradeInlineVideosToKeyframes(args: {
         }
       }
 
-      if (matched && matched.keyframes.length > 0 && remaining.bytes > 0) {
-        const selected = subsampleKeyframes(matched.keyframes, remaining.bytes);
+      if (matched && matched.keyframes.length > 0 && remaining.bytes > 0 && remaining.parts > 0) {
+        const byBytes = subsampleKeyframes(matched.keyframes, remaining.bytes);
+        const selected = capKeyframesByParts(byBytes, remaining.parts);
         if (selected.length > 0) {
           const imgParts: ContentPart[] = [];
           const actualFrames: VideoKeyframe[] = [];
           let usedB64 = 0;
           for (const kf of selected) {
+            if (imgParts.length >= remaining.parts) break;
             const found = resolveBlob(kf.blob, 'full');
             if (!found) continue;
             try {
@@ -939,7 +972,9 @@ export function downgradeInlineVideosToKeyframes(args: {
           }
           if (imgParts.length > 0) {
             remaining.bytes = Math.max(0, remaining.bytes - usedB64);
+            remaining.parts = Math.max(0, remaining.parts - imgParts.length);
             addedKeyframeB64 += usedB64;
+            addedKeyframeParts += imgParts.length;
             replacedWithKeyframes += 1;
             const kfHeader = buildKeyframeHeaderNote({
               name: matched.name,
@@ -973,7 +1008,7 @@ export function downgradeInlineVideosToKeyframes(args: {
     }
   }
 
-  return { stripped, replacedWithKeyframes, addedKeyframeB64 };
+  return { stripped, replacedWithKeyframes, addedKeyframeB64, addedKeyframeParts };
 }
 
 // ---------------------------------------------------------------- turn.ts 接线封装（批 2A-2 + 批 3B 原生异步化）
@@ -1021,6 +1056,7 @@ export function prepareTurnVideo(args: {
   modelId?: string | null;
   picked?: Message[];
   existingImageBase64Bytes?: number;
+  existingImageParts?: number;
   contextWindow?: number;
   cfg?: VideoConfig;
 }): TurnVideoContext {
@@ -1092,6 +1128,7 @@ export function prepareTurnVideo(args: {
     decision,
     cfg,
     existingImageBase64Bytes: args.existingImageBase64Bytes,
+    existingImageParts: args.existingImageParts,
   });
   const outOfContext = diffOutOfContextVideos(
     windowVideos,
@@ -1126,6 +1163,7 @@ export interface ApplyTurnVideoOptions {
   chatId?: string;
   sessionId?: string | null;
   brakeEpoch?: BrakeEpoch;
+  existingImageParts?: number;
 }
 
 export async function applyTurnVideo(
@@ -1136,7 +1174,7 @@ export async function applyTurnVideo(
 ): Promise<TurnVideoAudit | undefined> {
   if (!turnVideo || turnVideo.cfg.mode === 'off') return undefined;
 
-  if (!turnVideo.plan || existingImageBase64Bytes !== undefined) {
+  if (!turnVideo.plan || existingImageBase64Bytes !== undefined || opts?.existingImageParts !== undefined) {
     const plan = planInlineVideos({
       picked: ctx.picked,
       roundTokens: turnVideo.roundTokens,
@@ -1144,6 +1182,7 @@ export async function applyTurnVideo(
       decision: turnVideo.decision,
       cfg: turnVideo.cfg,
       existingImageBase64Bytes,
+      existingImageParts: opts?.existingImageParts,
     });
     const outOfContext = diffOutOfContextVideos(
       turnVideo.windowVideos,
@@ -1157,8 +1196,13 @@ export async function applyTurnVideo(
   }
 
   const plan = turnVideo.plan;
+  const plannedKeyframeParts = (plan?.videos ?? []).reduce(
+    (n, v) => n + (v.delivery === 'keyframes' ? v.keyframes.length : 0),
+    0,
+  );
   const remainingKeyframeBudget = {
     bytes: Math.max(0, MAX_INLINE_TOTAL_BYTES - Math.max(0, existingImageBase64Bytes ?? 0) - (plan?.base64Bytes ?? 0)),
+    parts: Math.max(0, MAX_INLINE_IMAGE_PARTS - Math.max(0, opts?.existingImageParts ?? 0) - plannedKeyframeParts),
   };
   const nativeInlineUsedB64 = { bytes: 0 };
   const fallbackDrops: { msgId: string; videoIndex: number; name?: string; reason: VideoDropReason }[] = [];

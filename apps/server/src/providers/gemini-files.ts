@@ -359,6 +359,9 @@ async function runEnsureGeminiFileUri(
   innerSignal: AbortSignal,
 ): Promise<UploadedGeminiFile> {
   const { cfg, blobHash, blobPath, mime } = args;
+  if (String(mime ?? '').toLowerCase() === 'image/gif') {
+    throw new ProviderError('VIDEO_UPLOAD_FAILED', 'image/gif 不允许通过 Files API 上传', { retryable: false });
+  }
   const timeoutMs = Math.max(1000, Math.floor(args.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS));
   const deadline = Date.now() + timeoutMs;
   const remainingMs = (): number => {

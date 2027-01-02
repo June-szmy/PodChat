@@ -896,12 +896,16 @@ catch {
 if (!r.ok)
 return fail(name, fileError((r.code ?? 'not_found') as never, r.error ?? '看不成这张图'));
 
+const result: Record<string, unknown> = { ok: true, mode: r.mode, msgId: r.msgId, imageIndex: r.imageIndex, name: r.name, text: r.text, charged: !!r.charged, cached: !!r.cached };
+if (r._gifKeyframes) {
+  Object.defineProperty(result, '_gifKeyframes', { value: r._gifKeyframes, enumerable: false });
+}
 return {
         name,
         ok: true,
         brief:
           r.mode === 'attached'            ? `重看 ${r.name ?? '一张图'}（原图已放进上下文）`            : `重看 ${r.name ?? '一张图'}（${r.charged ? '跑了一次识图' : '命中缓存'}）`,
-        result: { ok: true, mode: r.mode, msgId: r.msgId, imageIndex: r.imageIndex, name: r.name, text: r.text, charged: !!r.charged, cached: !!r.cached },
+        result,
       };
     }
 

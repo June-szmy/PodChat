@@ -57,6 +57,10 @@ export interface WhyInjected {
 export interface VideoKeyframe {
   blob: string;
   tsSec: number;
+  tsEndSec?: number;
+  gridRows?: number;
+  gridCols?: number;
+  gridFrames?: number;
   mime?: string;
   size?: number;
   bytes?: number;
@@ -443,6 +447,10 @@ export interface VideoExtractConfig {
   keyframeMaxBytes: number;
 }
 
+export interface GifExtractConfig {
+  maxFrames: number;
+}
+
 export interface Bootstrap {
   /** ★ v0.11：`name` 来自用户资料卡；`id` 永远是 `user:june`（历史消息主键） */
   me: { id: string; name: string; avatar?: string | null; bio?: string };  agents: Agent[];
@@ -462,6 +470,8 @@ export interface Bootstrap {
   coreLimitsVersion?: number;
   /** ★ v1.22.3：前端视频离线抽帧与上传阈值配置（随 /api/bootstrap 下发） */
   videoExtract?: VideoExtractConfig;
+  /** ★ v1.22.9：前端动态 GIF 分片雪碧图最大抽帧数配置（随 /api/bootstrap 下发） */
+  gifExtract?: GifExtractConfig;
   /** ★ v1.22.7：持久化单调规则纪元（与单群 rulesRev 组成全序版本） */
   rulesEpoch?: number;
 }

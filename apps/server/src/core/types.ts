@@ -43,6 +43,10 @@ export interface LoopGuardInfo {
 export interface VideoKeyframe {
   blob: string;
   tsSec: number;
+  tsEndSec?: number;
+  gridRows?: number;
+  gridCols?: number;
+  gridFrames?: number;
   mime?: string;
   size?: number;
   bytes?: number;

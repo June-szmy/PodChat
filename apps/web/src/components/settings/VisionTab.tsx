@@ -49,6 +49,9 @@ export function VisionTab({ onSaved }: { onSaved?: () => void } = {}) {
     setMsg('');
     try {
       const r = await api.saveVision(patch);
+      if (typeof r.config?.gifMaxFrames === 'number') {
+        useStore.getState().setGifExtract({ maxFrames: r.config.gifMaxFrames });
+      }
       await load();
       onSaved?.();
       setMsg(r.ready ? '已保存（识图已启用）' : '已保存（当前还不可用：要选 provider + model 并勾上启用）');
@@ -232,6 +235,21 @@ export function VisionTab({ onSaved }: { onSaved?: () => void } = {}) {
             <option value={5}>当前 + 前 5 轮</option>
           </select>
         </label>
+        <label className={styles.keyMask} title="按画面变化自动省帧，单张 4×3 最多 12 帧，最多 5 张拼图">
+          动态 GIF 最大抽帧数
+          <select
+            value={c?.gifMaxFrames ?? 36}
+            onChange={(e) => void save({ gifMaxFrames: Number(e.target.value) })}
+            className={styles.input}
+            style={{ width: 155 }}
+          >
+            {(cfg?.limits.gifMaxFramesAllowed ?? [12, 24, 36, 48, 60]).map((n) => (
+              <option key={n} value={n}>
+                {n} 帧（{Math.round(n / 12)} 页{n === 36 ? '，默认' : ''}）
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <p className={styles.note}>
         窗口只影响<b>带不带原图</b>：滑出窗口的图会在上下文里留一行占位（不再静默），要看就重新发一次。
@@ -240,7 +258,7 @@ export function VisionTab({ onSaved }: { onSaved?: () => void } = {}) {
       <p className={styles.note}>
         「每轮最多识」是主动跑 VLM 的额度（默认 3，1~50）；「最多带原图」是 self/both 透传的额度（默认 4，1~50）。
         单张 &gt; 20 MiB、总字节 &gt; 64 MiB（base64 后）、或格式不支持（HEIC）的图不会带原图，会改用识图描述兜底。
-        动图<b>只识别第一帧</b>（抽帧要 ffmpeg，会破坏零原生依赖这条线）。
+        动态 GIF 按画面变化自动省帧并合成 4×3 拼图（单张最多 12 帧，默认 36 帧 / 3 页，硬顶 60 帧 / 5 页）；静图或旧浏览器静默退回单图识别。
       </p>
 
       <div className={styles.sectionTitle} style={{ marginTop: 16 }}>

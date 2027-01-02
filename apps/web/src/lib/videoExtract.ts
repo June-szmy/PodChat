@@ -35,7 +35,7 @@ const FALLBACK_FRAME_EDGE = 1024;
 const MAX_POSTER_EDGE = 640;
 const EXTRACT_WARNING_TEXT = '浏览器无法离线抽帧，将以原视频上传';
 
-function computeScaledSize(srcW: number, srcH: number, maxEdge: number): { w: number; h: number } {
+export function computeScaledSize(srcW: number, srcH: number, maxEdge: number): { w: number; h: number } {
   const safeW = Math.max(1, Math.round(srcW));
   const safeH = Math.max(1, Math.round(srcH));
   const longest = Math.max(safeW, safeH);
@@ -57,7 +57,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number):
   });
 }
 
-async function encodeCanvasFrame(
+export async function encodeCanvasFrame(
   canvas: HTMLCanvasElement,
   quality: number,
 ): Promise<{ blob: Blob; mime: 'image/webp' | 'image/jpeg' } | null> {

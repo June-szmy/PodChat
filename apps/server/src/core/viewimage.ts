@@ -14,8 +14,18 @@ import fs from 'node:fs';
 import { getDb } from '../db/index.js';
 import { resolveBlob } from '../media/blobs.js';
 import { getMessage } from './repo.js';
-import { MAX_INLINE_IMAGE_BYTES, MAX_INLINE_TOTAL_BYTES, cacheGet, describeOne, readVisionConfig, visionReady } from './vision.js';
-import type { Message } from './types.js';
+import {
+  MAX_INLINE_IMAGE_BYTES,
+  MAX_INLINE_IMAGE_PARTS,
+  MAX_INLINE_TOTAL_BYTES,
+  cacheGet,
+  describeOne,
+  readVisionConfig,
+  resolveGifKeyframes,
+  visionReady,
+  type VerifiedGifKeyframe,
+} from './vision.js';
+import type { Attachment, Message } from './types.js';
 
 /** 一次重看的花费口径（要记进审计和 `body.vision.reviewed[]`） */
 export interface ViewImageResult {
@@ -34,6 +44,14 @@ export interface ViewImageResult {
   cached?: boolean;
   error?: string;
   code?: string;
+  /** ★ v1.22.9：仅服务端内部透传给 tool-loop.ts，严禁二次重选 */
+  _gifKeyframes?: {
+    selected: VerifiedGifKeyframe[];
+    totalVerified: number;
+    totalGridFrames: number;
+    durationSec?: number;
+    name?: string;
+  };
 }
 
 export interface ViewImageState {
@@ -49,16 +67,21 @@ export interface ViewImageState {
    *   和自动带图那份预算各算各的，两边加起来照样能超（那就是两套口径）。
    */
   injectedBytes: number;
+  /** ★ v1.22.9：本轮已经注入的实际 image_url 部件总张数（与 MAX_INLINE_IMAGE_PARTS = 32 共享封顶） */
+  injectedParts: number;
 }
 
-export function newViewImageState(existingBase64Bytes = 0): ViewImageState {
-  return { injected: new Set(), injectedCount: 0, injectedBytes: Math.max(0, existingBase64Bytes) };
+export function newViewImageState(existingBase64Bytes = 0, existingImageParts = 0): ViewImageState {
+  return {
+    injected: new Set(),
+    injectedCount: 0,
+    injectedBytes: Math.max(0, existingBase64Bytes),
+    injectedParts: Math.max(0, existingImageParts),
+  };
 }
 
-function imageAtts(m: Message): { blob: string; mime?: string; name?: string }[] {
-  return ((m.body.attachments ?? []) as { blob: string; mime?: string; name?: string }[]).filter((a) =>
-    (a.mime ?? '').startsWith('image/'),
-  );
+function imageAtts(m: Message): Attachment[] {
+  return (m.body.attachments ?? []).filter((a) => (a.mime ?? '').startsWith('image/'));
 }
 
 /** 上下文里的引用形式，和 `context.imageRef()` 同一口径（后 8 位） */
@@ -281,6 +304,60 @@ export async function viewImage(args: {
   const b64Of = (n: number) => Math.ceil(n / 3) * 4;
 
   if (capable) {
+    if (att.mime === 'image/gif' && Array.isArray(att.keyframes) && att.keyframes.length > 0) {
+      const remainingBytes = Math.max(0, MAX_INLINE_TOTAL_BYTES - state.injectedBytes);
+      const remainingParts = Math.max(0, MAX_INLINE_IMAGE_PARTS - state.injectedParts);
+      const resolvedGif = resolveGifKeyframes(att, remainingBytes, remainingParts);
+      if (resolvedGif.totalVerified > 0) {
+        if (remainingParts <= 0 || resolvedGif.selected.length === 0) {
+          const fallback = await describeFallback(
+            msg.id,
+            idx,
+            att.name,
+            desc,
+            '本轮原图总字节或张数已到上限，没带动态 GIF 拼图',
+            signal,
+          );
+          if (fallback) return fallback;
+          return {
+            ok: false,
+            mode: 'error',
+            error: '本轮带原图的总字节或张数已经到上限了，这张动态 GIF 带不进来；也没配识图模型，所以看不到内容',
+            code: 'over_bytes',
+            msgId: msg.id,
+            imageIndex: idx,
+          };
+        }
+        const cfg = readVisionConfig();
+        const cached = !desc && cfg.model_id ? cacheGet(resolvedGif.cacheKey, cfg.model_id) : null;
+        const hint = desc ?? cached?.text ?? null;
+        state.injected.add(key);
+        state.injectedCount += 1;
+        state.injectedBytes += resolvedGif.usedB64;
+        state.injectedParts += resolvedGif.selected.length;
+        const gifHint =
+          resolvedGif.totalGridFrames === 1
+            ? '已附上动态 GIF 的 1 张抽样静态预览帧，以画面为准'
+            : `已按时间顺序附上动态 GIF 的 ${resolvedGif.selected.length} 张连续帧拼图（共 ${resolvedGif.totalGridFrames} 帧），以拼图画面为准`;
+        return {
+          ok: true,
+          mode: 'attached',
+          msgId: msg.id,
+          imageIndex: idx,
+          name: att.name,
+          text: hint ? `（${gifHint}；之前识别过：${hint}）` : `（${gifHint}）`,
+          charged: false,
+          cached: !!cached,
+          _gifKeyframes: {
+            selected: resolvedGif.selected,
+            totalVerified: resolvedGif.totalVerified,
+            totalGridFrames: resolvedGif.totalGridFrames,
+            durationSec: resolvedGif.durationSec,
+            name: att.name,
+          },
+        };
+      }
+    }
     /**
      * 洞③：原图文件没了，**不许还回「给你了」**。
      *   以前这里直接 `mode:'attached'`，注入层 `resolveBlob` 失败就跳过 →
@@ -312,13 +389,13 @@ export async function viewImage(args: {
         imageIndex: idx,
       };
     }
-    if (state.injectedBytes + b64Bytes > MAX_INLINE_TOTAL_BYTES) {
-      const fallback = await describeFallback(msg.id, idx, att.name, desc, '本轮原图总字节已到上限，没带原图', signal);
+    if (state.injectedBytes + b64Bytes > MAX_INLINE_TOTAL_BYTES || state.injectedParts + 1 > MAX_INLINE_IMAGE_PARTS) {
+      const fallback = await describeFallback(msg.id, idx, att.name, desc, '本轮原图总字节或张数已到上限，没带原图', signal);
       if (fallback) return fallback;
       return {
         ok: false,
         mode: 'error',
-        error: '本轮带原图的总字节已经到上限了，这张带不进来；也没配识图模型，所以看不到内容',
+        error: '本轮带原图的总字节或张数已经到上限了，这张带不进来；也没配识图模型，所以看不到内容',
         code: 'over_bytes',
         msgId: msg.id,
         imageIndex: idx,
@@ -335,6 +412,7 @@ export async function viewImage(args: {
     state.injected.add(key);
     state.injectedCount += 1;
     state.injectedBytes += b64Bytes;
+    state.injectedParts += 1;
     return {
       ok: true,
       mode: 'attached',

@@ -8,6 +8,11 @@ import { StickerPicker } from './StickerPicker.tsx';
 import { api } from '../lib/api.ts';
 import { filesFromClipboard } from '../lib/image.ts';
 import { extractVideoMetaAndFrames } from '../lib/videoExtract.ts';
+import {
+  GIF_PREPARE_TIMEOUT_MS,
+  MAX_GIF_SHEET_TARGET_BYTES,
+  prepareGifKeyframes,
+} from '../lib/gifExtract.ts';
 import { useStore } from '../lib/store.ts';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draft.ts';
 import {
@@ -328,7 +333,46 @@ export function Composer() {
       for (const f of normalFiles) {
         try {
           const up = await api.upload(f, f.name);
-          added.push({ blob: up.blob, name: up.name, mime: up.mime, size: up.size, image: up.image });
+          const att: Attachment = { blob: up.blob, name: up.name, mime: up.mime, size: up.size, image: up.image };
+          if (up.mime === 'image/gif') {
+            try {
+              const chatId = activeChatId ?? useStore.getState().activeChatId ?? undefined;
+              const maxFrames = useStore.getState().gifExtract.maxFrames;
+              const gifMeta = await prepareGifKeyframes(f, {
+                maxFrames,
+                sheetTargetBytes: MAX_GIF_SHEET_TARGET_BYTES,
+                timeoutMs: GIF_PREPARE_TIMEOUT_MS,
+                uploadSheet: async (sheet, pageIdx, signal): Promise<VideoKeyframe | null> => {
+                  if (signal.aborted) return null;
+                  const ext = sheet.mime === 'image/jpeg' ? 'jpg' : 'webp';
+                  const kfUp = await api.upload(sheet.blob, `${f.name}.sheet${pageIdx}.${ext}`, {
+                    kind: 'gif_keyframe',
+                    chatId,
+                    signal,
+                  });
+                  return {
+                    blob: kfUp.blob,
+                    tsSec: sheet.tsSec,
+                    tsEndSec: sheet.tsEndSec,
+                    gridRows: sheet.gridRows,
+                    gridCols: sheet.gridCols,
+                    gridFrames: sheet.gridFrames,
+                    mime: sheet.mime,
+                    size: sheet.size,
+                  };
+                },
+              });
+              if (gifMeta.keyframes.length > 0) {
+                att.keyframes = gifMeta.keyframes;
+                if (gifMeta.durationSec !== undefined) att.durationSec = gifMeta.durationSec;
+                if (gifMeta.width !== undefined) att.width = gifMeta.width;
+                if (gifMeta.height !== undefined) att.height = gifMeta.height;
+              }
+            } catch {
+              /* 动态 GIF 抽帧/上传失败静默退回单图，绝不弹 uploadErr */
+            }
+          }
+          added.push(att);
         } catch (e) {
           setUploadErr(`${f.name}：${(e as Error).message}`);
         } finally {
@@ -443,7 +487,7 @@ export function Composer() {
     });
 
     await Promise.all([normalJob, ...videoJobs]);
-  }, [attachments.length, sendTarget, videoExtract]);
+  }, [attachments.length, sendTarget, videoExtract, activeChatId]);
 
   /** 拖拽：整个窗口都能接，不只是输入框 —— 拖图进来时人会随手往屏幕中间扔 */
   useEffect(() => {

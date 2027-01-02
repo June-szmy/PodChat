@@ -422,6 +422,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
       chatId: chat.id,
       sessionId,
       brakeEpoch: opts.brakeEpoch,
+      existingImageParts: visionPlan?.imageParts ?? 0,
     });
   } catch (e) {
     const err = e as { name?: string; code?: string };
@@ -452,7 +453,7 @@ export async function runTurn(opts: TurnOptions): Promise<TurnResult> {
    *     就等于两套口径，加起来照样能超 12 MiB）。
    *   · `reviewed`：给审计和 `body.vision.reviewed[]` 用的流水（动作，不是降级原因）。
    */
-  const viewState = newViewImageState(visionPlan?.base64Bytes ? visionPlan.base64Bytes + turnVideo.base64Bytes : turnVideo.base64Bytes);
+  const viewState = newViewImageState(visionPlan?.base64Bytes ? visionPlan.base64Bytes + turnVideo.base64Bytes : turnVideo.base64Bytes, (visionPlan?.imageParts ?? 0) + (videoAudit?.frames ?? 0));
   const inContextImages = new Set<string>((visionPlan?.images ?? []).map((x) => `${x.msgId}#${x.imageIndex}`));
   const viewVideoState = newViewVideoState({
     sharedImageState: viewState,

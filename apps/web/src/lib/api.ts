@@ -891,7 +891,11 @@ export const api = {
   deleteManualCost: (id: string) => req<{ ok: boolean }>(`/api/cost/manual/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // 上传：原始 body，不走 multipart
-  upload: async (file: Blob, name?: string) => {
+  upload: async (
+    file: File | Blob,
+    name?: string,
+    opts?: { kind?: string; chatId?: string; signal?: AbortSignal },
+  ) => {
     /**
      * ★ v0.14.1：把真实 mime 带在查询串上（服务端以 `?mime=` 优先）。
      *   原因：`File.type` 在浏览器里经常是空串或者 `application/octet-stream`
@@ -903,11 +907,14 @@ export const api = {
      */
     const mime = file.type || 'application/octet-stream';
     const sendType = /^image\//.test(mime) ? mime : 'application/octet-stream';
-    const qs = `name=${encodeURIComponent(name ?? 'upload')}&mime=${encodeURIComponent(mime)}`;
-    const res = await fetch(`/api/upload?${qs}`, {
+    const params = new URLSearchParams({ name: name ?? 'upload', mime });
+    if (opts?.kind) params.set('kind', opts.kind);
+    if (opts?.chatId) params.set('chatId', opts.chatId);
+    const res = await fetch(`/api/upload?${params.toString()}`, {
       method: 'POST',
       headers: { 'Content-Type': sendType, ...(lanToken ? { Authorization: `Bearer ${lanToken}` } : {}) },
       body: file,
+      ...(opts?.signal ? { signal: opts.signal } : {}),
     });
     const text = await res.text();
     let body: unknown;
@@ -1230,6 +1237,7 @@ export const api = {
         maxTokens: number;
         timeoutMs: number;
         cacheLimit: number;
+        gifMaxFrames?: number;
       };
       ready: boolean;
       cache: { entries: number; hits: number; cost: number };
@@ -1243,6 +1251,7 @@ export const api = {
         maxPerTurnMin: number;
         maxPerTurnMax: number;
         windowTurnsAllowed: readonly number[];
+        gifMaxFramesAllowed?: readonly number[];
         maxTokensMin: number;
         maxTokensMax: number;
         timeoutMsMin: number;
@@ -1257,7 +1266,13 @@ export const api = {
       vlmReady: boolean;
       agents: { id: string; name: string; model_id: string | null; modelCapable: string; adapterSupportsImage: boolean; effective: string; fallback: string | null }[];
     }>(`/api/vision/precheck?mode=${mode}`),
-  saveVision: (patch: Record<string, unknown>) => req<{ ok: boolean; ready: boolean; cache: { entries: number; hits: number; cost: number } }>('/api/vision', { method: 'PUT', body: JSON.stringify(patch) }),
+  saveVision: (patch: Record<string, unknown>) =>
+    req<{
+      ok: boolean;
+      ready: boolean;
+      config?: { gifMaxFrames?: number; [key: string]: unknown };
+      cache: { entries: number; hits: number; cost: number };
+    }>('/api/vision', { method: 'PUT', body: JSON.stringify(patch) }),
   clearVisionCache: () => req<{ ok: boolean; cleared: number }>('/api/vision/cache/clear', { method: 'POST', body: '{}' }),
   /** 手动重跑一条消息的识图（气泡上的重试按钮）；force=true 跳过缓存 */
   describeMessage: (msgId: string, force = false) =>

@@ -7,7 +7,7 @@
 // Created by Zhili
 // Executive Produced by June
 import fs from 'node:fs';
-import type { Message } from './types.js';
+import type { Attachment, Message } from './types.js';
 import type { ContentPart } from '../providers/types.js';
 import { resolveBlob } from '../media/blobs.js';
 import { getDb } from '../db/index.js';
@@ -15,10 +15,14 @@ import {
   INLINE_MIME_ALLOW,
   MAX_DEGRADED_DESCRIBE_PER_TURN,
   MAX_INLINE_IMAGE_BYTES,
+  MAX_INLINE_IMAGE_PARTS,
   MAX_INLINE_TOTAL_BYTES,
   VLM_SKIP_KINDS,
+  buildGifSheetsPromptParts,
   describeOne,
   readVisionConfig,
+  resolveGifKeyframes,
+  type VerifiedGifKeyframe,
   type VisionConfig,
 } from './vision.js';
 import type { VisionDecision, VisionDropReason, VisionMode } from './visionmode.js';
@@ -38,6 +42,11 @@ export interface InlineImageFile {
   mime: string;
   bytes: number;
   base64Bytes: number;
+  keyframes?: VerifiedGifKeyframe[];
+  totalKeyframes?: number;
+  totalGridFrames?: number;
+  durationSec?: number;
+  name?: string;
 }
 
 export interface InlinePlan {
@@ -50,6 +59,8 @@ export interface InlinePlan {
   dropped: { msgId: string; imageIndex: number; name?: string; reason: VisionDropReason }[];
   bytes: number;
   base64Bytes: number;
+  /** ★ v1.22.9：本轮自看实际附带的 image_url 总张数（普通单图 +1，动态 GIF +selected.length） */
+  imageParts: number;
   /** 本轮的「候选图」>0（软闸标记 / 带图轮判据） */
   hasCandidates: boolean;
 }
@@ -59,8 +70,8 @@ export function base64BytesOf(n: number): number {
   return Math.ceil(n / 3) * 4;
 }
 
-function imageAttachments(m: Message): { blob: string; mime: string; name?: string }[] {
-  return (m.body.attachments ?? []).filter((a) => (a.mime ?? '').startsWith('image/')) as never;
+function imageAttachments(m: Message): Attachment[] {
+  return (m.body.attachments ?? []).filter((a) => (a.mime ?? '').startsWith('image/'));
 }
 
 interface BlobMeta {
@@ -229,6 +240,7 @@ export function planInlineImages(args: {
   const dropped: InlinePlan['dropped'] = [];
   const status = new Map<string, (ImageSlotStatus | undefined)[]>();
   let totalB64 = 0;
+  let totalParts = 0;
   let shipped = 0;
   let hasCandidates = false;
   let breakAll = false;
@@ -320,6 +332,44 @@ export function planInlineImages(args: {
         dropped.push({ msgId: m.id, imageIndex: i, name: atts[i]!.name, reason: 'over_bytes' });
         continue;
       }
+      const att = atts[i]!;
+      if (att.mime === 'image/gif' && Array.isArray(att.keyframes) && att.keyframes.length > 0) {
+        const remainingB64 = Math.max(0, MAX_INLINE_TOTAL_BYTES - totalB64);
+        const remainingParts = Math.max(0, MAX_INLINE_IMAGE_PARTS - totalParts);
+        const resolved = resolveGifKeyframes(att, remainingB64, remainingParts);
+        if (resolved.totalVerified > 0) {
+          if (shipped >= cfg.inlinePerTurn) {
+            slots[i] = { attached: false, reason: 'over_count' };
+            dropped.push({ msgId: m.id, imageIndex: i, name: att.name, reason: 'over_count' });
+            continue;
+          }
+          if (remainingParts <= 0 || resolved.selected.length === 0) {
+            breakAll = true;
+            slots[i] = { attached: false, reason: 'over_bytes' };
+            dropped.push({ msgId: m.id, imageIndex: i, name: att.name, reason: 'over_bytes' });
+            continue;
+          }
+          totalB64 += resolved.usedB64;
+          totalParts += resolved.selected.length;
+          shipped += 1;
+          const sheetBytes = resolved.selected.reduce((sum, k) => sum + k.bytes, 0);
+          images.push({
+            msgId: m.id,
+            imageIndex: i,
+            blob: att.blob,
+            mime: meta.mime,
+            bytes: sheetBytes,
+            base64Bytes: resolved.usedB64,
+            keyframes: resolved.selected,
+            totalKeyframes: resolved.totalVerified,
+            totalGridFrames: resolved.totalGridFrames,
+            durationSec: resolved.durationSec,
+            name: att.name,
+          });
+          slots[i] = { attached: true };
+          continue;
+        }
+      }
       if (meta.bytes > MAX_INLINE_IMAGE_BYTES) {
         slots[i] = { attached: false, reason: 'over_size' };
         dropped.push({ msgId: m.id, imageIndex: i, name: atts[i]!.name, reason: 'over_size' });
@@ -331,7 +381,7 @@ export function planInlineImages(args: {
         continue;
       }
       const b64 = base64BytesOf(meta.bytes);
-      if (totalB64 + b64 > MAX_INLINE_TOTAL_BYTES) {
+      if (totalB64 + b64 > MAX_INLINE_TOTAL_BYTES || totalParts + 1 > MAX_INLINE_IMAGE_PARTS) {
         // 严格前缀：第一张放不下就停，后面的一张都不再带
         breakAll = true;
         slots[i] = { attached: false, reason: 'over_bytes' };
@@ -339,8 +389,9 @@ export function planInlineImages(args: {
         continue;
       }
       totalB64 += b64;
+      totalParts += 1;
       shipped += 1;
-      images.push({ msgId: m.id, imageIndex: i, blob: atts[i]!.blob, mime: meta.mime, bytes: meta.bytes, base64Bytes: b64 });
+      images.push({ msgId: m.id, imageIndex: i, blob: att.blob, mime: meta.mime, bytes: meta.bytes, base64Bytes: b64, name: att.name });
       slots[i] = { attached: true };
     }
     status.set(m.id, slots);
@@ -353,6 +404,7 @@ export function planInlineImages(args: {
     dropped,
     bytes: images.reduce((n, x) => n + x.bytes, 0),
     base64Bytes: totalB64,
+    imageParts: totalParts,
     hasCandidates,
   };
 }
@@ -364,6 +416,15 @@ export function buildContentParts(text: string, images: InlineImageFile[], extra
     (extras?.conflictArbitration ? '\n（文字描述仅作跨轮参考；若描述与原图冲突，以原图为准）' : '');
   const parts: ContentPart[] = [{ type: 'text', text: text ? `${text}\n\n${head}` : head }];
   for (const img of images) {
+    if (img.keyframes?.length) {
+      const sheetParts = buildGifSheetsPromptParts(img.keyframes, {
+        name: img.name,
+        durationSec: img.durationSec,
+        totalVerified: img.totalKeyframes,
+      });
+      if (sheetParts.length) parts.push(...sheetParts);
+      continue;
+    }
     const found = resolveBlob(img.blob, 'full');
     if (!found) continue;
     try {

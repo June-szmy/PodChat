@@ -39,7 +39,7 @@ import { gateSpeaker } from './speaker.js';
 import { bumpStickerUse, findStickerRefsInText, getSticker, listStickers, readStickerOrder } from './stickers.js';
 import { ensureWindow } from './stickerwindow.js';
 import { userName } from './user.js';
-import { describeAttachments, readVisionConfig } from './vision.js';
+import { describeAttachments, readVisionConfig, sanitizeGifKeyframes } from './vision.js';
 import { abortVideoTasksForChat, enqueueVideoDescribe, readVideoConfig } from './video.js';
 import { checkBackgroundBudget, checkGlobalDailyBudgetFast } from './daily-budget.js';
 import { resolveModel, type ResolvedModel } from './modeltier.js';
@@ -429,7 +429,15 @@ export async function sendUserMessage(input: SendInput): Promise<SendResult> {
   const msgText = sticker ? sticker.label : input.text;
   const msgAtts = sticker
     ? [{ blob: sticker.thumb || sticker.blob, name: `${sticker.label}.webp`, mime: 'image/webp' }]
-    : input.attachments;
+    : input.attachments?.map((att) => {
+        if (att.mime !== 'image/gif' || att.keyframes === undefined) return att;
+        const cleaned = sanitizeGifKeyframes(att.keyframes);
+        if (cleaned.length === 0) {
+          const { keyframes: _drop, ...rest } = att;
+          return rest;
+        }
+        return { ...att, keyframes: cleaned };
+      });
 
   let userMsg = await enqueue(chat.id, async () => {
     return appendMessage({

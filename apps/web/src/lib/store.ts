@@ -14,7 +14,7 @@ import {
   resolveSendSessionId,
   shouldWarnAnchorTail,
 } from './sendtarget.ts';
-import type { Agent, Attachment, Chat, ChatRules, Message, Prefs, Provider, VideoExtractConfig } from './types.ts';
+import type { Agent, Attachment, Chat, ChatRules, GifExtractConfig, Message, Prefs, Provider, VideoExtractConfig } from './types.ts';
 import { applyIncomingChatRules, createBootstrapGuard, mergeBootstrapChats } from './groupRules.ts';
 import { previewOfMessage } from './chatpreview.ts';
 import { applyTheme } from './theme.ts';
@@ -45,6 +45,9 @@ const DEFAULT_VIDEO_EXTRACT: VideoExtractConfig = {
   maxUploadBytes: 52_428_800,
   keyframeCount: 6,
   keyframeMaxBytes: 262_144,
+};
+const DEFAULT_GIF_EXTRACT: GifExtractConfig = {
+  maxFrames: 36,
 };
 
 function loadHiddenNotices(): Record<string, true> {
@@ -87,6 +90,9 @@ interface State {
   /** ★ v1.22.3：视频离线抽帧与上传阈值（随 bootstrap 下发，保存视频配置后同步更新） */
   videoExtract: VideoExtractConfig;
   setVideoExtract: (cfg: VideoExtractConfig) => void;
+  /** ★ v1.22.9：动态 GIF 分片雪碧图最大抽帧数（随 bootstrap 下发，保存识图配置后同步更新） */
+  gifExtract: GifExtractConfig;
+  setGifExtract: (cfg: GifExtractConfig) => void;
   activeChatId: string | null;
   messages: Message[];
   messagesHasMore: boolean;
@@ -421,6 +427,7 @@ export const useStore = create<State>((set, get) => {
   coreLimits: { ...CORE_LIMIT_DEFAULTS },
   coreLimitsVersion: 0,
   videoExtract: { ...DEFAULT_VIDEO_EXTRACT },
+  gifExtract: { ...DEFAULT_GIF_EXTRACT },
   activeChatId: null,
   messages: [],
   messagesHasMore: false,
@@ -486,6 +493,7 @@ export const useStore = create<State>((set, get) => {
         coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
         coreLimitsVersion: b.coreLimitsVersion ?? 0,
         videoExtract: b.videoExtract ?? { ...DEFAULT_VIDEO_EXTRACT },
+        gifExtract: b.gifExtract ?? { ...DEFAULT_GIF_EXTRACT },
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
@@ -530,6 +538,7 @@ export const useStore = create<State>((set, get) => {
                   coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
                   coreLimitsVersion: b.coreLimitsVersion ?? 0,
                   videoExtract: b.videoExtract ?? { ...DEFAULT_VIDEO_EXTRACT },
+                  gifExtract: b.gifExtract ?? { ...DEFAULT_GIF_EXTRACT },
                   chatLayout: b.chatLayout ?? 'grouped',
                   locked: b.lock.locked,
                   needsSetup: Boolean(b.lock.needsSetup),
@@ -593,6 +602,7 @@ export const useStore = create<State>((set, get) => {
         coreLimits: b.coreLimits ?? { ...CORE_LIMIT_DEFAULTS },
         coreLimitsVersion: b.coreLimitsVersion ?? 0,
         videoExtract: b.videoExtract ?? { ...DEFAULT_VIDEO_EXTRACT },
+        gifExtract: b.gifExtract ?? { ...DEFAULT_GIF_EXTRACT },
         chatLayout: b.chatLayout ?? 'grouped',
         locked: b.lock.locked,
         needsSetup: Boolean(b.lock.needsSetup),
@@ -972,6 +982,10 @@ export const useStore = create<State>((set, get) => {
 
   setVideoExtract(cfg) {
     set({ videoExtract: cfg });
+  },
+
+  setGifExtract(cfg) {
+    set({ gifExtract: cfg });
   },
 
   hideNotice(id) {

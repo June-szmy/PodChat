@@ -577,6 +577,10 @@ async function runDefaultVideoVlm(input: VideoVlmRunnerInput): Promise<VideoVlmR
     if (!found) {
       return { ok: false, failure: 'read_failed', detail: '视频文件不存在' };
     }
+    const foundMime = String(found.mime ?? '').toLowerCase();
+    if (foundMime === 'image/gif' || !foundMime.startsWith('video/')) {
+      return { ok: false, failure: 'error', detail: `${found.mime || '非视频'} 不允许走原生视频直传` };
+    }
     let size = 0;
     try {
       size = fs.statSync(found.path).size;

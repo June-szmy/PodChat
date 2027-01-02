@@ -77,6 +77,7 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
       VISION_MAX_TOKENS_MAX,
       VISION_TIMEOUT_MS_MIN,
       VISION_TIMEOUT_MS_MAX,
+      VISION_GIF_MAX_FRAMES_ALLOWED,
     } = await import('../../core/vision.js');
     const cfg = readVisionConfig();
     return {
@@ -97,6 +98,7 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
         maxTokensMax: VISION_MAX_TOKENS_MAX,
         timeoutMsMin: VISION_TIMEOUT_MS_MIN,
         timeoutMsMax: VISION_TIMEOUT_MS_MAX,
+        gifMaxFramesAllowed: VISION_GIF_MAX_FRAMES_ALLOWED,
       },
       modes: ['off', 'vlm', 'self', 'both'],
     };
@@ -105,7 +107,7 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
 
   /** 改识图配置（局部更新：只传要改的键） */
   app.put<{ Body: Record<string, unknown> }>('/api/vision', async (req, reply) => {
-    const { writeVisionConfig, visionReady, cacheStats } = await import('../../core/vision.js');
+    const { writeVisionConfig, visionReady, cacheStats, VISION_GIF_MAX_FRAMES_ALLOWED } = await import('../../core/vision.js');
     const { isVisionMode } = await import('../../core/visionmode.js');
     const b = req.body ?? {};
     const patch: Record<string, unknown> = {};
@@ -126,6 +128,20 @@ export function registerVisionRoutes(app: FastifyInstance, deps: ServerDeps): vo
      *     和 v0.21.12「左栏右键菜单清单里有、代码没做」是同一类错。
      */
     if (b.windowTurns !== undefined) patch.windowTurns = Number(b.windowTurns);
+    if (b.gifMaxFrames !== undefined) {
+      const n = typeof b.gifMaxFrames === 'number' ? b.gifMaxFrames : Number(b.gifMaxFrames);
+      if (
+        typeof b.gifMaxFrames === 'boolean' ||
+        b.gifMaxFrames === null ||
+        b.gifMaxFrames === '' ||
+        !Number.isInteger(n) ||
+        !(VISION_GIF_MAX_FRAMES_ALLOWED as readonly number[]).includes(n)
+      ) {
+        reply.code(400);
+        return { error: `gifMaxFrames 只能是 ${VISION_GIF_MAX_FRAMES_ALLOWED.join(' / ')}，收到 ${String(b.gifMaxFrames)}` };
+      }
+      patch.gifMaxFrames = n;
+    }
     if (b.provider_id !== undefined) patch.provider_id = b.provider_id ? String(b.provider_id) : null;
     if (b.model_id !== undefined) patch.model_id = b.model_id ? String(b.model_id) : null;
     if (b.prompt !== undefined) patch.prompt = String(b.prompt ?? '');

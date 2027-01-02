@@ -86,6 +86,9 @@ import { toAgentDto, toChatDto as dtoToChatDto, toMessageDto, toMessageDtoForWir
 import { canRecall } from '../../core/recall.js';
 import { safeModeActive, safeModeRemaining, setSafeMode } from '../../core/safe.js';
 import { bumpStickersVersion, dropWindow as dropStickerWindow } from '../../core/stickerwindow.js';
+import { sanitizeGifKeyframes } from '../../core/vision.js';
+import { resolveBlob } from '../../media/blobs.js';
+import { hasRecentGifKeyframe } from '../../media/upload.js';
 
 export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): void {
   app.get<{ Querystring: { archived?: string } }>('/api/chats', async (req) => {
@@ -521,7 +524,29 @@ export function registerChatsRoutes(app: FastifyInstance, deps: ServerDeps): voi
       }
       const b = req.body ?? ({} as never);
       const text = String(b.text ?? '').trim();
-      const attachments = Array.isArray(b.attachments) ? b.attachments : undefined;
+      const rawAttachments = Array.isArray(b.attachments) ? b.attachments : undefined;
+      // ★ v1.22.9：会话维度 GIF 拼图页登记绑定校验（防跨会话私图泄露与已登记页跨会话重放）
+      const attachments = rawAttachments?.map((raw) => {
+        if (!raw || typeof raw !== 'object') return raw;
+        const att = raw as Record<string, unknown>;
+        if (att.mime !== 'image/gif' || !('keyframes' in att) || att.keyframes === undefined) {
+          return raw;
+        }
+        const origBlob = typeof att.blob === 'string' ? att.blob : '';
+        const foundOrig = origBlob ? resolveBlob(origBlob, 'full') : null;
+        const cleaned = sanitizeGifKeyframes(att.keyframes);
+        const allBound =
+          !!foundOrig &&
+          foundOrig.mime === 'image/gif' &&
+          cleaned.length > 0 &&
+          cleaned.every((kf) => hasRecentGifKeyframe(req.params.id, kf.blob));
+        if (!allBound) {
+          const copy = { ...att };
+          delete copy.keyframes;
+          return copy;
+        }
+        return { ...att, keyframes: cleaned };
+      });
       /**
        * ★ v0.13：发表情时 `text` 可以空 —— 服务端会用表情的 label 填上。
        *   前端只要传 `stickerId` 就行。
